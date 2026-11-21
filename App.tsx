@@ -2,12 +2,12 @@ import React, { useState } from 'react';
 import {
   Modal,
   Platform,
-  StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Home as HomeIcon, Library as LibraryIcon } from 'lucide-react-native';
@@ -45,7 +45,7 @@ const MainNavigator: React.FC = () => {
 
   return (
     <View style={styles.container}>
-      <StatusBar barStyle="light-content" backgroundColor="#1E1E2E" translucent />
+      <StatusBar style="light" />
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         {/* Shared Top Bar: Pill Search strictly "Search..." + Gear Settings Icon */}

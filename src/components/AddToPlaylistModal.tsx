@@ -145,7 +145,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 ListEmptyComponent={
                   !isCreatingNew ? (
                     <Text style={styles.emptyText}>No playlists yet. Create one!</Text>
-                  ) : null
+                  ) : undefined
                 }
               />
             </View>

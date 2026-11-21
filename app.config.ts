@@ -8,19 +8,11 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   orientation: 'portrait',
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
-  splash: {
-    backgroundColor: '#1E1E2E',
-    resizeMode: 'contain',
-  },
   backgroundColor: '#1E1E2E',
   androidStatusBar: {
     backgroundColor: '#1E1E2E',
     barStyle: 'light-content',
     translucent: true,
-  },
-  androidNavigationBar: {
-    backgroundColor: '#1E1E2E',
-    barStyle: 'light-content',
   },
   android: {
     package: 'app.vibe.player',
