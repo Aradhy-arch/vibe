@@ -9,11 +9,6 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   icon: './assets/icon.png',
   userInterfaceStyle: 'dark',
   backgroundColor: '#1E1E2E',
-  splash: {
-    image: './assets/splash.png',
-    resizeMode: 'contain',
-    backgroundColor: '#3E4152',
-  },
   androidStatusBar: {
     backgroundColor: '#1E1E2E',
     barStyle: 'light-content',
@@ -35,6 +30,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   plugins: [
     'expo-sqlite',
     'expo-updates',
+    [
+      'expo-splash-screen',
+      {
+        image: './assets/splash.png',
+        resizeMode: 'contain',
+        backgroundColor: '#3E4152',
+      },
+    ],
     './plugins/withVibeAudio.js',
   ],
   updates: {
