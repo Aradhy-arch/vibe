@@ -27,13 +27,25 @@ import { Playlist } from './src/types';
 
 type PrimaryTab = 'home' | 'library';
 
+const AppToast: React.FC = () => {
+  const { activeToast, hideToast } = usePlayer();
+  if (!activeToast) return null;
+  return (
+    <Toast
+      message={activeToast.message}
+      actionLabel={activeToast.actionLabel}
+      onAction={activeToast.onAction}
+      onDismiss={hideToast}
+    />
+  );
+};
+
 const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
 
-  const { activeToast, hideToast } = usePlayer();
   const insets = useSafeAreaInsets();
 
   const handleTabSwitch = (tab: PrimaryTab) => {
@@ -123,14 +135,7 @@ const MainNavigator: React.FC = () => {
       <NowPlayingSheet />
 
       {/* Tactile Mauve/Peach Toast */}
-      {activeToast && (
-        <Toast
-          message={activeToast.message}
-          actionLabel={activeToast.actionLabel}
-          onAction={activeToast.onAction}
-          onDismiss={hideToast}
-        />
-      )}
+      <AppToast />
 
       {/* Settings Modal */}
       <Modal

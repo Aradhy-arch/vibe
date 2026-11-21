@@ -4,31 +4,274 @@ import {
   dismissTrack as dbDismissTrack,
   getCachedStreamUrl,
   getDismissedTrackIds,
+  getPreferenceWeights,
   getRecentTracks,
+  recordSwipePreference,
   setCachedStreamUrl,
 } from '../db/database';
 import { Track } from '../types';
+import { getSmartRecommendations } from './recommendationEngine';
 
 /**
- * Searches for song tracks silently via NewPipeExtractor without any brand mentions.
+ * Built-in verified crate discoveries with 100% working, high-res 600x600 studio album covers.
+ * Acts as an unbreakable fallback so the discovery feed is NEVER blank even offline.
+ */
+export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
+  {
+    videoId: 'show_me_how',
+    title: 'Show Me How',
+    artist: 'Men I Trust',
+    genre: 'Dream Pop',
+    moodValence: 0.5,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg',
+    durationSec: 215,
+  },
+  {
+    videoId: 'space_song',
+    title: 'Space Song',
+    artist: 'Beach House',
+    genre: 'Shoegaze',
+    moodValence: 0.22, // Melancholic / Sad
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/09/e0/d5/09e0d559-0682-f0f0-5e0c-3cd11e3114fd/beachhouse_depressioncherry_2400_300.jpg/600x600bb.jpg',
+    durationSec: 320,
+  },
+  {
+    videoId: 'texas_sun',
+    title: 'Texas Sun',
+    artist: 'Leon Bridges & Khruangbin',
+    genre: 'Psychedelic Soul',
+    moodValence: 0.82, // Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/ed/90/53/ed9053df-0476-f6aa-d7f2-8664fc589904/656605151465.jpg/600x600bb.jpg',
+    durationSec: 252,
+  },
+  {
+    videoId: 'goodie_bag',
+    title: 'Goodie Bag',
+    artist: 'Still Woozy',
+    genre: 'Indie Pop',
+    moodValence: 0.86, // Happy / Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/69/bd/15/69bd15a8-e0f5-59d3-d959-ecec0c5b3bc9/840471813194.png/600x600bb.jpg',
+    durationSec: 154,
+  },
+  {
+    videoId: 'homage',
+    title: 'Homage',
+    artist: 'Mild High Club',
+    genre: 'Psychedelic Pop',
+    moodValence: 0.65,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music114/v4/69/b0/c3/69b0c397-dc3c-381f-386e-f7f4a3d9f754/Skiptracing.jpg/600x600bb.jpg',
+    durationSec: 177,
+  },
+  {
+    videoId: 'archie_marry_me',
+    title: 'Archie, Marry Me',
+    artist: 'Alvvays',
+    genre: 'Indie Rock',
+    moodValence: 0.7,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/90/78/52/907852ec-15c8-c6cb-c810-6912dd18577d/644110028297.png/600x600bb.jpg',
+    durationSec: 196,
+  },
+  {
+    videoId: 'baby_blue',
+    title: 'Baby Blue',
+    artist: 'King Krule',
+    genre: 'Post-Punk',
+    moodValence: 0.2, // Sad / Melancholic
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/89/b8/bc/89b8bc09-769f-7b9f-857b-19feba0c24b1/744861610168.png/600x600bb.jpg',
+    durationSec: 216,
+  },
+  {
+    videoId: 'freaking_out',
+    title: 'Freaking Out the Neighborhood',
+    artist: 'Mac DeMarco',
+    genre: 'Jangle Pop',
+    moodValence: 0.78, // Happy / Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/a9/ca/9c/a9ca9c83-4b8f-090e-0bb8-5e6b1e5eebfd/cover.jpg/600x600bb.jpg',
+    durationSec: 173,
+  },
+  {
+    videoId: 'sofia',
+    title: 'Sofia',
+    artist: 'Clairo',
+    genre: 'Bedroom Pop',
+    moodValence: 0.62, // Romantic
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music221/v4/f2/47/06/f24706bc-a90c-f730-bd8a-586ddde8af3e/829299184631.jpg/600x600bb.jpg',
+    durationSec: 188,
+  },
+  {
+    videoId: 'feeling_lonely',
+    title: 'Feeling Lonely',
+    artist: 'boy pablo',
+    genre: 'Indie Pop',
+    moodValence: 0.72,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/56/25/dc/5625dcd5-7e97-6dc7-6421-1bbb9dd7d0c4/192641179129_Cover.jpg/600x600bb.jpg',
+    durationSec: 198,
+  },
+  {
+    videoId: 'locket',
+    title: 'Locket',
+    artist: 'Crumb',
+    genre: 'Psychedelic Rock',
+    moodValence: 0.5,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/a0/b1/28/a0b128b5-4340-4f10-da1a-4d32f434557e/cover.jpg/600x600bb.jpg',
+    durationSec: 317,
+  },
+  {
+    videoId: 'right_side',
+    title: 'Right Side of My Neck',
+    artist: 'Faye Webster',
+    genre: 'Indie Folk',
+    moodValence: 0.32, // Sad / Melancholic
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music124/v4/79/85/4e/79854e3b-cdc6-104a-eb43-39f0b04d8a64/dj.vnuqzcui.jpg/600x600bb.jpg',
+    durationSec: 153,
+  },
+  {
+    videoId: 'freelance',
+    title: 'Freelance',
+    artist: 'Toro y Moi',
+    genre: 'Chillwave',
+    moodValence: 0.88, // Happy / Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/9c/bb/36/9cbb362c-03bc-8a65-cc80-62c38039eeaf/65468.jpg/600x600bb.jpg',
+    durationSec: 226,
+  },
+  {
+    videoId: 'three_nights',
+    title: '3 Nights',
+    artist: 'Dominic Fike',
+    genre: 'Alternative',
+    moodValence: 0.76, // Alternative / Upbeat
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/2d/37/18/2d3718e9-8620-b603-d3cc-f34ce817070d/886447290170.jpg/600x600bb.jpg',
+    durationSec: 177,
+  },
+  {
+    videoId: 'be_sweet',
+    title: 'Be Sweet',
+    artist: 'Japanese Breakfast',
+    genre: 'Indie Pop',
+    moodValence: 0.92, // Happy / Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/93/8b/8b/938b8b5d-1022-414f-995e-a25608fc68c3/17251.jpg/600x600bb.jpg',
+    durationSec: 195,
+  },
+  {
+    videoId: 'arlo_twosided',
+    title: '2SIDED',
+    artist: 'Arlo Parks',
+    genre: 'Indie R&B',
+    moodValence: 0.48,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/86/10/2a/86102a67-2d84-24f7-dd60-4c7a6846ed05/5400863205140_cover.jpg/600x600bb.jpg',
+    durationSec: 177,
+  },
+  {
+    videoId: 'a_little_while',
+    title: 'A Little While',
+    artist: 'Yellow Days',
+    genre: 'Soul',
+    moodValence: 0.42,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/49/59/be/4959be57-388a-ffd3-0d68-f835aa89186b/191018311926.jpg/600x600bb.jpg',
+    durationSec: 169,
+  },
+  {
+    videoId: 'lover_is_a_day',
+    title: 'Lover Is a Day',
+    artist: 'Cuco',
+    genre: 'Romantic',
+    moodValence: 0.3, // Sad / Melancholic Romantic
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music211/v4/5f/ee/f1/5feef125-47cf-2fef-ec80-4b2644dd0cf1/192641025013.png/600x600bb.jpg',
+    durationSec: 456,
+  },
+  {
+    videoId: 'lovers_rock',
+    title: 'Lovers Rock',
+    artist: 'TV Girl',
+    genre: 'Indie Pop',
+    moodValence: 0.7,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music122/v4/3d/09/0c/3d090c87-f02b-3c3c-cedf-603cc900082f/888174780955_cover.jpg/600x600bb.jpg',
+    durationSec: 213,
+  },
+  {
+    videoId: 'can_i_call_you',
+    title: 'Can I Call You Tonight?',
+    artist: 'Dayglow',
+    genre: 'Indie Pop',
+    moodValence: 0.85, // Happy / Uplifting
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/db/c9/d4/dbc9d483-e882-f86d-69b1-25092801e526/5054526793347.jpg/600x600bb.jpg',
+    durationSec: 278,
+  },
+  {
+    videoId: 'slow_burn',
+    title: 'Slow Burn',
+    artist: 'Kacey Musgraves',
+    genre: 'Country',
+    moodValence: 0.65,
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music118/v4/b4/0f/52/b40f5223-fce7-1e5b-b98a-7c98c1995b0b/18UMGIM08200.rgb.jpg/600x600bb.jpg',
+    durationSec: 246,
+  },
+  {
+    videoId: 'feathered_indians',
+    title: 'Feathered Indians',
+    artist: 'Tyler Childers',
+    genre: 'Country',
+    moodValence: 0.75, // Country / Upbeat
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music125/v4/a4/bc/f5/a4bcf544-aa0d-95cf-e2fa-68a834249a8d/888295604161.jpg/600x600bb.jpg',
+    durationSec: 225,
+  },
+  {
+    videoId: 'as_it_was',
+    title: 'As It Was',
+    artist: 'Harry Styles',
+    genre: 'Pop',
+    moodValence: 0.82, // Pop / Upbeat
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/b3/ef/76/b3ef76b8-47ee-7359-e932-555ad859344d/886449987979.jpg/600x600bb.jpg',
+    durationSec: 167,
+  },
+  {
+    videoId: 'from_the_start',
+    title: 'From The Start',
+    artist: 'Laufey',
+    genre: 'Romantic',
+    moodValence: 0.74, // Romantic / Charming
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music116/v4/f5/f2/a7/f5f2a7db-27e1-8070-dfd3-13e018619bc3/5056167177302.jpg/600x600bb.jpg',
+    durationSec: 169,
+  },
+  {
+    videoId: 'are_you_bored_yet',
+    title: 'Are You Bored Yet?',
+    artist: 'Wallows',
+    genre: 'Alternative',
+    moodValence: 0.7, // Alternative / Indie
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music115/v4/35/d5/d3/35d5d341-2856-11b0-97eb-30f57630768e/075679860606.jpg/600x600bb.jpg',
+    durationSec: 178,
+  },
+  {
+    videoId: 'glimpse_of_us',
+    title: 'Glimpse of Us',
+    artist: 'Joji',
+    genre: 'Slowcore',
+    moodValence: 0.18, // Deeply Melancholic
+    artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music112/v4/d5/4d/91/d54d9138-0430-80aa-eb0b-f350c3bc05e5/093624867906.jpg/600x600bb.jpg',
+    durationSec: 233,
+  },
+];
+
+/**
+ * Searches for verified studio tracks silently, strictly capped between 60s and 600s (10 min max).
  */
 export async function searchTracks(query: string, smartAudioMatch: boolean = true): Promise<Track[]> {
   if (!query || query.trim().length === 0) return [];
-  return await VibeAudio.searchTracks(query.trim(), smartAudioMatch);
+  const results = await VibeAudio.searchTracks(query.trim(), smartAudioMatch);
+  return results.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
 }
 
 /**
  * Resolves high-bitrate audio stream URL, checking the 2-hour SQLite cache first.
  */
-export async function resolveStream(videoId: string): Promise<string | null> {
-  // Check 2-hour SQLite cache first
+export async function resolveStream(videoId: string, query?: string): Promise<string | null> {
   const cachedUrl = await getCachedStreamUrl(videoId);
   if (cachedUrl) {
     return cachedUrl;
   }
 
-  // Resolve via native module NewPipeExtractor
-  const resolvedUrl = await VibeAudio.resolveAudioStream(videoId);
+  const resolvedUrl = await VibeAudio.resolveAudioStream(videoId, query);
   if (resolvedUrl) {
     await setCachedStreamUrl(videoId, resolvedUrl);
   }
@@ -36,53 +279,159 @@ export async function resolveStream(videoId: string): Promise<string | null> {
 }
 
 /**
- * Fetches locally generated recommendations seeded by random tracks
- * from listening history or playlists, filtering out any dismissed tracks.
+ * Records adaptive preference learning when a user swipes on a recommendation card.
+ * Swipe Right (Queue): Boost genre heavily (+3.0) and artist moderately (+1.5)
+ * Swipe Left (Dismiss): Penalize genre heavily (-3.0) and artist moderately (-1.5)
  */
-export async function getRecommendations(seedVideoIds?: string[]): Promise<Track[]> {
-  const dismissedSet = await getDismissedTrackIds();
-  const seeds: string[] = seedVideoIds && seedVideoIds.length > 0 ? [...seedVideoIds] : [];
+export async function recordSwipeAction(track: Track, isSwipeRight: boolean): Promise<void> {
+  await recordSwipePreference(track.artist, track.genre, isSwipeRight);
+}
 
-  if (seeds.length === 0) {
-    const recents = await getRecentTracks(5);
-    if (recents.length > 0) {
-      seeds.push(...recents.map((r) => r.videoId));
+/**
+ * Fetches Apple Top Charts directly from public cloud (no local server required).
+ */
+async function fetchAppleTopSongs(): Promise<Track[]> {
+  try {
+    const res = await fetch('https://itunes.apple.com/us/rss/topsongs/limit=30/json');
+    if (!res.ok) return [];
+    const data = await res.json();
+    const entries = data.feed?.entry || [];
+    const tracks: Track[] = [];
+
+    for (const item of entries) {
+      const title = item['im:name']?.label || '';
+      const artist = item['im:artist']?.label || '';
+      const rawArt = item['im:image']?.[2]?.label || item['im:image']?.[1]?.label || '';
+      const art = rawArt.replace(/\/\d+x\d+bb\./, '/600x600bb.');
+      const id = item.id?.attributes?.['im:id'] || `${artist}_${title}`;
+
+      if (title && artist) {
+        tracks.push({
+          videoId: `apple_${id}`,
+          title,
+          artist,
+          genre: item.category?.attributes?.label || 'Pop',
+          artworkUrl: art,
+          durationSec: 210,
+        });
+      }
     }
-  }
 
-  const tracks: Track[] = [];
+    return tracks;
+  } catch (err) {
+    console.warn('Apple cloud charts fetch error:', err);
+    return [];
+  }
+}
+
+/**
+ * Fetches 100% genuine studio music recommendations with multi-layered fallbacks.
+ * Guaranteed to NEVER return an empty deck.
+ */
+export async function getRecommendations(
+  seedVideoIds?: string[],
+  currentTrackId?: string
+): Promise<Track[]> {
+  const [dismissedSet, preferenceWeights, recents] = await Promise.all([
+    getDismissedTrackIds(),
+    getPreferenceWeights(),
+    getRecentTracks(25),
+  ]);
+
+  const recentIdSet = new Set(recents.map((r) => r.videoId));
+  const rawCandidates: Track[] = [];
   const addedIds = new Set<string>();
 
-  // If seeds available, query related tracks for each seed
+  const isCandidateEligible = (t: Track, isStrict: boolean = true): boolean => {
+    if (t.durationSec < 60 || t.durationSec > 600) return false;
+    if (currentTrackId && t.videoId === currentTrackId) return false;
+    if (addedIds.has(t.videoId)) return false;
+
+    if (isStrict) {
+      if (dismissedSet.has(t.videoId)) return false;
+
+      // Penalized artists and genres
+      const artistWeight = preferenceWeights.artists[t.artist] ?? 0;
+      if (artistWeight <= -2.5) return false;
+
+      if (t.genre) {
+        const genreWeight = preferenceWeights.genres[t.genre] ?? 0;
+        if (genreWeight <= -5.0) return false;
+      }
+    }
+
+    return true;
+  };
+
+  // Source 1: Local Stream Server Trending Discoveries
+  try {
+    const trending = await VibeAudio.getTrendingTracks();
+    for (const t of trending) {
+      if (isCandidateEligible(t, true)) {
+        addedIds.add(t.videoId);
+        rawCandidates.push(t);
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to load trending tracks', e);
+  }
+
+  // Source 2: Built-in Curated Discoveries (Always Available)
+  for (const t of BUILTIN_CRATE_DISCOVERIES) {
+    if (isCandidateEligible(t, true)) {
+      addedIds.add(t.videoId);
+      rawCandidates.push(t);
+    }
+  }
+
+  // Source 3: Direct Cloud Top Charts
+  try {
+    const cloudTracks = await fetchAppleTopSongs();
+    for (const t of cloudTracks) {
+      if (isCandidateEligible(t, true)) {
+        addedIds.add(t.videoId);
+        rawCandidates.push(t);
+      }
+    }
+  } catch (e) {
+    console.warn('Failed cloud charts fallback', e);
+  }
+
+  // Source 4: Related tracks based on recent seeds
+  const seeds: string[] = seedVideoIds && seedVideoIds.length > 0 ? [...seedVideoIds] : [];
+  if (seeds.length === 0 && recents.length > 0) {
+    seeds.push(...recents.map((r) => r.videoId));
+  }
+
   if (seeds.length > 0) {
-    // Pick 2-3 seeds randomly
     const shuffledSeeds = seeds.sort(() => 0.5 - Math.random()).slice(0, 3);
     for (const seedId of shuffledSeeds) {
-      const related = await VibeAudio.getRelatedTracks(seedId);
-      for (const t of related) {
-        if (!dismissedSet.has(t.videoId) && !addedIds.has(t.videoId)) {
-          addedIds.add(t.videoId);
-          tracks.push(t);
+      try {
+        const related = await VibeAudio.getRelatedTracks(seedId);
+        for (const t of related) {
+          if (isCandidateEligible(t, true)) {
+            addedIds.add(t.videoId);
+            rawCandidates.push(t);
+          }
         }
+      } catch (e) {
+        console.warn('Failed to get related tracks for seed', seedId, e);
       }
     }
   }
 
-  // Fallback seed recommendations on fresh install or if pool is small
-  if (tracks.length < 8) {
-    const defaultSeeds = ['dQw4w9WgXcQ', 'kJQP7kiw5Fk', 'fJ9rUzIMcZQ'];
-    for (const seedId of defaultSeeds) {
-      const fallbackRelated = await VibeAudio.getRelatedTracks(seedId);
-      for (const t of fallbackRelated) {
-        if (!dismissedSet.has(t.videoId) && !addedIds.has(t.videoId)) {
-          addedIds.add(t.videoId);
-          tracks.push(t);
-        }
+  // Absolute safety net: if everything was dismissed or filtered out, relax strictness
+  if (rawCandidates.length === 0) {
+    for (const t of BUILTIN_CRATE_DISCOVERIES) {
+      if (!currentTrackId || t.videoId !== currentTrackId) {
+        rawCandidates.push(t);
       }
     }
   }
 
-  return tracks.sort(() => 0.5 - Math.random());
+  // Multi-criteria edge intelligence ranking:
+  // Criteria 1 (Artist preference), Criteria 2 (Musical tours & mood pacing), Criteria 3 (1-in-3 exploration + explanations)
+  return getSmartRecommendations(rawCandidates, currentTrackId, dismissedSet);
 }
 
 export async function dismissRecommendation(videoId: string): Promise<void> {

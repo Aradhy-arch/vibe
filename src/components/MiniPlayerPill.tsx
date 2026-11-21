@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -17,6 +16,7 @@ import { Music, Pause, Play, SkipForward } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { Colors, Typography } from '../theme/catppuccin';
+import { SongArtwork } from './SongArtwork';
 
 export const MiniPlayerPill: React.FC = () => {
   const {
@@ -57,7 +57,7 @@ export const MiniPlayerPill: React.FC = () => {
       }
     })
     .onEnd((event) => {
-      if (event.translationY < -40 || event.velocityY < -300) {
+      if (event.translationY < -40 || event.velocityY > 300) {
         runOnJS(expandNowPlaying)();
       }
       translateY.value = withSpring(0);
@@ -78,6 +78,7 @@ export const MiniPlayerPill: React.FC = () => {
           activeOpacity={0.9}
           onPress={expandNowPlaying}
           style={styles.pill}
+          accessibilityLabel="Open now playing"
         >
           {/* Thin Mauve Progress Bar Line across top */}
           <View style={styles.progressBarTrack}>
@@ -89,24 +90,24 @@ export const MiniPlayerPill: React.FC = () => {
             />
           </View>
 
-          {/* Left Thumbnail */}
-          {currentTrack.artworkUrl ? (
-            <Image
-              source={{ uri: currentTrack.artworkUrl }}
-              style={styles.thumbnail}
-              resizeMode="cover"
+          {/* Left Thumbnail with Guaranteed Music Icon Base Layer */}
+          <View style={styles.thumbnailWrapper}>
+            <SongArtwork
+              uri={currentTrack.artworkUrl}
+              size={42}
+              borderRadius={10}
+              iconSize={20}
             />
-          ) : (
-            <View style={[styles.thumbnail, styles.fallbackThumbnail]}>
-              <Music size={18} color={Colors.textMuted} />
-            </View>
-          )}
+          </View>
 
-          {/* Center Info */}
+          {/* Center Info with Mauve Music Icon Indicator */}
           <View style={styles.infoWrapper}>
-            <Text style={styles.title} numberOfLines={1}>
-              {currentTrack.title}
-            </Text>
+            <View style={styles.titleRow}>
+              <Music size={13} color={Colors.mauve} style={styles.musicLeadingIcon} />
+              <Text style={styles.title} numberOfLines={1}>
+                {currentTrack.title}
+              </Text>
+            </View>
             <Text style={styles.artist} numberOfLines={1}>
               {currentTrack.artist}
             </Text>
@@ -118,6 +119,7 @@ export const MiniPlayerPill: React.FC = () => {
               onPress={handlePlayPause}
               style={styles.iconButton}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
               {playbackState.isPlaying ? (
                 <Pause size={20} color={Colors.mauve} />
@@ -130,6 +132,7 @@ export const MiniPlayerPill: React.FC = () => {
               onPress={handleSkipNext}
               style={styles.iconButton}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Skip to next track"
             >
               <SkipForward size={20} color={Colors.textPrimary} />
             </TouchableOpacity>
@@ -157,12 +160,13 @@ const styles = StyleSheet.create({
     borderRadius: 20,
     paddingVertical: 8,
     paddingHorizontal: 12,
+    position: 'relative',
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.4,
+    shadowOpacity: 0.35,
     shadowRadius: 10,
-    elevation: 10,
+    elevation: 8,
   },
   progressBarTrack: {
     position: 'absolute',
@@ -170,33 +174,38 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     height: 2.5,
-    backgroundColor: 'rgba(69, 71, 90, 0.4)',
+    backgroundColor: 'rgba(203, 166, 247, 0.15)',
   },
   progressBarFill: {
     height: '100%',
     backgroundColor: Colors.mauve,
   },
-  thumbnail: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: Colors.surface,
-  },
-  fallbackThumbnail: {
-    justifyContent: 'center',
-    alignItems: 'center',
+  thumbnailWrapper: {
+    position: 'relative',
   },
   infoWrapper: {
     flex: 1,
-    marginHorizontal: 12,
+    marginLeft: 10,
+    marginRight: 8,
+    justifyContent: 'center',
+  },
+  titleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  musicLeadingIcon: {
+    marginRight: 4,
   },
   title: {
-    ...Typography.titleMedium,
-    fontSize: 14,
-    fontWeight: '600',
+    ...Typography.body,
+    fontSize: 13,
+    fontWeight: '700',
+    color: Colors.textPrimary,
+    flex: 1,
   },
   artist: {
     ...Typography.caption,
+    fontSize: 11,
     color: Colors.textSecondary,
     marginTop: 2,
   },
@@ -206,10 +215,6 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    justifyContent: 'center',
-    alignItems: 'center',
+    padding: 6,
   },
 });

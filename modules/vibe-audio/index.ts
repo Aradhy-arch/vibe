@@ -1,6 +1,6 @@
 import { EventEmitter, requireNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
-import { createAudioPlayer, AudioPlayer } from 'expo-audio';
+import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 
 export interface Subscription {
   remove: () => void;
@@ -33,12 +33,14 @@ try {
     nativeEventEmitter = new EventEmitter(VibeAudioNative);
   }
 } catch {
-  // Graceful fallback for non-native environments or preliminary type checks
   VibeAudioNative = null;
 }
 
-// Fallback audio player for Expo Go and development environments
+// Fallback audio player for Expo Go
 let fallbackPlayer: AudioPlayer | null = null;
+let lastStatusEmitTime = 0;
+let lastPlayingState = false;
+let trackEndedFired = false;
 
 let mockState: PlaybackState = {
   isPlaying: false,
@@ -50,149 +52,116 @@ let mockState: PlaybackState = {
 };
 
 const listeners = new Set<(state: PlaybackState) => void>();
+const trackEndedListeners = new Set<(data: { videoId: string }) => void>();
+const LOCAL_STREAM_SERVER = 'http://192.168.31.30:8082';
+
+export async function getTrendingTracks(): Promise<Track[]> {
+  try {
+    const res = await fetch(`${LOCAL_STREAM_SERVER}/trending`);
+    if (res.ok) {
+      const data: Track[] = await res.json();
+      if (data && data.length > 0) {
+        return data.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
+      }
+    }
+  } catch (e) {
+    console.warn('Failed to fetch trending from stream server', e);
+  }
+  return [];
+}
 
 export async function searchTracks(query: string, smartAudioMatch: boolean = true): Promise<Track[]> {
   if (VibeAudioNative?.searchTracks) {
     try {
       const nativeResults = await VibeAudioNative.searchTracks(query, smartAudioMatch);
-      if (nativeResults && nativeResults.length > 0) return nativeResults;
+      if (nativeResults && nativeResults.length > 0) {
+        return nativeResults.filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
+      }
     } catch (e) {
-      console.warn('Native search error, falling back to online search', e);
+      console.warn('Native search error, trying stream server', e);
     }
   }
 
-  // Live online music search when native NewPipeExtractor is not compiled (e.g., Expo Go)
+  // 1. Query full songs via local stream resolver with strict filters
+  try {
+    const res = await fetch(`${LOCAL_STREAM_SERVER}/search?q=${encodeURIComponent(query)}`);
+    if (res.ok) {
+      const data: Track[] = await res.json();
+      if (data && data.length > 0) {
+        return data.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
+      }
+    }
+  } catch (e) {
+    console.warn('Stream server search unreachable, falling back', e);
+  }
+
+  // 2. Secondary fallback directly to iTunes Music
   try {
     const res = await fetch(
-      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=30`
+      `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=25`
     );
     if (res.ok) {
       const data = await res.json();
       if (data.results && data.results.length > 0) {
-        return data.results.map((item: any) => ({
-          videoId: String(item.trackId || Math.random().toString(36).substring(7)),
-          title: item.trackName || 'Unknown Title',
-          artist: item.artistName || 'Unknown Artist',
-          artworkUrl: item.artworkUrl100
-            ? item.artworkUrl100.replace('100x100bb', '600x600bb')
-            : 'https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=600&q=80',
-          durationSec: Math.round((item.trackTimeMillis || 180000) / 1000),
-          streamUrl: item.previewUrl || 'https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3',
-        }));
+        return data.results
+          .map((item: any) => {
+            const sec = Math.round((item.trackTimeMillis || 180000) / 1000);
+            let art = item.artworkUrl100
+              ? item.artworkUrl100.replace('100x100bb', '600x600bb')
+              : '';
+            if (art.startsWith('//')) art = `https:${art}`;
+
+            return {
+              videoId: String(item.trackId),
+              title: item.trackName || 'Unknown Title',
+              artist: item.artistName || 'Unknown Artist',
+              artworkUrl: art,
+              durationSec: sec,
+              streamUrl: `${LOCAL_STREAM_SERVER}/stream?q=${encodeURIComponent(`${item.artistName} - ${item.trackName}`)}`,
+            };
+          })
+          .filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
       }
     }
   } catch (e) {
-    console.warn('Online search fetch failed, checking local catalog', e);
+    console.warn('Secondary fallback failed', e);
   }
 
-  // Fallback realistic catalog
-  const mockCatalog: Track[] = [
-    {
-      videoId: 'mock_1',
-      title: 'Midnight City',
-      artist: 'M83',
-      artworkUrl: 'https://images.unsplash.com/photo-1514525253161-7a46d19cd819?w=600&q=80',
-      durationSec: 243,
-      streamUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
-    },
-    {
-      videoId: 'mock_2',
-      title: 'Starboy',
-      artist: 'The Weeknd, Daft Punk',
-      artworkUrl: 'https://images.unsplash.com/photo-1470225620780-dba8ba36b745?w=600&q=80',
-      durationSec: 230,
-      streamUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
-    },
-    {
-      videoId: 'mock_3',
-      title: 'Resonance',
-      artist: 'HOME',
-      artworkUrl: 'https://images.unsplash.com/photo-1518709268805-4e9042af9f23?w=600&q=80',
-      durationSec: 212,
-      streamUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
-    },
-  ];
-
-  return mockCatalog.filter(
-    (t) =>
-      t.title.toLowerCase().includes(query.toLowerCase()) ||
-      t.artist.toLowerCase().includes(query.toLowerCase())
-  );
+  return [];
 }
 
-export async function resolveAudioStream(videoId: string): Promise<string | null> {
+export async function resolveAudioStream(videoId: string, query?: string): Promise<string | null> {
   if (VibeAudioNative?.resolveAudioStream) {
     return await VibeAudioNative.resolveAudioStream(videoId);
   }
 
-  // In Expo Go, lookup track or fallback to demo stream
-  try {
-    const res = await fetch(`https://itunes.apple.com/lookup?id=${videoId}`);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.results && data.results[0]?.previewUrl) {
-        return data.results[0].previewUrl;
-      }
-    }
-  } catch (e) {
-    console.warn('Fallback resolve error', e);
-  }
-
-  return 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a';
+  const qParam = query ? `&q=${encodeURIComponent(query)}` : '';
+  return `${LOCAL_STREAM_SERVER}/stream?v=${encodeURIComponent(videoId)}${qParam}`;
 }
 
 export async function getRelatedTracks(videoId: string): Promise<Track[]> {
   if (VibeAudioNative?.getRelatedTracks) {
     try {
       const results = await VibeAudioNative.getRelatedTracks(videoId);
-      if (results && results.length > 0) return results;
+      if (results && results.length > 0) {
+        return results.filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
+      }
     } catch (e) {
-      console.warn('Native getRelatedTracks error, returning seeds', e);
+      console.warn('Native getRelatedTracks error, returning fresh discoveries', e);
     }
   }
 
-  // Live online recommendations in Expo Go
-  try {
-    const terms = ['synthwave', 'indie', 'electronic', 'lofi', 'chillout'];
-    const randomTerm = terms[Math.floor(Math.random() * terms.length)];
-    const res = await fetch(
-      `https://itunes.apple.com/search?term=${randomTerm}&entity=song&limit=15`
-    );
-    if (res.ok) {
-      const data = await res.json();
-      if (data.results && data.results.length > 0) {
-        return data.results.map((item: any) => ({
-          videoId: String(item.trackId || Math.random().toString(36).substring(7)),
-          title: item.trackName || 'Unknown Title',
-          artist: item.artistName || 'Unknown Artist',
-          artworkUrl: item.artworkUrl100
-            ? item.artworkUrl100.replace('100x100bb', '600x600bb')
-            : 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=600&q=80',
-          durationSec: Math.round((item.trackTimeMillis || 180000) / 1000),
-          streamUrl: item.previewUrl || 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
-        }));
-      }
-    }
-  } catch (e) {
-    console.warn('Online related tracks failed', e);
-  }
+  const trending = await getTrendingTracks();
+  if (trending.length > 0) return trending;
 
   return [
     {
-      videoId: 'rec_1',
-      title: 'After Dark',
-      artist: 'Mr.Kitty',
-      artworkUrl: 'https://images.unsplash.com/photo-1508700115892-45ecd05ae2ad?w=600&q=80',
-      durationSec: 259,
-      streamUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
-    },
-    {
-      videoId: 'rec_2',
-      title: 'Chamber of Reflection',
-      artist: 'Mac DeMarco',
-      artworkUrl: 'https://images.unsplash.com/photo-1459749411175-04bf5292ceea?w=600&q=80',
-      durationSec: 231,
-      streamUrl: 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a',
+      videoId: 'show_me_how',
+      title: 'Show Me How',
+      artist: 'Men I Trust',
+      artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg',
+      durationSec: 215,
+      streamUrl: `${LOCAL_STREAM_SERVER}/stream?q=Men+I+Trust+-+Show+Me+How`,
     },
   ];
 }
@@ -201,19 +170,50 @@ export async function playTrack(track: Track): Promise<void> {
   if (VibeAudioNative?.playTrack) {
     VibeAudioNative.playTrack(track);
   } else {
-    // Play real audio in Expo Go via expo-audio
-    const url = track.streamUrl || 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview221/v4/11/71/d6/1171d6ad-3c96-e027-2af6-58028426588c/mzaf_15137631797407745471.plus.aac.p.m4a';
+    // Ensure device audio mode is configured for playback (even in silent mode)
+    try {
+      await setAudioModeAsync({
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
+      });
+    } catch {}
+
+    // Play full audio stream in Expo Go via expo-audio
+    const url =
+      track.streamUrl ||
+      `${LOCAL_STREAM_SERVER}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`;
+
+    // Reset track ended guard for new track
+    trackEndedFired = false;
+
     try {
       if (!fallbackPlayer) {
         fallbackPlayer = createAudioPlayer(url);
         fallbackPlayer.addListener('playbackStatusUpdate', (status: any) => {
-          mockState = {
-            ...mockState,
-            isPlaying: !!status.playing,
-            positionMs: Math.round((status.currentTime || 0) * 1000),
-            durationMs: Math.round((status.duration || 0) * 1000) || mockState.durationMs,
-          };
-          listeners.forEach((cb) => cb(mockState));
+          const now = Date.now();
+          const isPlaying = !!status.playing;
+          const posMs = Math.round((status.currentTime || 0) * 1000);
+          const durMs = Math.round((status.duration || 0) * 1000) || mockState.durationMs;
+
+          // Single-fire auto track completion detection
+          if (status.didJustFinish && !trackEndedFired) {
+            trackEndedFired = true;
+            if (!mockState.loopMode) {
+              trackEndedListeners.forEach((cb) => cb({ videoId: mockState.currentTrack?.videoId || '' }));
+            }
+          }
+
+          if (isPlaying !== lastPlayingState || now - lastStatusEmitTime >= 800) {
+            lastStatusEmitTime = now;
+            lastPlayingState = isPlaying;
+            mockState = {
+              ...mockState,
+              isPlaying,
+              positionMs: posMs,
+              durationMs: durMs,
+            };
+            listeners.forEach((cb) => cb(mockState));
+          }
         });
       } else {
         fallbackPlayer.replace(url);
@@ -269,7 +269,13 @@ export async function seekTo(positionMs: number): Promise<void> {
   if (VibeAudioNative?.seekTo) {
     VibeAudioNative.seekTo(positionMs);
   } else {
-    fallbackPlayer?.seekTo(positionMs / 1000);
+    if (fallbackPlayer) {
+      try {
+        await fallbackPlayer.seekTo(positionMs / 1000);
+      } catch (e) {
+        console.warn('Seek error', e);
+      }
+    }
     mockState = { ...mockState, positionMs };
     listeners.forEach((cb) => cb(mockState));
   }
@@ -278,6 +284,8 @@ export async function seekTo(positionMs: number): Promise<void> {
 export async function skipNext(): Promise<void> {
   if (VibeAudioNative?.skipNext) {
     VibeAudioNative.skipNext();
+  } else {
+    trackEndedListeners.forEach((cb) => cb({ videoId: mockState.currentTrack?.videoId || '' }));
   }
 }
 
@@ -328,12 +336,10 @@ export function addTrackEndedListener(listener: (data: { videoId: string }) => v
   if (nativeEventEmitter) {
     return nativeEventEmitter.addListener('onTrackEnded', listener);
   }
-  return { remove: () => {} };
-}
-
-export function addErrorListener(listener: (data: { message: string }) => void): Subscription {
-  if (nativeEventEmitter) {
-    return nativeEventEmitter.addListener('onError', listener);
-  }
-  return { remove: () => {} };
+  trackEndedListeners.add(listener);
+  return {
+    remove: () => {
+      trackEndedListeners.delete(listener);
+    },
+  };
 }

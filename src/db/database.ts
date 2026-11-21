@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { AppSettings, DismissedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
+import { AppSettings, DismissedTrack, DownloadedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -65,6 +65,24 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS downloaded_tracks (
+      video_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      artwork_url TEXT,
+      local_uri TEXT NOT NULL,
+      local_artwork_uri TEXT,
+      duration_sec INTEGER NOT NULL,
+      downloaded_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS preference_weights (
+      key TEXT PRIMARY KEY,
+      type TEXT NOT NULL,
+      score REAL NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
   `);
 
   // Initialize default settings if absent
@@ -83,6 +101,11 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
   for (const [key, val] of Object.entries(defaults)) {
     await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', [key, val]);
   }
+
+  // Purge any stale 404 mock URLs from earlier test sessions
+  await database.runAsync(
+    "DELETE FROM recent_tracks WHERE artwork_url LIKE '%OZRYzH0Q0zA%' OR artwork_url LIKE '%24UMGIM89620%'"
+  );
 }
 
 // ==========================================
@@ -227,6 +250,12 @@ export async function reorderPlaylistTracks(playlistId: string, trackIdsInOrder:
   }
 }
 
+export async function getAllPlaylistArtists(): Promise<string[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ artist: string }>('SELECT artist FROM playlist_tracks');
+  return rows.map((r) => r.artist);
+}
+
 // ==========================================
 // Recent Tracks
 // ==========================================
@@ -277,6 +306,11 @@ export async function getRecentTracks(limit: number = 20): Promise<RecentTrack[]
     durationSec: r.duration_sec,
     playedAt: r.played_at,
   }));
+}
+
+export async function clearRecentTracks(): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM recent_tracks;');
 }
 
 // ==========================================
@@ -371,4 +405,135 @@ export async function updateSetting<K extends keyof AppSettings>(
     dbKey,
     String(value),
   ]);
+}
+
+// ==========================================
+// Swipe Preferences Learning Mechanism
+// ==========================================
+
+export async function recordSwipePreference(
+  artist: string,
+  genre: string | undefined,
+  isSwipeRight: boolean
+): Promise<void> {
+  const db = await getDatabase();
+  const now = Date.now();
+
+  // Weights: Right swipe boosts genre heavily (+3.0) and artist moderately (+1.5)
+  // Left swipe penalizes genre heavily (-3.0) and artist moderately (-1.5)
+  const genreDelta = isSwipeRight ? 3.0 : -3.0;
+  const artistDelta = isSwipeRight ? 1.5 : -1.5;
+
+  if (genre && genre.trim().length > 0) {
+    const cleanGenre = genre.trim();
+    const existing = await db.getFirstAsync<{ score: number }>(
+      'SELECT score FROM preference_weights WHERE key = ?',
+      [`genre:${cleanGenre}`]
+    );
+    const newScore = (existing?.score || 0) + genreDelta;
+    await db.runAsync(
+      'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
+      [`genre:${cleanGenre}`, 'genre', newScore, now]
+    );
+  }
+
+  if (artist && artist.trim().length > 0) {
+    const cleanArtist = artist.trim();
+    const existing = await db.getFirstAsync<{ score: number }>(
+      'SELECT score FROM preference_weights WHERE key = ?',
+      [`artist:${cleanArtist}`]
+    );
+    const newScore = (existing?.score || 0) + artistDelta;
+    await db.runAsync(
+      'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
+      [`artist:${cleanArtist}`, 'artist', newScore, now]
+    );
+  }
+}
+
+export async function getPreferenceWeights(): Promise<{
+  artists: Record<string, number>;
+  genres: Record<string, number>;
+}> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ key: string; type: string; score: number }>(
+    'SELECT key, type, score FROM preference_weights'
+  );
+
+  const artists: Record<string, number> = {};
+  const genres: Record<string, number> = {};
+
+  for (const r of rows) {
+    if (r.type === 'artist') {
+      const name = r.key.replace('artist:', '');
+      artists[name] = r.score;
+    } else if (r.type === 'genre') {
+      const name = r.key.replace('genre:', '');
+      genres[name] = r.score;
+    }
+  }
+
+  return { artists, genres };
+}
+
+// ==========================================
+// Offline Downloaded Tracks CRUD
+// ==========================================
+
+export async function saveDownloadedTrack(track: DownloadedTrack): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO downloaded_tracks 
+     (video_id, title, artist, artwork_url, local_uri, local_artwork_uri, duration_sec, downloaded_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      track.videoId,
+      track.title,
+      track.artist,
+      track.artworkUrl,
+      track.localUri,
+      track.localArtworkUri || null,
+      track.durationSec,
+      track.downloadedAt,
+    ]
+  );
+}
+
+export async function getDownloadedTracks(): Promise<DownloadedTrack[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string;
+    local_uri: string;
+    local_artwork_uri: string | null;
+    duration_sec: number;
+    downloaded_at: number;
+  }>('SELECT * FROM downloaded_tracks ORDER BY downloaded_at DESC');
+
+  return rows.map((r) => ({
+    videoId: r.video_id,
+    title: r.title,
+    artist: r.artist,
+    artworkUrl: r.artwork_url,
+    localUri: r.local_uri,
+    localArtworkUri: r.local_artwork_uri || undefined,
+    durationSec: r.duration_sec,
+    downloadedAt: r.downloaded_at,
+  }));
+}
+
+export async function deleteDownloadedTrack(videoId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM downloaded_tracks WHERE video_id = ?', [videoId]);
+}
+
+export async function isTrackDownloaded(videoId: string): Promise<boolean> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM downloaded_tracks WHERE video_id = ?',
+    [videoId]
+  );
+  return (row?.count || 0) > 0;
 }

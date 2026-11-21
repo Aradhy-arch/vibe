@@ -1,8 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
-  Image,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -10,14 +9,25 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ListPlus, Music, Plus, RefreshCw, Sparkles } from 'lucide-react-native';
+import {
+  ChevronDown,
+  ChevronUp,
+  ListMusic,
+  ListPlus,
+  Plus,
+  RefreshCw,
+  Sparkles,
+  X,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { usePlayer } from '../context/PlayerContext';
 import {
   dismissRecommendation,
   getRecommendations,
+  recordSwipeAction,
   searchTracks as searchMusicTracks,
 } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
@@ -28,7 +38,18 @@ interface HomeScreenProps {
 }
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
-  const { playTrack, addToQueue, removeFromQueue, queue, recents, showToast, settings } = usePlayer();
+  const {
+    playbackState,
+    playTrack,
+    addToQueue,
+    removeFromQueue,
+    reorderQueue,
+    clearQueue,
+    queue,
+    recents,
+    showToast,
+    settings,
+  } = usePlayer();
 
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
@@ -37,11 +58,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
 
-  // Load recommendations
+  // Track current playing track via ref so changing songs NEVER auto-refreshes recommendation cards
+  const currentTrackIdRef = useRef<string | undefined>(playbackState.currentTrack?.videoId);
+  currentTrackIdRef.current = playbackState.currentTrack?.videoId;
+
+  // Load recommendations only when explicitly requested (manual refresh, pull to refresh, or first mount)
   const loadRecommendations = useCallback(async () => {
     setIsLoadingRecs(true);
     try {
-      const recs = await getRecommendations();
+      const recs = await getRecommendations(undefined, currentTrackIdRef.current);
       setRecommendations(recs);
     } catch (e) {
       console.warn('Failed to load recommendations', e);
@@ -51,6 +76,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
     }
   }, []);
 
+  // Run only once on initial screen mount
   useEffect(() => {
     loadRecommendations();
   }, [loadRecommendations]);
@@ -86,39 +112,59 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
     };
   }, [searchQuery, settings.smartAudioMatch]);
 
-  // Recommendation Swipe Actions
-  const handleSwipeLeftDismiss = async (track: Track) => {
-    await dismissRecommendation(track.videoId);
-    setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
-    showToast(`Dismissed "${track.title}"`);
-  };
+  // Recommendation Swipe Actions: Adaptive learning on swipe left & right
+  const handleSwipeLeftDismiss = useCallback(
+    async (track: Track) => {
+      // Swipe Left: Penalize genre (-3.0) and artist (-1.5)
+      await recordSwipeAction(track, false);
+      await dismissRecommendation(track.videoId);
+      setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
+      showToast(`Dismissed "${track.title}" (learning preferences)`);
+    },
+    [showToast]
+  );
 
-  const handleSwipeRightQueue = (track: Track) => {
-    addToQueue(track);
-    const queuedIndex = queue.length;
-    setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
-    showToast(`Added "${track.title}" to queue`, 'Undo', () => {
-      removeFromQueue(queuedIndex);
-      setRecommendations((prev) => [track, ...prev]);
-    });
-  };
+  const handleSwipeRightQueue = useCallback(
+    async (track: Track) => {
+      // Swipe Right: Boost genre (+3.0) and artist (+1.5)
+      await recordSwipeAction(track, true);
+      addToQueue(track);
+      const queuedIndex = queue.length;
+      setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
+      showToast(`Added "${track.title}" to Up Next`, 'Undo', () => {
+        removeFromQueue(queuedIndex);
+        setRecommendations((prev) => [track, ...prev]);
+      });
+    },
+    [addToQueue, queue.length, removeFromQueue, showToast]
+  );
 
-  const handleCardTap = (track: Track) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    playTrack(track, [track, ...recommendations]);
-  };
+  const handleCardTap = useCallback(
+    (track: Track) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      // Play only this selected track without dumping all recommendation cards into Up Next
+      playTrack(track, [track]);
+    },
+    [playTrack]
+  );
 
-  const handleRecentTap = (recent: RecentTrack) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const track: Track = {
-      videoId: recent.videoId,
-      title: recent.title,
-      artist: recent.artist,
-      artworkUrl: recent.artworkUrl,
-      durationSec: recent.durationSec,
-    };
-    playTrack(track);
-  };
+  const handleRecentTap = useCallback(
+    (recent: RecentTrack) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      const track: Track = {
+        videoId: recent.videoId,
+        title: recent.title,
+        artist: recent.artist,
+        artworkUrl: recent.artworkUrl,
+        durationSec: recent.durationSec,
+      };
+      playTrack(track);
+    },
+    [playTrack]
+  );
+
+  // Up Next tracks: queue items positioned after the currently playing track
+  const upNextTracks = queue.slice(playbackState.queueIndex + 1);
 
   // Search Results Mode
   if (searchQuery.trim().length > 0) {
@@ -137,6 +183,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
             data={searchResults}
             keyExtractor={(item) => item.videoId}
             contentContainerStyle={styles.searchList}
+            initialNumToRender={10}
+            maxToRenderPerBatch={10}
+            windowSize={5}
             renderItem={({ item }) => (
               <View style={styles.searchRow}>
                 <TouchableOpacity
@@ -144,13 +193,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
                   style={styles.searchMain}
                   activeOpacity={0.7}
                 >
-                  {item.artworkUrl ? (
-                    <Image source={{ uri: item.artworkUrl }} style={styles.searchThumb} />
-                  ) : (
-                    <View style={[styles.searchThumb, styles.fallbackThumb]}>
-                      <Music size={18} color={Colors.textMuted} />
-                    </View>
-                  )}
+                  <SongArtwork uri={item.artworkUrl} size={48} borderRadius={8} />
                   <View style={styles.searchMeta}>
                     <Text style={styles.searchTitle} numberOfLines={1}>
                       {item.title}
@@ -236,13 +279,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
                 style={styles.recentCard}
                 activeOpacity={0.8}
               >
-                {item.artworkUrl ? (
-                  <Image source={{ uri: item.artworkUrl }} style={styles.recentImage} />
-                ) : (
-                  <View style={[styles.recentImage, styles.fallbackThumb]}>
-                    <Music size={24} color={Colors.textMuted} />
-                  </View>
-                )}
+                <SongArtwork uri={item.artworkUrl} size={110} borderRadius={14} iconSize={36} />
                 <Text style={styles.recentTitle} numberOfLines={1}>
                   {item.title}
                 </Text>
@@ -255,12 +292,108 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
         </View>
       )}
 
-      {/* 2. Recommended Section: Crate Digging Feed with Tinder Swipe Cards */}
+      {/* 2. UP NEXT SECTION (Placed directly above Recommendations, with drag/reorder controls) */}
+      {upNextTracks.length > 0 && (
+        <View style={styles.section}>
+          <View style={styles.recHeaderRow}>
+            <View style={styles.badgeRow}>
+              <ListMusic size={17} color={Colors.mauve} />
+              <Text style={styles.sectionTitle}>Up Next ({upNextTracks.length})</Text>
+            </View>
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                clearQueue();
+              }}
+              style={styles.clearQueueBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            >
+              <Text style={styles.clearQueueText}>Clear</Text>
+            </TouchableOpacity>
+          </View>
+          <Text style={styles.crateSubtitle}>
+            Drag or use arrows to change order • Tap to play
+          </Text>
+
+          <View style={styles.upNextList}>
+            {upNextTracks.map((track, idx) => {
+              const actualQueueIndex = playbackState.queueIndex + 1 + idx;
+              return (
+                <View key={`${track.videoId}_${idx}`} style={styles.upNextRow}>
+                  <TouchableOpacity
+                    style={styles.upNextMain}
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      playTrack(track, queue, actualQueueIndex);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <SongArtwork uri={track.artworkUrl} size={46} borderRadius={8} />
+                    <View style={styles.upNextMeta}>
+                      <Text style={styles.upNextTitle} numberOfLines={1}>
+                        {track.title}
+                      </Text>
+                      <Text style={styles.upNextArtist} numberOfLines={1}>
+                        {track.artist}
+                      </Text>
+                    </View>
+                  </TouchableOpacity>
+
+                  {/* Up / Down Reorder Arrows & Remove Button */}
+                  <View style={styles.upNextActions}>
+                    {idx > 0 && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          reorderQueue(actualQueueIndex, actualQueueIndex - 1);
+                        }}
+                        style={styles.reorderBtn}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        accessibilityLabel="Move track up"
+                      >
+                        <ChevronUp size={18} color={Colors.mauve} />
+                      </TouchableOpacity>
+                    )}
+
+                    {idx < upNextTracks.length - 1 && (
+                      <TouchableOpacity
+                        onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          reorderQueue(actualQueueIndex, actualQueueIndex + 1);
+                        }}
+                        style={styles.reorderBtn}
+                        hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+                        accessibilityLabel="Move track down"
+                      >
+                        <ChevronDown size={18} color={Colors.textSecondary} />
+                      </TouchableOpacity>
+                    )}
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        removeFromQueue(actualQueueIndex);
+                      }}
+                      style={styles.removeQueueBtn}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      accessibilityLabel="Remove from queue"
+                    >
+                      <X size={16} color={Colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              );
+            })}
+          </View>
+        </View>
+      )}
+
+      {/* 3. Recommended Section: Recommendations Feed with Tinder Swipe Cards */}
       <View style={styles.section}>
         <View style={styles.recHeaderRow}>
           <View style={styles.badgeRow}>
             <Sparkles size={16} color={Colors.mauve} />
-            <Text style={styles.sectionTitle}>Crate Digging</Text>
+            <Text style={styles.sectionTitle}>Recommendations</Text>
           </View>
           <TouchableOpacity
             onPress={() => {
@@ -283,7 +416,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
           </View>
         ) : recommendations.length === 0 ? (
           <View style={styles.cardEmptyContainer}>
-            <Text style={styles.emptyText}>You've dug through all current crates!</Text>
+            <Text style={styles.emptyText}>You've viewed all current recommendations!</Text>
             <TouchableOpacity
               onPress={loadRecommendations}
               style={styles.reloadBtn}
@@ -325,7 +458,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
         )}
       </View>
 
-      {/* Target Modal for Crate Digging or Home */}
+      {/* Target Modal for Recommendations or Home */}
       <AddToPlaylistModal
         visible={!!playlistTargetTrack}
         onClose={() => setPlaylistTargetTrack(null)}
@@ -350,7 +483,7 @@ const styles = StyleSheet.create({
     padding: 32,
   },
   section: {
-    marginTop: 16,
+    marginTop: 18,
     paddingHorizontal: 20,
   },
   sectionTitle: {
@@ -371,11 +504,24 @@ const styles = StyleSheet.create({
   refreshIconBtn: {
     padding: 6,
   },
+  clearQueueBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 12,
+    backgroundColor: Colors.surfacePill,
+    borderColor: Colors.border,
+    borderWidth: 1,
+  },
+  clearQueueText: {
+    ...Typography.caption,
+    color: Colors.mauve,
+    fontWeight: '600',
+  },
   crateSubtitle: {
     ...Typography.caption,
     color: Colors.textMuted,
     marginTop: 4,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   recentsStrip: {
     paddingVertical: 12,
@@ -383,14 +529,6 @@ const styles = StyleSheet.create({
   },
   recentCard: {
     width: 110,
-  },
-  recentImage: {
-    width: 110,
-    height: 110,
-    borderRadius: 12,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    backgroundColor: Colors.surface,
   },
   recentTitle: {
     ...Typography.body,
@@ -403,6 +541,57 @@ const styles = StyleSheet.create({
     fontSize: 11,
     color: Colors.textSecondary,
     marginTop: 2,
+  },
+  upNextList: {
+    marginBottom: 8,
+    gap: 8,
+  },
+  upNextRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 8,
+  },
+  upNextMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  upNextMeta: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 8,
+  },
+  upNextTitle: {
+    ...Typography.body,
+    fontSize: 14,
+    fontWeight: '600',
+    color: Colors.textPrimary,
+  },
+  upNextArtist: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    marginTop: 2,
+  },
+  upNextActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 4,
+  },
+  reorderBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: Colors.surfacePill,
+  },
+  removeQueueBtn: {
+    padding: 6,
+    borderRadius: 8,
+    backgroundColor: Colors.surfacePill,
+    marginLeft: 2,
   },
   cardStackContainer: {
     height: 480,
@@ -464,16 +653,6 @@ const styles = StyleSheet.create({
   searchMain: {
     flex: 1,
     flexDirection: 'row',
-    alignItems: 'center',
-  },
-  searchThumb: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
-    backgroundColor: Colors.surfacePill,
-  },
-  fallbackThumb: {
-    justifyContent: 'center',
     alignItems: 'center',
   },
   searchMeta: {

@@ -5,6 +5,22 @@ export interface Track {
   artworkUrl: string;
   durationSec: number;
   streamUrl?: string | null;
+  genre?: string;
+  localUri?: string;
+  moodValence?: number; // 0.0 (sad/melancholic) to 1.0 (happy/uplifting)
+  isExploratory?: boolean; // True if this track is the 1-in-3 exploration card
+  explanation?: string; // Natural language rationale explaining why this track was recommended
+}
+
+export interface DownloadedTrack {
+  videoId: string;
+  title: string;
+  artist: string;
+  artworkUrl: string;
+  localUri: string;
+  localArtworkUri?: string;
+  durationSec: number;
+  downloadedAt: number;
 }
 
 export interface Playlist {

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Dimensions,
   Image,
@@ -32,15 +32,20 @@ interface SwipeableRecommendCardProps {
   isTopCard?: boolean;
 }
 
-export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
+const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = ({
   track,
   onSwipeLeft,
   onSwipeRight,
   onTap,
   isTopCard = true,
 }) => {
+  const [imgError, setImgError] = useState(false);
+  const [isImgLoaded, setIsImgLoaded] = useState(false);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
+
+  const rawArt = track.artworkUrl;
+  const normalizedArt = rawArt && rawArt.startsWith('//') ? `https:${rawArt}` : rawArt;
 
   const formatDuration = (sec: number) => {
     const m = Math.floor(sec / 60);
@@ -62,6 +67,8 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
 
   const panGesture = Gesture.Pan()
     .enabled(isTopCard)
+    .activeOffsetX([-15, 15])
+    .failOffsetY([-15, 15])
     .onUpdate((event) => {
       translateX.value = event.translationX;
       translateY.value = event.translationY * 0.25;
@@ -122,12 +129,26 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
         >
           {/* Cover Art */}
           <View style={styles.imageWrapper}>
-            {track.artworkUrl ? (
-              <Image source={{ uri: track.artworkUrl }} style={styles.artwork} resizeMode="cover" />
-            ) : (
-              <View style={[styles.artwork, styles.artworkFallback]}>
-                <Music size={48} color={Colors.textMuted} />
-              </View>
+            {/* Guaranteed Base Layer: Always present vinyl icon */}
+            <View style={[StyleSheet.absoluteFill, styles.artworkFallback]}>
+              <Music size={58} color={Colors.mauve} />
+            </View>
+
+            {/* Image Layer on top - fades in ONLY when loaded */}
+            {normalizedArt && !imgError && (
+              <Image
+                source={{ uri: normalizedArt }}
+                style={[StyleSheet.absoluteFill, { opacity: isImgLoaded ? 1 : 0 }]}
+                resizeMode="cover"
+                onLoad={() => {
+                  setIsImgLoaded(true);
+                  setImgError(false);
+                }}
+                onError={() => {
+                  setImgError(true);
+                  setIsImgLoaded(false);
+                }}
+              />
             )}
 
             {/* Quick Queue Glow / Overlay Indicator (Swiping Right) */}
@@ -152,14 +173,22 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
             </View>
           </View>
 
-          {/* Metadata Section */}
+          {/* Metadata Section - Translucent & Frosted Glass with Opaque Logo */}
           <View style={styles.metadataContainer}>
-            <Text style={styles.title} numberOfLines={1}>
-              {track.title}
-            </Text>
-            <Text style={styles.artist} numberOfLines={1}>
-              {track.artist}
-            </Text>
+            <View style={styles.metadataRow}>
+              <View style={styles.metadataTextGroup}>
+                <Text style={styles.title} numberOfLines={1}>
+                  {track.title}
+                </Text>
+                <Text style={styles.artist} numberOfLines={1}>
+                  {track.artist}
+                </Text>
+              </View>
+              {/* Fully Opaque Logo / Vinyl Badge */}
+              <View style={styles.opaqueLogoBadge}>
+                <Music size={18} color={Colors.mauve} />
+              </View>
+            </View>
           </View>
         </TouchableOpacity>
       </Animated.View>
@@ -253,7 +282,31 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
   },
   metadataContainer: {
-    padding: 16,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    backgroundColor: 'rgba(24, 24, 37, 0.72)',
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(203, 166, 247, 0.16)',
+  },
+  metadataRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  metadataTextGroup: {
+    flex: 1,
+  },
+  opaqueLogoBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: Colors.canvas,
+    borderColor: 'rgba(203, 166, 247, 0.3)',
+    borderWidth: 1.5,
+    justifyContent: 'center',
+    alignItems: 'center',
+    opacity: 1,
   },
   title: {
     ...Typography.titleMedium,
@@ -265,3 +318,5 @@ const styles = StyleSheet.create({
     marginTop: 4,
   },
 });
+
+export const SwipeableRecommendCard = React.memo(SwipeableRecommendCardComponent);

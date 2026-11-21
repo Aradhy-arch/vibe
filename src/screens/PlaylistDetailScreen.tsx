@@ -27,6 +27,7 @@ import {
 } from '../db/database';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Playlist, PlaylistTrack, Track } from '../types';
+import { SongArtwork } from '../components/SongArtwork';
 
 interface PlaylistDetailScreenProps {
   playlist: Playlist;
@@ -239,13 +240,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
               activeOpacity={0.7}
             >
               <Text style={styles.indexNum}>{index + 1}</Text>
-              {item.artworkUrl ? (
-                <Image source={{ uri: item.artworkUrl }} style={styles.thumb} />
-              ) : (
-                <View style={[styles.thumb, styles.fallbackThumb]}>
-                  <ListMusic size={16} color={Colors.textMuted} />
-                </View>
-              )}
+              <SongArtwork uri={item.artworkUrl} size={42} borderRadius={6} />
               <View style={styles.meta}>
                 <Text style={styles.trackTitle} numberOfLines={1}>
                   {item.title}
@@ -286,7 +281,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyText}>This playlist has no songs yet.</Text>
             <Text style={styles.emptySubtext}>
-              Search for tracks or swipe right in Crate Digging to add music!
+              Search for tracks or swipe right in Recommendations to add music!
             </Text>
           </View>
         }

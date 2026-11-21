@@ -1,0 +1,84 @@
+import React, { useState } from 'react';
+import { Image, StyleSheet, View } from 'react-native';
+import { Music } from 'lucide-react-native';
+import { Colors } from '../theme/catppuccin';
+
+interface SongArtworkProps {
+  uri?: string | null;
+  size: number;
+  borderRadius?: number;
+  iconSize?: number;
+}
+
+export const SongArtwork: React.FC<SongArtworkProps> = ({
+  uri,
+  size,
+  borderRadius = 10,
+  iconSize,
+}) => {
+  const [isLoaded, setIsLoaded] = useState(false);
+  const [hasError, setHasError] = useState(false);
+
+  const normalizedUri = uri && uri.startsWith('//') ? `https:${uri}` : uri;
+  const shouldAttempt = Boolean(normalizedUri && normalizedUri.trim().length > 0 && !hasError);
+
+  return (
+    <View
+      style={[
+        styles.container,
+        {
+          width: size,
+          height: size,
+          borderRadius,
+        },
+      ]}
+    >
+      {/* 1. Base Layer: Always 100% visible glowing Mauve vinyl icon */}
+      <View style={[StyleSheet.absoluteFill, styles.fallbackBase, { borderRadius }]}>
+        <Music size={iconSize || Math.round(size * 0.46)} color={Colors.mauve} />
+      </View>
+
+      {/* 2. Image Layer: ONLY visible (opacity 1) when onLoad successfully fires! */}
+      {shouldAttempt && (
+        <Image
+          source={{ uri: normalizedUri! }}
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              width: size,
+              height: size,
+              borderRadius,
+              opacity: isLoaded ? 1 : 0,
+            },
+          ]}
+          resizeMode="cover"
+          onLoad={() => {
+            setIsLoaded(true);
+            setHasError(false);
+          }}
+          onError={() => {
+            setHasError(true);
+            setIsLoaded(false);
+          }}
+        />
+      )}
+    </View>
+  );
+};
+
+const styles = StyleSheet.create({
+  container: {
+    backgroundColor: Colors.surfacePill,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    overflow: 'hidden',
+    position: 'relative',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  fallbackBase: {
+    backgroundColor: 'rgba(42, 43, 60, 0.98)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+});

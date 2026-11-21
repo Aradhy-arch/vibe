@@ -1,6 +1,6 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Alert,
+  Modal,
   ScrollView,
   StyleSheet,
   Switch,
@@ -8,7 +8,18 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ArrowLeft, Check, RotateCcw, ShieldCheck, Sparkles, Volume2 } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Check,
+  Database,
+  Heart,
+  RotateCcw,
+  ShieldCheck,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { clearAllDismissed } from '../services/audioService';
@@ -19,8 +30,17 @@ interface SettingsScreenProps {
   onBack: () => void;
 }
 
+interface ConfirmDialogState {
+  title: string;
+  desc: string;
+  confirmLabel: string;
+  isDestructive?: boolean;
+  onConfirm: () => Promise<void>;
+}
+
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
-  const { settings, updateSettings, showToast } = usePlayer();
+  const { settings, updateSettings, showToast, clearRecentTracks } = usePlayer();
+  const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
   const handleKeepPlayingToggle = async (val: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -37,23 +57,40 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     await updateSettings('seekStep', step);
   };
 
-  const handleClearDismissed = async () => {
-    Alert.alert(
-      'Reset Dismissed Tracks',
-      'This will reset your dismissed recommendation history so previously swiped-away songs can appear again in Crate Digging.',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reset',
-          style: 'destructive',
-          onPress: async () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-            await clearAllDismissed();
-            showToast('Reset dismissed track history');
-          },
-        },
-      ]
-    );
+  const promptClearDismissed = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setConfirmDialog({
+      title: 'Reset Dismissed Tracks?',
+      desc: 'This resets your swipe-dismissed history so previously skipped songs can return to rotation in Recommendations.',
+      confirmLabel: 'Reset Rotation',
+      isDestructive: false,
+      onConfirm: async () => {
+        await clearAllDismissed();
+        showToast('Reset dismissed track history');
+      },
+    });
+  };
+
+  const promptClearRecents = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    setConfirmDialog({
+      title: 'Clear Recently Played?',
+      desc: 'This will wipe your listening history and clear the Quick Resume strip on the Home screen.',
+      confirmLabel: 'Clear History',
+      isDestructive: true,
+      onConfirm: async () => {
+        await clearRecentTracks();
+        showToast('Cleared recently played songs');
+      },
+    });
+  };
+
+  const handleExecuteConfirm = async () => {
+    if (!confirmDialog) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    const action = confirmDialog.onConfirm;
+    setConfirmDialog(null);
+    await action();
   };
 
   const seekOptions: SeekStep[] = [5, 10, 15];
@@ -77,7 +114,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* MUSIC SECTION */}
+        {/* MUSIC & PLAYBACK SECTION */}
         <View style={styles.sectionHeaderRow}>
           <Volume2 size={18} color={Colors.mauve} />
           <Text style={styles.sectionTitle}>Music & Playback</Text>
@@ -89,8 +126,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <View style={styles.settingTextGroup}>
               <Text style={styles.settingLabel}>Keep Playing When Closed</Text>
               <Text style={styles.settingDesc}>
-                When active, swiping vibe away from Android's Recent Apps or tapping "Clear All"
-                keeps audio playing seamlessly via the background MediaSession service.
+                Keeps audio playing seamlessly via the background MediaSession service even when vibe is closed from Recent Apps.
               </Text>
             </View>
             <Switch
@@ -154,19 +190,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           </View>
         </View>
 
-        {/* 4. Clear Dismissed Recommendations Action */}
+        {/* STORAGE & CACHE SECTION */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+          <Database size={18} color={Colors.peach} />
+          <Text style={styles.sectionTitle}>Storage & History</Text>
+        </View>
+
+        {/* 4. Clear Recently Played */}
         <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Recommendation History</Text>
+          <Text style={styles.settingLabel}>Recently Played History</Text>
           <Text style={styles.settingDesc}>
-            Clear your swipe-dismissed tracks table to bring all previously dismissed songs back into rotation.
+            Clear your local recent playback log and reset the Quick Resume horizontal strip.
           </Text>
           <TouchableOpacity
-            onPress={handleClearDismissed}
+            onPress={promptClearRecents}
+            style={[styles.actionBtn, styles.actionBtnDanger]}
+            activeOpacity={0.8}
+          >
+            <Trash2 size={16} color={Colors.red} />
+            <Text style={[styles.actionBtnText, { color: Colors.red }]}>Clear Recently Played Songs</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* 5. Clear Dismissed Recommendations */}
+        <View style={styles.settingCard}>
+          <Text style={styles.settingLabel}>Recommendations History</Text>
+          <Text style={styles.settingDesc}>
+            Clear your swipe-dismissed tracks database to bring all previously skipped songs back into rotation.
+          </Text>
+          <TouchableOpacity
+            onPress={promptClearDismissed}
             style={styles.actionBtn}
             activeOpacity={0.8}
           >
             <RotateCcw size={16} color={Colors.peach} />
-            <Text style={styles.actionBtnText}>Clear Dismissed Recommendations</Text>
+            <Text style={styles.actionBtnText}>Reset Dismissed Recommendations</Text>
           </TouchableOpacity>
         </View>
 
@@ -183,7 +241,73 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             Built strictly by the people, for the people. Zero ads, zero accounts or sign-in, zero telemetry or data collection, and zero monetization.
           </Text>
         </View>
+
+        {/* CREATOR & CREDITS CARD */}
+        <View style={[styles.settingCard, styles.creditCard]}>
+          <View style={styles.creditHeaderRow}>
+            <View style={styles.heartBadge}>
+              <Heart size={16} color={Colors.red} fill={Colors.red} />
+            </View>
+            <Text style={styles.creditHeading}>Creator Credits</Text>
+          </View>
+          <Text style={styles.creditText}>
+            Made with ❤️ by <Text style={styles.creditAuthor}>aAradhy</Text>
+          </Text>
+          <Text style={styles.creditTagline}>
+            vibe • Pure listening without compromise, telemetry, or accounts.
+          </Text>
+        </View>
       </ScrollView>
+
+      {/* Stylized Catppuccin Confirmation Dialog Modal */}
+      {confirmDialog && (
+        <Modal transparent animationType="fade" visible={!!confirmDialog} onRequestClose={() => setConfirmDialog(null)}>
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalIconRow}>
+                <View style={[styles.modalIconWrap, confirmDialog.isDestructive ? styles.iconWrapRed : styles.iconWrapPeach]}>
+                  {confirmDialog.isDestructive ? (
+                    <AlertTriangle size={24} color={Colors.red} />
+                  ) : (
+                    <RotateCcw size={24} color={Colors.peach} />
+                  )}
+                </View>
+                <TouchableOpacity
+                  onPress={() => setConfirmDialog(null)}
+                  style={styles.modalCloseBtn}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <X size={18} color={Colors.textMuted} />
+                </TouchableOpacity>
+              </View>
+
+              <Text style={styles.modalTitle}>{confirmDialog.title}</Text>
+              <Text style={styles.modalDesc}>{confirmDialog.desc}</Text>
+
+              <View style={styles.modalBtnRow}>
+                <TouchableOpacity
+                  onPress={() => setConfirmDialog(null)}
+                  style={styles.modalCancelBtn}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.modalCancelText}>Cancel</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleExecuteConfirm}
+                  style={[
+                    styles.modalConfirmBtn,
+                    confirmDialog.isDestructive ? styles.confirmBtnRed : styles.confirmBtnPeach,
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  <Text style={styles.modalConfirmText}>{confirmDialog.confirmLabel}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      )}
     </View>
   );
 };
@@ -292,6 +416,10 @@ const styles = StyleSheet.create({
     paddingVertical: 10,
     paddingHorizontal: 16,
   },
+  actionBtnDanger: {
+    backgroundColor: 'rgba(243, 139, 168, 0.12)',
+    borderColor: Colors.red,
+  },
   actionBtnText: {
     color: Colors.peach,
     fontSize: 13,
@@ -313,5 +441,142 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     lineHeight: 19,
     marginTop: 10,
+  },
+  creditCard: {
+    backgroundColor: 'rgba(203, 166, 247, 0.08)',
+    borderColor: 'rgba(203, 166, 247, 0.25)',
+    borderWidth: 1.5,
+    marginTop: 14,
+  },
+  creditHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  heartBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(243, 139, 168, 0.2)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  creditHeading: {
+    ...Typography.titleMedium,
+    color: Colors.mauve,
+    fontSize: 15,
+  },
+  creditText: {
+    ...Typography.body,
+    fontSize: 14,
+    color: Colors.textPrimary,
+    lineHeight: 20,
+  },
+  creditAuthor: {
+    color: Colors.peach,
+    fontWeight: '700',
+  },
+  creditTagline: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    marginTop: 6,
+    lineHeight: 16,
+  },
+  // Stylized Modal Styles
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  modalCard: {
+    width: '100%',
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1.5,
+    borderRadius: 24,
+    padding: 22,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    elevation: 10,
+  },
+  modalIconRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  modalIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  iconWrapRed: {
+    backgroundColor: 'rgba(243, 139, 168, 0.15)',
+    borderColor: Colors.red,
+  },
+  iconWrapPeach: {
+    backgroundColor: 'rgba(250, 179, 135, 0.15)',
+    borderColor: Colors.peach,
+  },
+  modalCloseBtn: {
+    padding: 6,
+  },
+  modalTitle: {
+    ...Typography.titleLarge,
+    fontSize: 18,
+    color: Colors.textPrimary,
+    marginBottom: 8,
+  },
+  modalDesc: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 12,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 14,
+    backgroundColor: Colors.surfacePill,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  modalCancelText: {
+    color: Colors.textPrimary,
+    fontWeight: '600',
+    fontSize: 14,
+  },
+  modalConfirmBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 14,
+    alignItems: 'center',
+    borderWidth: 1,
+  },
+  confirmBtnRed: {
+    backgroundColor: Colors.red,
+    borderColor: Colors.red,
+  },
+  confirmBtnPeach: {
+    backgroundColor: Colors.peach,
+    borderColor: Colors.peach,
+  },
+  modalConfirmText: {
+    color: Colors.canvas,
+    fontWeight: '700',
+    fontSize: 14,
   },
 });
