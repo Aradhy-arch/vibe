@@ -12,7 +12,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   splash: {
     image: './assets/splash.png',
     resizeMode: 'contain',
-    backgroundColor: '#1E1E2E',
+    backgroundColor: '#3E4152',
   },
   androidStatusBar: {
     backgroundColor: '#1E1E2E',
@@ -23,7 +23,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     package: 'app.vibe.player',
     adaptiveIcon: {
       foregroundImage: './assets/adaptive-icon.png',
-      backgroundColor: '#1E1E2E',
+      backgroundColor: '#333743',
     },
     permissions: [
       'android.permission.INTERNET',
