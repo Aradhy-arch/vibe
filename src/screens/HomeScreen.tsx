@@ -10,8 +10,9 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Music, Plus, RefreshCw, Sparkles } from 'lucide-react-native';
+import { ListPlus, Music, Plus, RefreshCw, Sparkles } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { usePlayer } from '../context/PlayerContext';
 import {
@@ -34,6 +35,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState<boolean>(false);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
+  const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
 
   // Load recommendations
   const loadRecommendations = useCallback(async () => {
@@ -86,7 +88,6 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
 
   // Recommendation Swipe Actions
   const handleSwipeLeftDismiss = async (track: Track) => {
-    // Permanently record in SQLite dismissed_tracks table
     await dismissRecommendation(track.videoId);
     setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
     showToast(`Dismissed "${track.title}"`);
@@ -95,11 +96,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   const handleSwipeRightQueue = (track: Track) => {
     addToQueue(track);
     const queuedIndex = queue.length;
-
-    // Remove from active recommendations stack
     setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
-
-    // Show Mauve highlight toast with an instant Undo option
     showToast(`Added "${track.title}" to queue`, 'Undo', () => {
       removeFromQueue(queuedIndex);
       setRecommendations((prev) => [track, ...prev]);
@@ -141,41 +138,67 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
             keyExtractor={(item) => item.videoId}
             contentContainerStyle={styles.searchList}
             renderItem={({ item }) => (
-              <TouchableOpacity
-                onPress={() => playTrack(item, searchResults)}
-                style={styles.searchRow}
-                activeOpacity={0.7}
-              >
-                {item.artworkUrl ? (
-                  <Image source={{ uri: item.artworkUrl }} style={styles.searchThumb} />
-                ) : (
-                  <View style={[styles.searchThumb, styles.fallbackThumb]}>
-                    <Music size={18} color={Colors.textMuted} />
-                  </View>
-                )}
-                <View style={styles.searchMeta}>
-                  <Text style={styles.searchTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.searchArtist} numberOfLines={1}>
-                    {item.artist}
-                  </Text>
-                </View>
+              <View style={styles.searchRow}>
                 <TouchableOpacity
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    addToQueue(item);
-                    showToast(`Queued "${item.title}"`);
-                  }}
-                  style={styles.searchQueueBtn}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  onPress={() => playTrack(item, searchResults)}
+                  style={styles.searchMain}
+                  activeOpacity={0.7}
                 >
-                  <Plus size={18} color={Colors.mauve} />
+                  {item.artworkUrl ? (
+                    <Image source={{ uri: item.artworkUrl }} style={styles.searchThumb} />
+                  ) : (
+                    <View style={[styles.searchThumb, styles.fallbackThumb]}>
+                      <Music size={18} color={Colors.textMuted} />
+                    </View>
+                  )}
+                  <View style={styles.searchMeta}>
+                    <Text style={styles.searchTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.searchArtist} numberOfLines={1}>
+                      {item.artist}
+                    </Text>
+                  </View>
                 </TouchableOpacity>
-              </TouchableOpacity>
+
+                {/* Direct Add to Playlist & Add to Queue Actions */}
+                <View style={styles.searchActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      setPlaylistTargetTrack(item);
+                    }}
+                    style={styles.searchActionBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Add to playlist"
+                  >
+                    <ListPlus size={19} color={Colors.mauve} />
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                      addToQueue(item);
+                      showToast(`Queued "${item.title}"`);
+                    }}
+                    style={styles.searchActionBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Add to queue"
+                  >
+                    <Plus size={19} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
             )}
           />
         )}
+
+        {/* Modal to directly add searched track to selected playlist */}
+        <AddToPlaylistModal
+          visible={!!playlistTargetTrack}
+          onClose={() => setPlaylistTargetTrack(null)}
+          track={playlistTargetTrack}
+        />
       </View>
     );
   }
@@ -301,6 +324,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
           </View>
         )}
       </View>
+
+      {/* Target Modal for Crate Digging or Home */}
+      <AddToPlaylistModal
+        visible={!!playlistTargetTrack}
+        onClose={() => setPlaylistTargetTrack(null)}
+        track={playlistTargetTrack}
+      />
     </ScrollView>
   );
 };
@@ -431,6 +461,11 @@ const styles = StyleSheet.create({
     padding: 10,
     marginBottom: 8,
   },
+  searchMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   searchThumb: {
     width: 48,
     height: 48,
@@ -444,6 +479,7 @@ const styles = StyleSheet.create({
   searchMeta: {
     flex: 1,
     marginLeft: 12,
+    marginRight: 8,
   },
   searchTitle: {
     ...Typography.titleMedium,
@@ -453,8 +489,12 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     marginTop: 2,
   },
-  searchQueueBtn: {
+  searchActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  searchActionBtn: {
     padding: 8,
-    marginLeft: 8,
   },
 });
