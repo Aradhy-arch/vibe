@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
@@ -68,6 +69,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
     try {
       const recs = await getRecommendations(undefined, currentTrackIdRef.current);
       setRecommendations(recs);
+      if (recs && recs.length > 0) {
+        // Send the #1 top recommended track to the persistent MPRIS player
+        VibeAudio.setRecommendedTrack(recs[0]);
+      }
     } catch (e) {
       console.warn('Failed to load recommendations', e);
     } finally {

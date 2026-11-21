@@ -251,7 +251,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <Text style={styles.creditHeading}>Creator Credits</Text>
           </View>
           <Text style={styles.creditText}>
-            Made with ❤️ by <Text style={styles.creditAuthor}>aAradhy</Text>
+            Made with ❤️ by <Text style={styles.creditAuthor}>Aradhy</Text>
           </Text>
           <Text style={styles.creditTagline}>
             vibe • Pure listening without compromise, telemetry, or accounts.

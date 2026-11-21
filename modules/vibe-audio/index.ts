@@ -313,6 +313,12 @@ export async function setKeepPlayingOnClose(enabled: boolean): Promise<void> {
   }
 }
 
+export async function setRecommendedTrack(track: Track): Promise<void> {
+  if (VibeAudioNative?.setRecommendedTrack) {
+    VibeAudioNative.setRecommendedTrack(track);
+  }
+}
+
 export async function getPlaybackState(): Promise<PlaybackState> {
   if (VibeAudioNative?.getPlaybackState) {
     return await VibeAudioNative.getPlaybackState();
