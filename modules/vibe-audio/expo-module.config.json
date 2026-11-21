@@ -1,0 +1,8 @@
+{
+  "name": "vibe-audio",
+  "platforms": ["android"],
+  "android": {
+    "package": "app.vibe.audio",
+    "modules": ["app.vibe.audio.VibeAudioModule"]
+  }
+}

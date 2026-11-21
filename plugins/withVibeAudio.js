@@ -1,0 +1,69 @@
+const { withAndroidManifest } = require('@expo/config-plugins');
+
+/**
+ * Expo Config Plugin for vibe-audio native Android configuration.
+ * Injects required permissions and declares VibePlaybackService as a MediaPlayback foreground service.
+ */
+module.exports = function withVibeAudio(config) {
+  return withAndroidManifest(config, (config) => {
+    const androidManifest = config.modResults.manifest;
+
+    // Ensure permissions array exists
+    if (!androidManifest['uses-permission']) {
+      androidManifest['uses-permission'] = [];
+    }
+
+    const requiredPermissions = [
+      'android.permission.INTERNET',
+      'android.permission.FOREGROUND_SERVICE',
+      'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
+      'android.permission.WAKE_LOCK',
+    ];
+
+    requiredPermissions.forEach((permissionName) => {
+      const exists = androidManifest['uses-permission'].some(
+        (p) => p.$['android:name'] === permissionName
+      );
+      if (!exists) {
+        androidManifest['uses-permission'].push({
+          $: { 'android:name': permissionName },
+        });
+      }
+    });
+
+    // Ensure application object exists
+    if (!androidManifest.application || !androidManifest.application[0]) {
+      androidManifest.application = [{}];
+    }
+    const app = androidManifest.application[0];
+
+    if (!app.service) {
+      app.service = [];
+    }
+
+    const serviceName = 'app.vibe.audio.VibePlaybackService';
+    const serviceExists = app.service.some(
+      (s) => s.$ && s.$['android:name'] === serviceName
+    );
+
+    if (!serviceExists) {
+      app.service.push({
+        $: {
+          'android:name': serviceName,
+          'android:exported': 'true',
+          'android:foregroundServiceType': 'mediaPlayback',
+        },
+        'intent-filter': [
+          {
+            action: [
+              { $: { 'android:name': 'androidx.media3.session.MediaSessionService' } },
+              { $: { 'android:name': 'android.media.browse.MediaBrowserService' } },
+            ],
+          },
+        ],
+      });
+    }
+
+    return config;
+  });
+};

@@ -1,0 +1,370 @@
+import * as SQLite from 'expo-sqlite';
+import { AppSettings, DismissedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
+
+let dbInstance: SQLite.SQLiteDatabase | null = null;
+
+export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
+  if (!dbInstance) {
+    dbInstance = await SQLite.openDatabaseAsync('vibe.db');
+    await initDatabase(dbInstance);
+  }
+  return dbInstance;
+}
+
+export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
+  const database = db || (await getDatabase());
+
+  await database.execAsync(`
+    PRAGMA journal_mode = WAL;
+
+    CREATE TABLE IF NOT EXISTS playlists (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS playlist_tracks (
+      id TEXT PRIMARY KEY,
+      playlist_id TEXT NOT NULL,
+      video_id TEXT NOT NULL,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      artwork_url TEXT,
+      duration_sec INTEGER NOT NULL,
+      position INTEGER NOT NULL,
+      FOREIGN KEY (playlist_id) REFERENCES playlists (id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS recent_tracks (
+      video_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      artwork_url TEXT,
+      duration_sec INTEGER NOT NULL,
+      played_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS dismissed_tracks (
+      video_id TEXT PRIMARY KEY,
+      dismissed_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS stream_cache (
+      video_id TEXT PRIMARY KEY,
+      stream_url TEXT NOT NULL,
+      expires_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+  `);
+
+  // Initialize default settings if absent
+  const existingSettings = await database.getAllAsync<{ key: string; value: string }>(
+    'SELECT key, value FROM settings'
+  );
+  const settingsMap = new Map(existingSettings.map((s) => [s.key, s.value]));
+
+  const defaults: Record<string, string> = {
+    keep_playing_on_close: 'true',
+    seek_step: '5',
+    smart_audio_match: 'true',
+    loop_enabled: 'false',
+  };
+
+  for (const [key, val] of Object.entries(defaults)) {
+    if (!settingsMap.has(key)) {
+      await database.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', [key, val]);
+    }
+  }
+}
+
+// ==========================================
+// Playlists CRUD
+// ==========================================
+
+export async function createPlaylist(name: string): Promise<Playlist> {
+  const db = await getDatabase();
+  const id = 'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+  const createdAt = Date.now();
+
+  await db.runAsync('INSERT INTO playlists (id, name, created_at) VALUES (?, ?, ?)', [
+    id,
+    name.trim(),
+    createdAt,
+  ]);
+
+  return {
+    id,
+    name: name.trim(),
+    createdAt,
+    trackCount: 0,
+    totalDurationSec: 0,
+    artworkPreviews: [],
+  };
+}
+
+export async function getPlaylists(): Promise<Playlist[]> {
+  const db = await getDatabase();
+  const playlists = await db.getAllAsync<{ id: string; name: string; created_at: number }>(
+    'SELECT id, name, created_at FROM playlists ORDER BY created_at DESC'
+  );
+
+  const results: Playlist[] = [];
+
+  for (const pl of playlists) {
+    const tracks = await db.getAllAsync<{ artwork_url: string; duration_sec: number }>(
+      'SELECT artwork_url, duration_sec FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC',
+      [pl.id]
+    );
+
+    const trackCount = tracks.length;
+    const totalDurationSec = tracks.reduce((sum, t) => sum + (t.duration_sec || 0), 0);
+    const artworkPreviews = tracks
+      .map((t) => t.artwork_url)
+      .filter((url) => !!url)
+      .slice(0, 4);
+
+    results.push({
+      id: pl.id,
+      name: pl.name,
+      createdAt: pl.created_at,
+      trackCount,
+      totalDurationSec,
+      artworkPreviews,
+    });
+  }
+
+  return results;
+}
+
+export async function renamePlaylist(id: string, newName: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('UPDATE playlists SET name = ? WHERE id = ?', [newName.trim(), id]);
+}
+
+export async function deletePlaylist(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM playlist_tracks WHERE playlist_id = ?', [id]);
+  await db.runAsync('DELETE FROM playlists WHERE id = ?', [id]);
+}
+
+// ==========================================
+// Playlist Tracks CRUD
+// ==========================================
+
+export async function addTrackToPlaylist(playlistId: string, track: Track): Promise<void> {
+  const db = await getDatabase();
+  const countRow = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM playlist_tracks WHERE playlist_id = ?',
+    [playlistId]
+  );
+  const position = countRow?.count ?? 0;
+  const id = 'pt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+
+  await db.runAsync(
+    `INSERT INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      playlistId,
+      track.videoId,
+      track.title,
+      track.artist,
+      track.artworkUrl,
+      track.durationSec,
+      position,
+    ]
+  );
+}
+
+export async function removeTrackFromPlaylist(playlistTrackId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM playlist_tracks WHERE id = ?', [playlistTrackId]);
+}
+
+export async function getTracksForPlaylist(playlistId: string): Promise<PlaylistTrack[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: string;
+    playlist_id: string;
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string;
+    duration_sec: number;
+    position: number;
+  }>(
+    'SELECT id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC',
+    [playlistId]
+  );
+
+  return rows.map((r) => ({
+    id: r.id,
+    playlistId: r.playlist_id,
+    videoId: r.video_id,
+    title: r.title,
+    artist: r.artist,
+    artworkUrl: r.artwork_url,
+    durationSec: r.duration_sec,
+    position: r.position,
+  }));
+}
+
+export async function reorderPlaylistTracks(playlistId: string, trackIdsInOrder: string[]): Promise<void> {
+  const db = await getDatabase();
+  for (let i = 0; i < trackIdsInOrder.length; i++) {
+    await db.runAsync(
+      'UPDATE playlist_tracks SET position = ? WHERE id = ? AND playlist_id = ?',
+      [i, trackIdsInOrder[i], playlistId]
+    );
+  }
+}
+
+// ==========================================
+// Recent Tracks
+// ==========================================
+
+export async function recordRecentTrack(track: Track): Promise<void> {
+  const db = await getDatabase();
+  const playedAt = Date.now();
+
+  await db.runAsync(
+    `INSERT INTO recent_tracks (video_id, title, artist, artwork_url, duration_sec, played_at)
+     VALUES (?, ?, ?, ?, ?, ?)
+     ON CONFLICT(video_id) DO UPDATE SET
+       title = excluded.title,
+       artist = excluded.artist,
+       artwork_url = excluded.artwork_url,
+       duration_sec = excluded.duration_sec,
+       played_at = excluded.played_at`,
+    [track.videoId, track.title, track.artist, track.artworkUrl, track.durationSec, playedAt]
+  );
+
+  // Keep recent list clean (max 50 tracks)
+  await db.runAsync(`
+    DELETE FROM recent_tracks
+    WHERE video_id NOT IN (
+      SELECT video_id FROM recent_tracks ORDER BY played_at DESC LIMIT 50
+    )
+  `);
+}
+
+export async function getRecentTracks(limit: number = 20): Promise<RecentTrack[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string;
+    duration_sec: number;
+    played_at: number;
+  }>('SELECT video_id, title, artist, artwork_url, duration_sec, played_at FROM recent_tracks ORDER BY played_at DESC LIMIT ?', [
+    limit,
+  ]);
+
+  return rows.map((r) => ({
+    videoId: r.video_id,
+    title: r.title,
+    artist: r.artist,
+    artworkUrl: r.artwork_url,
+    durationSec: r.duration_sec,
+    playedAt: r.played_at,
+  }));
+}
+
+// ==========================================
+// Dismissed Tracks (Swipe Left Persistence)
+// ==========================================
+
+export async function dismissTrack(videoId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    'INSERT OR REPLACE INTO dismissed_tracks (video_id, dismissed_at) VALUES (?, ?)',
+    [videoId, Date.now()]
+  );
+}
+
+export async function getDismissedTrackIds(): Promise<Set<string>> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ video_id: string }>('SELECT video_id FROM dismissed_tracks');
+  return new Set(rows.map((r) => r.video_id));
+}
+
+export async function clearDismissedTracks(): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM dismissed_tracks');
+}
+
+// ==========================================
+// Stream Cache (2-Hour TTL)
+// ==========================================
+
+export async function getCachedStreamUrl(videoId: string): Promise<string | null> {
+  const db = await getDatabase();
+  const now = Date.now();
+  const row = await db.getFirstAsync<{ stream_url: string; expires_at: number }>(
+    'SELECT stream_url, expires_at FROM stream_cache WHERE video_id = ? AND expires_at > ?',
+    [videoId, now]
+  );
+  return row ? row.stream_url : null;
+}
+
+export async function setCachedStreamUrl(
+  videoId: string,
+  streamUrl: string,
+  ttlMs: number = 2 * 60 * 60 * 1000 // 2 hours
+): Promise<void> {
+  const db = await getDatabase();
+  const expiresAt = Date.now() + ttlMs;
+
+  await db.runAsync(
+    'INSERT OR REPLACE INTO stream_cache (video_id, stream_url, expires_at) VALUES (?, ?, ?)',
+    [videoId, streamUrl, expiresAt]
+  );
+}
+
+// ==========================================
+// Settings Key-Value Store
+// ==========================================
+
+export async function getSettings(): Promise<AppSettings> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ key: string; value: string }>('SELECT key, value FROM settings');
+  const map = new Map(rows.map((r) => [r.key, r.value]));
+
+  const keepPlaying = map.get('keep_playing_on_close') !== 'false';
+  const seekStepVal = parseInt(map.get('seek_step') || '5', 10);
+  const seekStep: SeekStep = (seekStepVal === 10 || seekStepVal === 15 ? seekStepVal : 5) as SeekStep;
+  const smartAudioMatch = map.get('smart_audio_match') !== 'false';
+  const loopEnabled = map.get('loop_enabled') === 'true';
+
+  return {
+    keepPlayingOnClose: keepPlaying,
+    seekStep,
+    smartAudioMatch,
+    loopEnabled,
+  };
+}
+
+export async function updateSetting<K extends keyof AppSettings>(
+  key: K,
+  value: AppSettings[K]
+): Promise<void> {
+  const db = await getDatabase();
+  const dbKey =
+    key === 'keepPlayingOnClose'
+      ? 'keep_playing_on_close'
+      : key === 'seekStep'
+      ? 'seek_step'
+      : key === 'smartAudioMatch'
+      ? 'smart_audio_match'
+      : 'loop_enabled';
+
+  await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+    dbKey,
+    String(value),
+  ]);
+}
