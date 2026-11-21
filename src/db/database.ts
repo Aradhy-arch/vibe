@@ -2,13 +2,19 @@ import * as SQLite from 'expo-sqlite';
 import { AppSettings, DismissedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
+let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
-  if (!dbInstance) {
-    dbInstance = await SQLite.openDatabaseAsync('vibe.db');
-    await initDatabase(dbInstance);
+  if (dbInstance) return dbInstance;
+  if (!dbPromise) {
+    dbPromise = (async () => {
+      const db = await SQLite.openDatabaseAsync('vibe.db');
+      await initDatabase(db);
+      dbInstance = db;
+      return db;
+    })();
   }
-  return dbInstance;
+  return dbPromise;
 }
 
 export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
@@ -75,9 +81,7 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
   };
 
   for (const [key, val] of Object.entries(defaults)) {
-    if (!settingsMap.has(key)) {
-      await database.runAsync('INSERT INTO settings (key, value) VALUES (?, ?)', [key, val]);
-    }
+    await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', [key, val]);
   }
 }
 
