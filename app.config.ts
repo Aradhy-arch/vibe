@@ -32,7 +32,12 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     './plugins/withVibeAudio.js',
   ],
   updates: {
-    url: 'https://u.expo.dev/00000000-0000-0000-0000-000000000000',
+    url: 'https://u.expo.dev/4c079f9a-d7f4-43cc-9117-44c64f16f454',
+  },
+  extra: {
+    eas: {
+      projectId: '4c079f9a-d7f4-43cc-9117-44c64f16f454',
+    },
   },
   runtimeVersion: {
     policy: 'appVersion',
