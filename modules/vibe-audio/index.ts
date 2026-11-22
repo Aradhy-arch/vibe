@@ -165,12 +165,12 @@ export async function getRelatedTracks(videoId: string): Promise<Track[]> {
 
   return [
     {
-      videoId: 'wIuBcb2T35U',
+      videoId: 'OZRYzH0Q0pU',
       title: 'Show Me How',
       artist: 'Men I Trust',
       artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg',
       durationSec: 215,
-      streamUrl: `${getStreamServerUrl()}/stream?v=wIuBcb2T35U`,
+      streamUrl: `${getStreamServerUrl()}/stream?v=OZRYzH0Q0pU`,
     },
   ];
 }

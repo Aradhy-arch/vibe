@@ -1,0 +1,516 @@
+package app.vibe.audio
+
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Binder
+import android.os.IBinder
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.io.File
+import java.util.concurrent.TimeUnit
+
+class VibePlaybackService : MediaSessionService() {
+
+    private var player: ExoPlayer? = null
+    private var mediaSession: MediaSession? = null
+    private val serviceJob = Job()
+    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+
+    private val queue = mutableListOf<TrackData>()
+    private var currentIndex = 0
+    private var isLooping = false
+    private var keepPlayingOnClose = true
+
+    private val okHttpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(6, TimeUnit.SECONDS)
+        .build()
+
+    // Listener for state updates dispatched to VibeAudioModule
+    interface PlaybackListener {
+        fun onStateChanged(state: PlaybackStateData)
+        fun onTrackEnded(videoId: String)
+        fun onError(message: String)
+    }
+
+    private var listener: PlaybackListener? = null
+
+    inner class LocalBinder : Binder() {
+        fun getService(): VibePlaybackService = this@VibePlaybackService
+    }
+
+    private val binder = LocalBinder()
+
+    override fun onBind(intent: Intent?): IBinder? {
+        if (intent?.action == "androidx.media3.session.MediaSessionService") {
+            return super.onBind(intent)
+        }
+        return binder
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+
+        val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+        keepPlayingOnClose = prefs.getBoolean("keep_playing_on_close", true)
+
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36")
+            .setAllowCrossProtocolRedirects(true)
+            .setDefaultRequestProperties(mapOf("Referer" to "https://www.youtube.com/"))
+
+        val dataSourceFactory = DefaultDataSource.Factory(this, httpDataSourceFactory)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+
+        val audioAttributes = AudioAttributes.Builder()
+            .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+            .setUsage(C.USAGE_MEDIA)
+            .build()
+
+        val exoPlayer = ExoPlayer.Builder(this)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .setAudioAttributes(audioAttributes, true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+
+        val sessionActivityIntent = packageManager.getLaunchIntentForPackage(packageName)?.let {
+            PendingIntent.getActivity(this, 0, it, PendingIntent.FLAG_IMMUTABLE)
+        }
+
+        val sessionCallback = object : MediaSession.Callback {
+            override fun onConnect(
+                session: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): MediaSession.ConnectionResult {
+                val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
+                val playerCommands = MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                    .add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    .add(Player.COMMAND_SEEK_TO_NEXT)
+                    .add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                    .add(Player.COMMAND_PLAY_PAUSE)
+                    .build()
+                return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                    .setAvailablePlayerCommands(playerCommands)
+                    .setAvailableSessionCommands(sessionCommands.build())
+                    .build()
+            }
+
+            override fun onAddMediaItems(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo,
+                mediaItems: MutableList<MediaItem>
+            ): ListenableFuture<MutableList<MediaItem>> {
+                val updatedMediaItems = mediaItems.map { item ->
+                    val uri = item.requestMetadata.mediaUri
+                    if (uri != null && item.localConfiguration?.uri == null) {
+                        item.buildUpon().setUri(uri).build()
+                    } else {
+                        item
+                    }
+                }.toMutableList()
+                return Futures.immediateFuture(updatedMediaItems)
+            }
+
+            override fun onPlaybackResumption(
+                mediaSession: MediaSession,
+                controller: MediaSession.ControllerInfo
+            ): ListenableFuture<MediaSession.MediaItemsWithStartPosition> {
+                val track = getRecommendedTrack() ?: currentTrack() ?: TrackData(
+                    videoId = "OZRYzH0Q0pU",
+                    title = "Show Me How",
+                    artist = "Men I Trust",
+                    artworkUrl = "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg",
+                    durationSec = 215L
+                )
+                val metadata = buildMediaMetadata(track, isRecommendationBadge = true)
+                val mediaItem = MediaItem.Builder()
+                    .setMediaId(track.videoId)
+                    .setMediaMetadata(metadata)
+                    .build()
+                val itemsWithPosition = MediaSession.MediaItemsWithStartPosition(
+                    listOf(mediaItem),
+                    0,
+                    0L
+                )
+                return Futures.immediateFuture(itemsWithPosition)
+            }
+        }
+
+        val sessionBuilder = MediaSession.Builder(this, exoPlayer)
+            .setCallback(sessionCallback)
+
+        if (sessionActivityIntent != null) {
+            sessionBuilder.setSessionActivity(sessionActivityIntent)
+        }
+        mediaSession = sessionBuilder.build()
+
+        exoPlayer.addListener(object : Player.Listener {
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_ENDED -> {
+                        val currentTrack = currentTrack()
+                        if (currentTrack != null) {
+                            listener?.onTrackEnded(currentTrack.videoId)
+                        }
+                        if (isLooping) {
+                            exoPlayer.seekTo(0)
+                            exoPlayer.play()
+                        } else if (currentIndex + 1 < queue.size) {
+                            skipNext()
+                        } else {
+                            preparePersistentRecommendation()
+                        }
+                    }
+                    Player.STATE_READY -> emitState()
+                    Player.STATE_BUFFERING -> emitState()
+                    Player.STATE_IDLE -> emitState()
+                }
+            }
+
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                emitState()
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                // Scrubbing from mobile lock screen slider or quick settings MPRIS
+                emitState()
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                val msg = error.message ?: "Playback error: ${error.errorCodeName}"
+                listener?.onError(msg)
+                emitState()
+            }
+        })
+
+        player = exoPlayer
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
+        return mediaSession
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+        val keepPlaying = prefs.getBoolean("keep_playing_on_close", true)
+
+        if (player?.isPlaying == true && keepPlaying) {
+            // Keep playing audio in background like Spotify
+        } else {
+            // App closed or paused: Keep MPRIS pinned forever showing top recommended song
+            preparePersistentRecommendation()
+        }
+    }
+
+    fun setPlaybackListener(listener: PlaybackListener?) {
+        this.listener = listener
+    }
+
+    fun setKeepPlayingPreference(enabled: Boolean) {
+        keepPlayingOnClose = enabled
+        getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("keep_playing_on_close", enabled)
+            .apply()
+    }
+
+    fun setLoopMode(enabled: Boolean) {
+        isLooping = enabled
+        player?.repeatMode = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+        emitState()
+    }
+
+    fun currentTrack(): TrackData? {
+        if (currentIndex in queue.indices) {
+            return queue[currentIndex]
+        }
+        return null
+    }
+
+    fun playTrack(track: TrackData) {
+        queue.clear()
+        queue.add(track)
+        currentIndex = 0
+        loadAndPlayCurrentTrack()
+    }
+
+    fun setQueue(tracks: List<TrackData>, startIndex: Int = 0) {
+        queue.clear()
+        queue.addAll(tracks)
+        currentIndex = if (startIndex in tracks.indices) startIndex else 0
+        if (queue.isNotEmpty()) {
+            loadAndPlayCurrentTrack()
+        }
+    }
+
+    /**
+     * Downloads or reads raw image bytes so Android SystemUI notification and lock screen
+     * display the full, crisp album cover instantly with zero delay.
+     */
+    private fun fetchArtworkBytes(url: String?): ByteArray? {
+        if (url.isNullOrBlank()) return null
+        return try {
+            if (url.startsWith("file://") || url.startsWith("/")) {
+                val path = url.removePrefix("file://")
+                val f = File(path)
+                if (f.exists()) f.readBytes() else null
+            } else if (url.startsWith("http://") || url.startsWith("https://")) {
+                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                val res = okHttpClient.newCall(req).execute()
+                if (res.isSuccessful) res.body?.bytes() else null
+            } else {
+                null
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun buildMediaMetadata(
+        track: TrackData,
+        isRecommendationBadge: Boolean = false,
+        artworkBytes: ByteArray? = null
+    ): MediaMetadata {
+        val metaBuilder = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(if (isRecommendationBadge) "Recommended • ${track.artist}" else track.artist)
+            .setDisplayTitle(track.title)
+            .setIsPlayable(true)
+
+        if (track.artworkUrl.isNotBlank()) {
+            metaBuilder.setArtworkUri(Uri.parse(track.artworkUrl))
+        }
+        if (artworkBytes != null && artworkBytes.isNotEmpty()) {
+            metaBuilder.setArtworkData(artworkBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+        }
+        return metaBuilder.build()
+    }
+
+    private fun loadAndPlayCurrentTrack() {
+        val track = currentTrack() ?: return
+
+        serviceScope.launch(Dispatchers.IO) {
+            var streamUrl = track.streamUrl
+            if (streamUrl.isNullOrBlank()) {
+                streamUrl = NewPipeService.resolveAudioStream(track.videoId)
+                track.streamUrl = streamUrl
+            }
+
+            val artworkBytes = fetchArtworkBytes(track.artworkUrl)
+
+            if (!streamUrl.isNullOrBlank()) {
+                withContext(Dispatchers.Main) {
+                    val metadata = buildMediaMetadata(track, isRecommendationBadge = false, artworkBytes = artworkBytes)
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(Uri.parse(streamUrl))
+                        .setMediaId(track.videoId)
+                        .setMediaMetadata(metadata)
+                        .build()
+
+                    player?.setMediaItem(mediaItem)
+                    player?.prepare()
+                    player?.play()
+                    emitState()
+
+                    // Trigger lookahead prefetch for track N + 1
+                    prefetchNextTrack()
+                }
+            } else {
+                withContext(Dispatchers.Main) {
+                    listener?.onError("Failed to resolve audio stream for: ${track.title}")
+                }
+            }
+        }
+    }
+
+    private fun prefetchNextTrack() {
+        val nextIndex = currentIndex + 1
+        if (nextIndex in queue.indices) {
+            val nextTrack = queue[nextIndex]
+            serviceScope.launch(Dispatchers.IO) {
+                if (nextTrack.streamUrl.isNullOrBlank()) {
+                    val resolved = NewPipeService.resolveAudioStream(nextTrack.videoId)
+                    nextTrack.streamUrl = resolved
+                }
+            }
+        }
+    }
+
+    fun play() {
+        val cur = currentTrack()
+        if (cur != null && player?.currentMediaItem != null) {
+            player?.play()
+            emitState()
+            return
+        }
+
+        // If no active track is loaded (e.g. user tapped Play from persistent recommendation MPRIS)
+        val rec = getRecommendedTrack()
+        if (rec != null) {
+            playTrack(rec)
+            return
+        }
+
+        player?.play()
+        emitState()
+    }
+
+    fun pause() {
+        player?.pause()
+        emitState()
+    }
+
+    fun seekTo(positionMs: Long) {
+        player?.seekTo(positionMs.coerceAtLeast(0L))
+        emitState()
+    }
+
+    fun skipNext() {
+        if (currentIndex + 1 < queue.size) {
+            currentIndex++
+            loadAndPlayCurrentTrack()
+        } else if (isLooping && queue.isNotEmpty()) {
+            currentIndex = 0
+            loadAndPlayCurrentTrack()
+        } else {
+            // At queue end: transition into persistent recommendation
+            preparePersistentRecommendation()
+        }
+    }
+
+    fun skipPrevious() {
+        val currentPos = player?.currentPosition ?: 0L
+        if (currentPos > 3000L) {
+            seekTo(0)
+            return
+        }
+
+        if (currentIndex > 0) {
+            currentIndex--
+            loadAndPlayCurrentTrack()
+        } else {
+            seekTo(0)
+        }
+    }
+
+    fun getCurrentState(): PlaybackStateData {
+        val p = player
+        val isPlaying = p?.isPlaying ?: false
+        val pos = p?.currentPosition ?: 0L
+        val dur = p?.duration.takeIf { it != null && it > 0 } ?: ((currentTrack()?.durationSec ?: 0L) * 1000L)
+        return PlaybackStateData(
+            isPlaying = isPlaying,
+            positionMs = pos,
+            durationMs = dur,
+            currentTrack = currentTrack(),
+            queueIndex = currentIndex,
+            loopMode = isLooping
+        )
+    }
+
+    private fun emitState() {
+        val state = getCurrentState()
+        listener?.onStateChanged(state)
+    }
+
+    // ==========================================
+    // Persistent Recommendation MPRIS (Stays Forever)
+    // ==========================================
+
+    fun setRecommendedTrack(track: TrackData) {
+        val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString("rec_video_id", track.videoId)
+            .putString("rec_title", track.title)
+            .putString("rec_artist", track.artist)
+            .putString("rec_artwork_url", track.artworkUrl)
+            .putLong("rec_duration_sec", track.durationSec)
+            .putString("rec_stream_url", track.streamUrl ?: "")
+            .apply()
+
+        // If player is idle or not playing, prepare persistent recommendation immediately
+        if (player?.isPlaying != true && queue.isEmpty()) {
+            preparePersistentRecommendation()
+        }
+    }
+
+    fun getRecommendedTrack(): TrackData? {
+        val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+        val videoId = prefs.getString("rec_video_id", null) ?: return null
+        val title = prefs.getString("rec_title", "Show Me How") ?: "Show Me How"
+        val artist = prefs.getString("rec_artist", "Men I Trust") ?: "Men I Trust"
+        val artworkUrl = prefs.getString("rec_artwork_url", "") ?: ""
+        val durationSec = prefs.getLong("rec_duration_sec", 215L)
+        val streamUrl = prefs.getString("rec_stream_url", null)
+        return TrackData(videoId, title, artist, artworkUrl, durationSec, streamUrl)
+    }
+
+    fun preparePersistentRecommendation() {
+        val track = getRecommendedTrack() ?: TrackData(
+            videoId = "OZRYzH0Q0pU",
+            title = "Show Me How",
+            artist = "Men I Trust",
+            artworkUrl = "https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg",
+            durationSec = 215L
+        )
+
+        serviceScope.launch(Dispatchers.IO) {
+            val artworkBytes = fetchArtworkBytes(track.artworkUrl)
+            withContext(Dispatchers.Main) {
+                val metadata = buildMediaMetadata(track, isRecommendationBadge = true, artworkBytes = artworkBytes)
+                val mediaItem = MediaItem.Builder()
+                    .setMediaId(track.videoId)
+                    .setMediaMetadata(metadata)
+                    .build()
+
+                player?.setMediaItem(mediaItem)
+                player?.pause()
+            }
+        }
+    }
+
+    override fun onDestroy() {
+        serviceJob.cancel()
+        mediaSession?.run {
+            player.release()
+            release()
+            mediaSession = null
+        }
+        player = null
+        instance = null
+        super.onDestroy()
+    }
+
+    companion object {
+        @Volatile
+        var instance: VibePlaybackService? = null
+    }
+}

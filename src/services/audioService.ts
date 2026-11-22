@@ -21,7 +21,7 @@ import { getSmartRecommendations } from './recommendationEngine';
  */
 export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
   {
-    videoId: 'wIuBcb2T35U',
+    videoId: 'OZRYzH0Q0pU',
     title: 'Show Me How',
     artist: 'Men I Trust',
     genre: 'Dream Pop',
@@ -39,7 +39,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 320,
   },
   {
-    videoId: 'hNfO71Kff_g',
+    videoId: 'zSWNWWREtsI',
     title: 'Texas Sun',
     artist: 'Leon Bridges & Khruangbin',
     genre: 'Psychedelic Soul',
@@ -48,7 +48,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 252,
   },
   {
-    videoId: 'y_b3X8xR-9c',
+    videoId: 'zL3wWykAKfs',
     title: 'Goodie Bag',
     artist: 'Still Woozy',
     genre: 'Indie Pop',
@@ -57,7 +57,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 154,
   },
   {
-    videoId: '81Q4m1k5YtI',
+    videoId: 'oRGDhgITetc',
     title: 'Homage',
     artist: 'Mild High Club',
     genre: 'Psychedelic Pop',
@@ -66,7 +66,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 177,
   },
   {
-    videoId: '1mmc3GmVd48',
+    videoId: 'ZAn3JdtSrnY',
     title: 'Archie, Marry Me',
     artist: 'Alvvays',
     genre: 'Indie Rock',
@@ -75,7 +75,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 196,
   },
   {
-    videoId: 'q3q_j7F3x1A',
+    videoId: 'F161MWDg-48',
     title: 'Baby Blue',
     artist: 'King Krule',
     genre: 'Post-Punk',
@@ -84,7 +84,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 216,
   },
   {
-    videoId: 'MEp_Jk_Lw6Y',
+    videoId: 'MeRIAew8eXc',
     title: 'Freaking Out the Neighborhood',
     artist: 'Mac DeMarco',
     genre: 'Jangle Pop',
@@ -102,7 +102,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 188,
   },
   {
-    videoId: 'f2Fm03XG93o',
+    videoId: 'azvMBrRNwq4',
     title: 'Feeling Lonely',
     artist: 'boy pablo',
     genre: 'Indie Pop',
@@ -111,7 +111,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 198,
   },
   {
-    videoId: 'BqnG_Ei35JE',
+    videoId: 'xwP8VWogVDA',
     title: 'Locket',
     artist: 'Crumb',
     genre: 'Psychedelic Rock',

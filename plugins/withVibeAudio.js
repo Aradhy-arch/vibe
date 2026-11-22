@@ -1,10 +1,23 @@
-const { withAndroidManifest } = require('@expo/config-plugins');
+const { withAndroidManifest, withProjectBuildGradle } = require('@expo/config-plugins');
+
+function withJitpackRepository(config) {
+  return withProjectBuildGradle(config, (config) => {
+    if (!config.modResults.contents.includes('https://jitpack.io')) {
+      config.modResults.contents = config.modResults.contents.replace(
+        /allprojects\s*\{\s*repositories\s*\{/,
+        `allprojects {\n    repositories {\n        maven { url 'https://jitpack.io' }`
+      );
+    }
+    return config;
+  });
+}
 
 /**
  * Expo Config Plugin for vibe-audio native Android configuration.
  * Injects required permissions and declares VibePlaybackService as a MediaPlayback foreground service.
  */
 module.exports = function withVibeAudio(config) {
+  config = withJitpackRepository(config);
   return withAndroidManifest(config, (config) => {
     const androidManifest = config.modResults.manifest;
 

@@ -9,5 +9,5 @@ yarn-error.*
 *.orig.*
 .env*.local
 .env
-android/
-ios/
+/android/
+/ios/
