@@ -2,14 +2,17 @@ import * as VibeAudio from '../../modules/vibe-audio';
 import {
   clearDismissedTracks as dbClearDismissed,
   dismissTrack as dbDismissTrack,
+  getAllExcludedTrackIds,
+  getAllPlaylistArtists,
   getCachedStreamUrl,
   getDismissedTrackIds,
+  getDownloadedTracks,
   getPreferenceWeights,
   getRecentTracks,
   recordSwipePreference,
   setCachedStreamUrl,
 } from '../db/database';
-import { Track } from '../types';
+import { RecentTrack, Track } from '../types';
 import { getSmartRecommendations } from './recommendationEngine';
 
 /**
@@ -325,113 +328,188 @@ async function fetchAppleTopSongs(): Promise<Track[]> {
 }
 
 /**
- * Fetches 100% genuine studio music recommendations with multi-layered fallbacks.
- * Guaranteed to NEVER return an empty deck.
+ * Generates targeted taste-profiling queries based on user listening history,
+ * playlist curation, and learned preference weights, avoiding penalized artists.
+ */
+function generateTasteProfilingQueries(
+  recents: RecentTrack[],
+  playlistArtists: string[],
+  weights: { artists: Record<string, number>; genres: Record<string, number> },
+  penalizedArtists: Set<string>
+): string[] {
+  const queries: string[] = [];
+
+  // Positive artists from weights, recents, and playlists
+  const favoriteArtists: string[] = [];
+  const seenArtists = new Set<string>();
+
+  for (const [artist, score] of Object.entries(weights.artists)) {
+    if (score > 0 && !penalizedArtists.has(artist.toLowerCase())) {
+      favoriteArtists.push(artist);
+      seenArtists.add(artist.toLowerCase());
+    }
+  }
+
+  for (const r of recents) {
+    if (!penalizedArtists.has(r.artist.toLowerCase()) && !seenArtists.has(r.artist.toLowerCase())) {
+      favoriteArtists.push(r.artist);
+      seenArtists.add(r.artist.toLowerCase());
+    }
+  }
+
+  for (const pa of playlistArtists) {
+    if (!penalizedArtists.has(pa.toLowerCase()) && !seenArtists.has(pa.toLowerCase())) {
+      favoriteArtists.push(pa);
+      seenArtists.add(pa.toLowerCase());
+    }
+  }
+
+  // Positive genres
+  const favoriteGenres = Object.entries(weights.genres)
+    .filter(([_, score]) => score > 0)
+    .sort((a, b) => b[1] - a[1])
+    .map(([genre]) => genre);
+
+  if (favoriteArtists.length > 0) {
+    for (const artist of favoriteArtists.slice(0, 3)) {
+      queries.push(`${artist} Full Song`);
+    }
+  }
+
+  if (favoriteGenres.length > 0) {
+    for (const genre of favoriteGenres.slice(0, 2)) {
+      queries.push(`${genre} music`);
+    }
+  }
+
+  if (queries.length < 3) {
+    const discoveryDefaults = [
+      'Indie Pop full song',
+      'Bedroom Pop chill',
+      'Psychedelic Soul music',
+      'Shoegaze Dream Pop',
+      'Mellow Indie Rock',
+    ];
+    for (const s of discoveryDefaults) {
+      queries.push(s);
+    }
+  }
+
+  return queries;
+}
+
+/**
+ * Fetches genuine studio music recommendations with multi-layered fallbacks.
+ * Strictly excludes any dismissed, recent, playlist, downloaded, or current deck tracks.
  */
 export async function getRecommendations(
   seedVideoIds?: string[],
-  currentTrackId?: string
+  currentTrackId?: string,
+  existingDeckIds?: Set<string>
 ): Promise<Track[]> {
-  const [dismissedSet, preferenceWeights, recents] = await Promise.all([
-    getDismissedTrackIds(),
+  const [excludedSet, preferenceWeights, recents, playlistArtists] = await Promise.all([
+    getAllExcludedTrackIds(),
     getPreferenceWeights(),
     getRecentTracks(25),
+    getAllPlaylistArtists(),
   ]);
 
-  const recentIdSet = new Set(recents.map((r) => r.videoId));
+  if (currentTrackId) {
+    excludedSet.add(currentTrackId);
+  }
+  if (existingDeckIds) {
+    existingDeckIds.forEach((id) => excludedSet.add(id));
+  }
+
+  const penalizedArtists = new Set<string>();
+  for (const [artist, score] of Object.entries(preferenceWeights.artists)) {
+    if (score <= -2.0) {
+      penalizedArtists.add(artist.toLowerCase());
+    }
+  }
+
   const rawCandidates: Track[] = [];
   const addedIds = new Set<string>();
 
-  const isCandidateEligible = (t: Track, isStrict: boolean = true): boolean => {
+  const isEligible = (t: Track): boolean => {
+    if (!t || !t.videoId) return false;
     if (t.durationSec < 60 || t.durationSec > 600) return false;
-    if (currentTrackId && t.videoId === currentTrackId) return false;
+    if (excludedSet.has(t.videoId)) return false;
     if (addedIds.has(t.videoId)) return false;
-
-    if (isStrict) {
-      if (dismissedSet.has(t.videoId)) return false;
-
-      // Penalized artists and genres
-      const artistWeight = preferenceWeights.artists[t.artist] ?? 0;
-      if (artistWeight <= -2.5) return false;
-
-      if (t.genre) {
-        const genreWeight = preferenceWeights.genres[t.genre] ?? 0;
-        if (genreWeight <= -5.0) return false;
-      }
-    }
-
+    if (penalizedArtists.has(t.artist.toLowerCase())) return false;
     return true;
   };
 
-  // Source 1: Local Stream Server Trending Discoveries
-  try {
-    const trending = await VibeAudio.getTrendingTracks();
-    for (const t of trending) {
-      if (isCandidateEligible(t, true)) {
+  // 1. Taste-Profiling Query Pipeline
+  const tasteQueries = generateTasteProfilingQueries(
+    recents,
+    playlistArtists,
+    preferenceWeights,
+    penalizedArtists
+  );
+
+  const searchPromises = tasteQueries.slice(0, 3).map(async (q) => {
+    try {
+      return await VibeAudio.searchTracks(q, true);
+    } catch {
+      return [];
+    }
+  });
+
+  const searchBatches = await Promise.all(searchPromises);
+  for (const batch of searchBatches) {
+    for (const t of batch) {
+      if (isEligible(t)) {
         addedIds.add(t.videoId);
         rawCandidates.push(t);
       }
     }
-  } catch (e) {
-    console.warn('Failed to load trending tracks', e);
   }
 
-  // Source 2: Built-in Curated Discoveries (Always Available)
-  for (const t of BUILTIN_CRATE_DISCOVERIES) {
-    if (isCandidateEligible(t, true)) {
-      addedIds.add(t.videoId);
-      rawCandidates.push(t);
-    }
-  }
+  // 2. Related Tracks fallback if candidates < 5
+  if (rawCandidates.length < 5) {
+    const candidateSeeds = seedVideoIds && seedVideoIds.length > 0
+      ? seedVideoIds
+      : recents.slice(0, 3).map((r) => r.videoId);
 
-  // Source 3: Direct Cloud Top Charts
-  try {
-    const cloudTracks = await fetchAppleTopSongs();
-    for (const t of cloudTracks) {
-      if (isCandidateEligible(t, true)) {
-        addedIds.add(t.videoId);
-        rawCandidates.push(t);
-      }
-    }
-  } catch (e) {
-    console.warn('Failed cloud charts fallback', e);
-  }
-
-  // Source 4: Related tracks based on recent seeds
-  const seeds: string[] = seedVideoIds && seedVideoIds.length > 0 ? [...seedVideoIds] : [];
-  if (seeds.length === 0 && recents.length > 0) {
-    seeds.push(...recents.map((r) => r.videoId));
-  }
-
-  if (seeds.length > 0) {
-    const shuffledSeeds = seeds.sort(() => 0.5 - Math.random()).slice(0, 3);
-    for (const seedId of shuffledSeeds) {
+    for (const seedId of candidateSeeds) {
       try {
         const related = await VibeAudio.getRelatedTracks(seedId);
         for (const t of related) {
-          if (isCandidateEligible(t, true)) {
+          if (isEligible(t)) {
             addedIds.add(t.videoId);
             rawCandidates.push(t);
           }
         }
       } catch (e) {
-        console.warn('Failed to get related tracks for seed', seedId, e);
+        // Continue gracefully
       }
     }
   }
 
-  // Absolute safety net: if everything was dismissed or filtered out, relax strictness
-  if (rawCandidates.length === 0) {
-    for (const t of BUILTIN_CRATE_DISCOVERIES) {
-      if (!currentTrackId || t.videoId !== currentTrackId) {
-        rawCandidates.push(t);
-      }
+  // 3. Built-in Discoveries (filtered strictly by excludedSet)
+  for (const t of BUILTIN_CRATE_DISCOVERIES) {
+    if (isEligible(t)) {
+      addedIds.add(t.videoId);
+      rawCandidates.push(t);
     }
   }
 
-  // Multi-criteria edge intelligence ranking:
-  // Criteria 1 (Artist preference), Criteria 2 (Musical tours & mood pacing), Criteria 3 (1-in-3 exploration + explanations)
-  return getSmartRecommendations(rawCandidates, currentTrackId, dismissedSet);
+  // 4. Cloud top charts fallback
+  if (rawCandidates.length < 10) {
+    try {
+      const cloudTracks = await fetchAppleTopSongs();
+      for (const t of cloudTracks) {
+        if (isEligible(t)) {
+          addedIds.add(t.videoId);
+          rawCandidates.push(t);
+        }
+      }
+    } catch {}
+  }
+
+  // Multi-criteria edge intelligence ranking (artist affinity + mood pacing + 1-in-3 exploration)
+  return getSmartRecommendations(rawCandidates, currentTrackId, excludedSet);
 }
 
 export async function dismissRecommendation(videoId: string): Promise<void> {

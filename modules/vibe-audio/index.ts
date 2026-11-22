@@ -349,3 +349,12 @@ export function addTrackEndedListener(listener: (data: { videoId: string }) => v
     },
   };
 }
+
+export function addPlaybackErrorListener(listener: (data: { message: string }) => void): Subscription {
+  if (nativeEventEmitter) {
+    return nativeEventEmitter.addListener('onPlaybackError', listener);
+  }
+  return {
+    remove: () => {},
+  };
+}

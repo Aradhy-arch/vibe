@@ -25,17 +25,20 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'android.permission.FOREGROUND_SERVICE',
       'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
       'android.permission.WAKE_LOCK',
+      'android.permission.POST_NOTIFICATIONS',
     ],
   },
   plugins: [
     'expo-sqlite',
     'expo-updates',
+    'expo-sharing',
     [
       'expo-splash-screen',
       {
         image: './assets/splash.png',
+        imageWidth: 220,
         resizeMode: 'contain',
-        backgroundColor: '#3E4152',
+        backgroundColor: '#1E1E2E',
       },
     ],
     './plugins/withVibeAudio.js',

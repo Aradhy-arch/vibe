@@ -90,7 +90,24 @@ const defaultPlaybackState: PlaybackState = {
 
 const PlayerContext = createContext<PlayerContextType | null>(null);
 
-const OFFLINE_DIR = `${FileSystem.documentDirectory}vibe_offline/`;
+const DOWNLOADS_BASE_DIR = `${FileSystem.documentDirectory}vibe_downloads/`;
+const AUDIO_DIR = `${DOWNLOADS_BASE_DIR}audio/`;
+const COVERS_DIR = `${DOWNLOADS_BASE_DIR}covers/`;
+
+async function ensureDownloadDirectories(): Promise<void> {
+  try {
+    const audioInfo = await FileSystem.getInfoAsync(AUDIO_DIR);
+    if (!audioInfo.exists) {
+      await FileSystem.makeDirectoryAsync(AUDIO_DIR, { intermediates: true });
+    }
+    const coversInfo = await FileSystem.getInfoAsync(COVERS_DIR);
+    if (!coversInfo.exists) {
+      await FileSystem.makeDirectoryAsync(COVERS_DIR, { intermediates: true });
+    }
+  } catch (e) {
+    console.warn('Failed to ensure download directories', e);
+  }
+}
 
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [playbackState, setPlaybackState] = useState<PlaybackState>(defaultPlaybackState);
@@ -148,12 +165,36 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const refreshDownloadedTracks = useCallback(async () => {
     try {
       const items = await dbGetDownloadedTracks();
-      setDownloadedTracks(items);
+      const validItems: DownloadedTrack[] = [];
       const map = new Map<string, DownloadedTrack>();
-      items.forEach((item) => map.set(item.videoId, item));
+
+      for (const item of items) {
+        if (!item || !item.videoId) continue;
+        try {
+          if (item.localUri) {
+            const info = await FileSystem.getInfoAsync(item.localUri);
+            if (info.exists) {
+              validItems.push(item);
+              map.set(item.videoId, item);
+              continue;
+            } else {
+              // Clean up orphaned DB record if local file was removed
+              dbDeleteDownloadedTrack(item.videoId).catch(() => {});
+            }
+          }
+        } catch {
+          // Keep item safely if file check throws
+          validItems.push(item);
+          map.set(item.videoId, item);
+        }
+      }
+
+      setDownloadedTracks(validItems);
       downloadedMapRef.current = map;
     } catch (e) {
       console.warn('Failed to load downloaded tracks', e);
+      setDownloadedTracks([]);
+      downloadedMapRef.current = new Map();
     }
   }, []);
 
@@ -172,11 +213,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           refreshDownloadedTracks(),
         ]);
 
-        // Ensure internal offline storage directory exists
-        const dirInfo = await FileSystem.getInfoAsync(OFFLINE_DIR);
-        if (!dirInfo.exists) {
-          await FileSystem.makeDirectoryAsync(OFFLINE_DIR, { intermediates: true });
-        }
+        await ensureDownloadDirectories();
 
         const initialState = await VibeAudio.getPlaybackState();
         if (initialState) {
@@ -202,9 +239,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       skipNext();
     });
 
+    const subError = VibeAudio.addPlaybackErrorListener((data) => {
+      showToast(data.message || 'Playback error occurred');
+    });
+
     return () => {
       subState.remove();
       subEnded.remove();
+      subError.remove();
     };
   }, []);
 
@@ -221,9 +263,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       let artworkUrl = track.artworkUrl;
 
       if (downloaded && downloaded.localUri) {
-        streamUrl = downloaded.localUri;
-        if (downloaded.localArtworkUri) {
-          artworkUrl = downloaded.localArtworkUri;
+        try {
+          const fileInfo = await FileSystem.getInfoAsync(downloaded.localUri);
+          if (fileInfo.exists) {
+            streamUrl = downloaded.localUri;
+            if (downloaded.localArtworkUri) {
+              const artInfo = await FileSystem.getInfoAsync(downloaded.localArtworkUri);
+              if (artInfo.exists) {
+                artworkUrl = downloaded.localArtworkUri;
+              }
+            }
+          }
+        } catch (e) {
+          console.warn('Error checking offline file info', e);
         }
       } else if (!streamUrl) {
         const queryTerm = `${track.artist} - ${track.title}`;
@@ -417,42 +469,43 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (track: Track) => {
       if (downloadingIds.has(track.videoId)) return;
 
+      // 1. Immediately update UI state to "downloading" with a progress indicator
       setDownloadingIds((prev) => new Set(prev).add(track.videoId));
       showToast(`Downloading "${track.title}"...`);
 
       try {
-        // Ensure offline directory exists
-        const dirInfo = await FileSystem.getInfoAsync(OFFLINE_DIR);
-        if (!dirInfo.exists) {
-          await FileSystem.makeDirectoryAsync(OFFLINE_DIR, { intermediates: true });
-        }
+        await ensureDownloadDirectories();
 
-        // 1. Resolve full stream URL
-        let streamUrl = track.streamUrl;
-        if (!streamUrl) {
-          streamUrl = (await resolveStream(track.videoId)) || undefined;
-        }
-
-        if (!streamUrl) {
+        // 2. Resolve fresh audio stream URL via VibeAudio.resolveAudioStream(videoId) (not cached)
+        const freshStreamUrl = await VibeAudio.resolveAudioStream(track.videoId);
+        if (!freshStreamUrl) {
           throw new Error('Unable to resolve audio stream for offline download');
         }
 
-        // 2. Download audio file internally
-        const localAudioPath = `${OFFLINE_DIR}${track.videoId}.m4a`;
-        await FileSystem.downloadAsync(streamUrl, localAudioPath);
+        // 3. Download the audio stream via FileSystem.createDownloadResumable to audio/${videoId}.m4a
+        const localAudioPath = `${AUDIO_DIR}${track.videoId}.m4a`;
+        const audioResumable = FileSystem.createDownloadResumable(freshStreamUrl, localAudioPath);
+        const audioResult = await audioResumable.downloadAsync();
+        if (!audioResult || !audioResult.uri) {
+          throw new Error('Audio download failed');
+        }
 
-        // 3. Download album cover artwork internally
+        // Download thumbnail image to covers/${videoId}.jpg (ignoring cover failure gracefully)
         let localArtworkPath: string | undefined = undefined;
-        if (track.artworkUrl && track.artworkUrl.startsWith('http')) {
+        if (track.artworkUrl && (track.artworkUrl.startsWith('http://') || track.artworkUrl.startsWith('https://'))) {
           try {
-            const artDest = `${OFFLINE_DIR}${track.videoId}_cover.jpg`;
-            await FileSystem.downloadAsync(track.artworkUrl, artDest);
-            localArtworkPath = artDest;
+            const coverPath = `${COVERS_DIR}${track.videoId}.jpg`;
+            const coverResumable = FileSystem.createDownloadResumable(track.artworkUrl, coverPath);
+            const coverResult = await coverResumable.downloadAsync();
+            if (coverResult && coverResult.uri) {
+              localArtworkPath = coverResult.uri;
+            }
           } catch (artErr) {
-            console.warn('Failed to cache artwork locally, using remote URL', artErr);
+            console.warn('Failed to cache artwork locally, proceeding with audio', artErr);
           }
         }
 
+        // 4. Persist track metadata, local_audio_uri, local_artwork_uri, and downloaded_at into SQLite
         const downloadedItem: DownloadedTrack = {
           videoId: track.videoId,
           title: track.title,
@@ -464,7 +517,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           downloadedAt: Date.now(),
         };
 
-        // 4. Persist in SQLite
         await dbSaveDownloadedTrack(downloadedItem);
         await refreshDownloadedTracks();
 

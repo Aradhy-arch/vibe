@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Modal,
+  PermissionsAndroid,
   Platform,
   StyleSheet,
   Text,
@@ -48,6 +49,12 @@ const MainNavigator: React.FC = () => {
 
   const insets = useSafeAreaInsets();
 
+  useEffect(() => {
+    if (Platform.OS === 'android' && Platform.Version >= 33) {
+      PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => {});
+    }
+  }, []);
+
   const handleTabSwitch = (tab: PrimaryTab) => {
     if (activeTab !== tab) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -79,7 +86,7 @@ const MainNavigator: React.FC = () => {
 
       {/* Floating Bottom Navigation Switcher */}
       {searchQuery.length === 0 && (
-        <View style={[styles.bottomSwitcherContainer, { bottom: Math.max(insets.bottom, 16) }]}>
+        <View style={[styles.bottomSwitcherContainer, { bottom: insets.bottom > 0 ? insets.bottom : 8 }]}>
           <View style={styles.bottomSwitcherPill}>
             <TouchableOpacity
               onPress={() => handleTabSwitch('home')}

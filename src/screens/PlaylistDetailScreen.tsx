@@ -3,23 +3,32 @@ import {
   Alert,
   FlatList,
   Image,
+  Modal,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import {
   ArrowLeft,
   ChevronDown,
   ChevronUp,
+  Download,
   Edit2,
+  FileDown,
+  FileUp,
   ListMusic,
+  MoreVertical,
   Play,
+  Share2,
   Shuffle,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayer } from '../context/PlayerContext';
 import {
   getTracksForPlaylist,
@@ -28,6 +37,10 @@ import {
 import { Colors, Typography } from '../theme/catppuccin';
 import { Playlist, PlaylistTrack, Track } from '../types';
 import { SongArtwork } from '../components/SongArtwork';
+import {
+  exportPlaylistAsVibe,
+  pickAndParseVibePlaylist,
+} from '../services/vibePlaylistService';
 
 interface PlaylistDetailScreenProps {
   playlist: Playlist;
@@ -38,8 +51,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   playlist,
   onBack,
 }) => {
+  const insets = useSafeAreaInsets();
   const {
     playTrack,
+    addTrackToPlaylist,
     removeTrackFromPlaylist,
     deletePlaylist,
     renamePlaylist,
@@ -49,6 +64,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
+  const [isMenuOpen, setIsMenuOpen] = useState(false);
 
   const loadTracks = useCallback(async () => {
     try {
@@ -154,24 +170,63 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     setIsEditingTitle(false);
   };
 
+  const handleExportVibe = async () => {
+    setIsMenuOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      await exportPlaylistAsVibe(editedTitle, tracks);
+      showToast(`Exported "${editedTitle}.vibe"`);
+    } catch (e: any) {
+      console.warn('Failed to export .vibe playlist', e);
+      showToast(`Export failed: ${e.message || 'Unknown error'}`);
+    }
+  };
+
+  const handleImportVibe = async () => {
+    setIsMenuOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const parsed = await pickAndParseVibePlaylist();
+      if (!parsed || parsed.tracks.length === 0) {
+        showToast('No tracks found in .vibe file');
+        return;
+      }
+
+      for (const track of parsed.tracks) {
+        await addTrackToPlaylist(playlist.id, track);
+      }
+
+      await loadTracks();
+      showToast(`Imported ${parsed.tracks.length} tracks into "${editedTitle}"`);
+    } catch (e: any) {
+      console.warn('Failed to import .vibe playlist', e);
+      showToast(e.message || 'Import canceled');
+    }
+  };
+
   return (
     <View style={styles.container}>
-      {/* Top Bar */}
-      <View style={styles.topBar}>
+      {/* Top Bar with Dynamic Safe-Area Inset */}
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
         <TouchableOpacity
           onPress={onBack}
           style={styles.backBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityLabel="Back"
         >
           <ArrowLeft size={22} color={Colors.textPrimary} />
         </TouchableOpacity>
 
         <TouchableOpacity
-          onPress={handleDeletePlaylist}
-          style={styles.deleteBtn}
+          onPress={() => {
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            setIsMenuOpen(true);
+          }}
+          style={styles.menuBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityLabel="Playlist menu"
         >
-          <Trash2 size={20} color={Colors.red} />
+          <MoreVertical size={22} color={Colors.textPrimary} />
         </TouchableOpacity>
       </View>
 
@@ -231,7 +286,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       <FlatList
         data={tracks}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40 },
+        ]}
         renderItem={({ item, index }) => (
           <View style={styles.trackRow}>
             <TouchableOpacity
@@ -279,13 +337,91 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         )}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
+            <ListMusic size={48} color={Colors.textMuted} />
             <Text style={styles.emptyText}>This playlist has no songs yet.</Text>
             <Text style={styles.emptySubtext}>
-              Search for tracks or swipe right in Recommendations to add music!
+              Search for tracks or tap ... to load tracks from a .vibe file.
             </Text>
           </View>
         }
       />
+
+      {/* 3-Dots Playlist Options Modal (Load -> Import / Export as .vibe) */}
+      <Modal
+        visible={isMenuOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsMenuOpen(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setIsMenuOpen(false)}>
+          <View style={styles.modalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.menuCard}>
+                <View style={styles.menuHeader}>
+                  <Text style={styles.menuTitle}>Playlist Options</Text>
+                  <TouchableOpacity
+                    onPress={() => setIsMenuOpen(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <X size={20} color={Colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                {/* LOAD & SHARE SECTION */}
+                <Text style={styles.menuSectionLabel}>LOAD & SHARE</Text>
+
+                <TouchableOpacity
+                  onPress={handleExportVibe}
+                  style={styles.menuItem}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.15)' }]}>
+                    <Share2 size={18} color={Colors.mauve} />
+                  </View>
+                  <View style={styles.menuItemTextGroup}>
+                    <Text style={styles.menuItemTitle}>Export as .vibe</Text>
+                    <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe text format</Text>
+                  </View>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleImportVibe}
+                  style={styles.menuItem}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.15)' }]}>
+                    <FileDown size={18} color={Colors.green} />
+                  </View>
+                  <View style={styles.menuItemTextGroup}>
+                    <Text style={styles.menuItemTitle}>Import .vibe</Text>
+                    <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file into this playlist</Text>
+                  </View>
+                </TouchableOpacity>
+
+                {/* DANGER SECTION */}
+                <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    setIsMenuOpen(false);
+                    handleDeletePlaylist();
+                  }}
+                  style={styles.menuItem}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.15)' }]}>
+                    <Trash2 size={18} color={Colors.red} />
+                  </View>
+                  <View style={styles.menuItemTextGroup}>
+                    <Text style={[styles.menuItemTitle, { color: Colors.red }]}>Delete Playlist</Text>
+                    <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
+                  </View>
+                </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </View>
   );
 };
@@ -458,5 +594,72 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
     textAlign: 'center',
     marginTop: 6,
+  },
+  menuBtn: {
+    padding: 6,
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    justifyContent: 'flex-end',
+    padding: 16,
+  },
+  menuCard: {
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1.5,
+    borderRadius: 24,
+    padding: 20,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.5,
+    shadowRadius: 18,
+    elevation: 10,
+    marginBottom: 16,
+  },
+  menuHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 16,
+  },
+  menuTitle: {
+    ...Typography.titleMedium,
+    fontSize: 18,
+  },
+  menuSectionLabel: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    marginBottom: 8,
+  },
+  menuItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 10,
+    gap: 14,
+  },
+  menuIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: 12,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  menuItemTextGroup: {
+    flex: 1,
+  },
+  menuItemTitle: {
+    ...Typography.body,
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  menuItemSubtitle: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    fontSize: 12,
+    marginTop: 2,
   },
 });

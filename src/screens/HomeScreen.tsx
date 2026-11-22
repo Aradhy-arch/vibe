@@ -63,14 +63,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   const currentTrackIdRef = useRef<string | undefined>(playbackState.currentTrack?.videoId);
   currentTrackIdRef.current = playbackState.currentTrack?.videoId;
 
-  // Load recommendations only when explicitly requested (manual refresh, pull to refresh, or first mount)
+  const isPrefetchingRef = useRef(false);
+
+  // Background auto-prefetching when remaining cards <= 3
+  const prefetchMoreRecommendations = useCallback(
+    async (currentRemainingDeck: Track[]) => {
+      if (isPrefetchingRef.current) return;
+      isPrefetchingRef.current = true;
+      try {
+        const currentDeckIds = new Set(currentRemainingDeck.map((t) => t.videoId));
+        const freshTracks = await getRecommendations(
+          undefined,
+          currentTrackIdRef.current,
+          currentDeckIds
+        );
+
+        setRecommendations((prev) => {
+          const existingIds = new Set(prev.map((t) => t.videoId));
+          const uniqueToAdd = freshTracks.filter((t) => !existingIds.has(t.videoId));
+          return [...prev, ...uniqueToAdd];
+        });
+      } catch (e) {
+        console.warn('Failed to prefetch recommendations', e);
+      } finally {
+        isPrefetchingRef.current = false;
+      }
+    },
+    []
+  );
+
+  // Load recommendations: appends rather than disrupting existing visible cards
   const loadRecommendations = useCallback(async () => {
     setIsLoadingRecs(true);
     try {
-      const recs = await getRecommendations(undefined, currentTrackIdRef.current);
-      setRecommendations(recs);
+      const existingDeckIds = recommendations.length > 0
+        ? new Set(recommendations.map((t) => t.videoId))
+        : undefined;
+
+      const recs = await getRecommendations(undefined, currentTrackIdRef.current, existingDeckIds);
       if (recs && recs.length > 0) {
-        // Send the #1 top recommended track to the persistent MPRIS player
+        setRecommendations((prev) => {
+          if (prev.length === 0) return recs;
+          const existingIds = new Set(prev.map((t) => t.videoId));
+          const uniqueToAdd = recs.filter((t) => !existingIds.has(t.videoId));
+          return [...prev, ...uniqueToAdd];
+        });
+        // Send the #1 top recommended track to persistent MPRIS player
         VibeAudio.setRecommendedTrack(recs[0]);
       }
     } catch (e) {
@@ -79,12 +117,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
       setIsLoadingRecs(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [recommendations]);
 
   // Run only once on initial screen mount
   useEffect(() => {
     loadRecommendations();
-  }, [loadRecommendations]);
+  }, []);
 
   // Handle Search Query
   useEffect(() => {
@@ -117,31 +155,52 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
     };
   }, [searchQuery, settings.smartAudioMatch]);
 
-  // Recommendation Swipe Actions: Adaptive learning on swipe left & right
+  // Recommendation Swipe Actions: Strict SQLite exclusion & immediate persistence
   const handleSwipeLeftDismiss = useCallback(
     async (track: Track) => {
-      // Swipe Left: Penalize genre (-3.0) and artist (-1.5)
-      await recordSwipeAction(track, false);
-      await dismissRecommendation(track.videoId);
-      setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
+      // 1. Immediately remove from in-memory state and trigger prefetch if cards <= 3
+      setRecommendations((prev) => {
+        const next = prev.filter((t) => t.videoId !== track.videoId);
+        if (next.length <= 3 && !isPrefetchingRef.current) {
+          prefetchMoreRecommendations(next);
+        }
+        return next;
+      });
+
+      // 2. Immediately persist into dismissed_tracks SQLite table
+      dismissRecommendation(track.videoId).catch((e) =>
+        console.warn('Failed to persist dismissed track', e)
+      );
+      recordSwipeAction(track, false).catch((e) =>
+        console.warn('Failed to record swipe preference', e)
+      );
+
       showToast(`Dismissed "${track.title}" (learning preferences)`);
     },
-    [showToast]
+    [showToast, prefetchMoreRecommendations]
   );
 
   const handleSwipeRightQueue = useCallback(
     async (track: Track) => {
-      // Swipe Right: Boost genre (+3.0) and artist (+1.5)
-      await recordSwipeAction(track, true);
       addToQueue(track);
       const queuedIndex = queue.length;
-      setRecommendations((prev) => prev.filter((t) => t.videoId !== track.videoId));
+
+      // Immediately remove from deck and trigger prefetch if cards <= 3
+      setRecommendations((prev) => {
+        const next = prev.filter((t) => t.videoId !== track.videoId);
+        if (next.length <= 3 && !isPrefetchingRef.current) {
+          prefetchMoreRecommendations(next);
+        }
+        return next;
+      });
+
+      recordSwipeAction(track, true).catch(() => {});
       showToast(`Added "${track.title}" to Up Next`, 'Undo', () => {
         removeFromQueue(queuedIndex);
         setRecommendations((prev) => [track, ...prev]);
       });
     },
-    [addToQueue, queue.length, removeFromQueue, showToast]
+    [addToQueue, queue.length, removeFromQueue, showToast, prefetchMoreRecommendations]
   );
 
   const handleCardTap = useCallback(
@@ -166,6 +225,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
       playTrack(track);
     },
     [playTrack]
+  );
+
+  const handleSearchResultTap = useCallback(
+    async (selectedTrack: Track) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      // 1. Set active queue to ONLY the single tapped track and start playback immediately
+      await playTrack(selectedTrack, [selectedTrack], 0);
+
+      // 2. Fetch 3-5 related tracks in the background to append after the selected track finishes
+      try {
+        const related = await VibeAudio.getRelatedTracks(selectedTrack.videoId);
+        if (related && related.length > 0) {
+          related.slice(0, 4).forEach((track) => {
+            addToQueue(track);
+          });
+        }
+      } catch (e) {
+        // Gracefully continue
+      }
+    },
+    [playTrack, addToQueue]
   );
 
   // Up Next tracks: queue items positioned after the currently playing track
@@ -194,7 +274,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
             renderItem={({ item }) => (
               <View style={styles.searchRow}>
                 <TouchableOpacity
-                  onPress={() => playTrack(item, searchResults)}
+                  onPress={() => handleSearchResultTap(item)}
                   style={styles.searchMain}
                   activeOpacity={0.7}
                 >

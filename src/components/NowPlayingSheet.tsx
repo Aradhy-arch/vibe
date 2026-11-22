@@ -17,7 +17,9 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   Check,
   ChevronDown,
@@ -42,7 +44,43 @@ import { SongArtwork } from './SongArtwork';
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 64, 340);
 
+const AnimatedLyricLine: React.FC<{
+  text: string;
+  isActive: boolean;
+  onPress: () => void;
+}> = React.memo(({ text, isActive, onPress }) => {
+  const animatedStyle = useAnimatedStyle(() => {
+    return {
+      opacity: withTiming(isActive ? 1.0 : 0.45, { duration: 250 }),
+      transform: [
+        {
+          scale: withSpring(isActive ? 1.06 : 1.0, { damping: 14, stiffness: 120 }),
+        },
+      ],
+    };
+  }, [isActive]);
+
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.7}
+      style={styles.lyricLineHit}
+    >
+      <Animated.Text
+        style={[
+          styles.lyricLineText,
+          isActive && styles.lyricLineActive,
+          animatedStyle,
+        ]}
+      >
+        {text}
+      </Animated.Text>
+    </TouchableOpacity>
+  );
+});
+
 export const NowPlayingSheet: React.FC = () => {
+  const insets = useSafeAreaInsets();
   const {
     playbackState,
     settings,
@@ -221,7 +259,16 @@ export const NowPlayingSheet: React.FC = () => {
       onRequestClose={closeSheet}
     >
       <View style={styles.canvas}>
-        <Animated.View style={[styles.content, sheetAnimatedStyle]}>
+        <Animated.View
+          style={[
+            styles.content,
+            {
+              paddingTop: Math.max(insets.top, 12) + 6,
+              paddingBottom: insets.bottom > 0 ? insets.bottom : 20,
+            },
+            sheetAnimatedStyle,
+          ]}
+        >
           {/* Header with dismiss drag handle & action icons */}
           <GestureDetector gesture={dismissGesture}>
             <View style={styles.header}>
@@ -283,33 +330,22 @@ export const NowPlayingSheet: React.FC = () => {
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={styles.lyricsListContent}
                   onScrollToIndexFailed={() => {}}
-                  renderItem={({ item, index }) => {
-                    const isActive = index === activeLyricIndex;
-                    return (
-                      <TouchableOpacity
-                        onPress={() => {
-                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                          seekTo(item.timeMs);
-                        }}
-                        activeOpacity={0.7}
-                        style={styles.lyricLineHit}
-                      >
-                        <Text
-                          style={[
-                            styles.lyricLineText,
-                            isActive && styles.lyricLineActive,
-                          ]}
-                        >
-                          {item.text}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  }}
+                  renderItem={({ item, index }) => (
+                    <AnimatedLyricLine
+                      text={item.text}
+                      isActive={index === activeLyricIndex}
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        seekTo(item.timeMs);
+                      }}
+                    />
+                  )}
                 />
               ) : lyrics?.plain ? (
                 <ScrollView
                   showsVerticalScrollIndicator={false}
                   contentContainerStyle={styles.plainLyricsContent}
+                  style={{ flex: 1, width: '100%' }}
                 >
                   <Text style={styles.plainLyricsText}>{lyrics.plain}</Text>
                 </ScrollView>
@@ -586,6 +622,10 @@ const styles = StyleSheet.create({
   },
   lyricLineHit: {
     paddingVertical: 8,
+    paddingHorizontal: 12,
+    width: '100%',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   lyricLineText: {
     ...Typography.body,
@@ -594,23 +634,27 @@ const styles = StyleSheet.create({
     color: '#6C7086',
     fontWeight: '500',
     textAlign: 'center',
+    flexShrink: 1,
+    flexWrap: 'wrap',
   },
   lyricLineActive: {
     color: Colors.mauve,
-    fontSize: 20,
-    lineHeight: 28,
+    fontSize: 19,
+    lineHeight: 27,
     fontWeight: '700',
-    transform: [{ scale: 1.04 }],
   },
   plainLyricsContent: {
-    paddingVertical: 20,
+    paddingVertical: 24,
+    paddingHorizontal: 12,
   },
   plainLyricsText: {
     ...Typography.body,
     color: Colors.textPrimary,
     fontSize: 15,
-    lineHeight: 26,
+    lineHeight: 25,
     textAlign: 'center',
+    flexShrink: 1,
+    flexWrap: 'wrap',
   },
   noLyricsTitle: {
     ...Typography.titleMedium,

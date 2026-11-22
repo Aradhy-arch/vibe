@@ -331,6 +331,28 @@ export async function getDismissedTrackIds(): Promise<Set<string>> {
   return new Set(rows.map((r) => r.video_id));
 }
 
+export async function getAllExcludedTrackIds(): Promise<Set<string>> {
+  try {
+    const db = await getDatabase();
+    const [dismissed, recents, playlists, downloaded] = await Promise.all([
+      db.getAllAsync<{ video_id: string }>('SELECT video_id FROM dismissed_tracks'),
+      db.getAllAsync<{ video_id: string }>('SELECT video_id FROM recent_tracks'),
+      db.getAllAsync<{ video_id: string }>('SELECT video_id FROM playlist_tracks'),
+      db.getAllAsync<{ video_id: string }>('SELECT video_id FROM downloaded_tracks'),
+    ]);
+
+    const set = new Set<string>();
+    dismissed.forEach((r) => set.add(r.video_id));
+    recents.forEach((r) => set.add(r.video_id));
+    playlists.forEach((r) => set.add(r.video_id));
+    downloaded.forEach((r) => set.add(r.video_id));
+    return set;
+  } catch (e) {
+    console.warn('Failed to get all excluded track ids', e);
+    return new Set();
+  }
+}
+
 export async function clearDismissedTracks(): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM dismissed_tracks');
@@ -500,28 +522,33 @@ export async function saveDownloadedTrack(track: DownloadedTrack): Promise<void>
 }
 
 export async function getDownloadedTracks(): Promise<DownloadedTrack[]> {
-  const db = await getDatabase();
-  const rows = await db.getAllAsync<{
-    video_id: string;
-    title: string;
-    artist: string;
-    artwork_url: string;
-    local_uri: string;
-    local_artwork_uri: string | null;
-    duration_sec: number;
-    downloaded_at: number;
-  }>('SELECT * FROM downloaded_tracks ORDER BY downloaded_at DESC');
+  try {
+    const db = await getDatabase();
+    const rows = await db.getAllAsync<{
+      video_id: string;
+      title: string;
+      artist: string;
+      artwork_url: string;
+      local_uri: string;
+      local_artwork_uri: string | null;
+      duration_sec: number;
+      downloaded_at: number;
+    }>('SELECT * FROM downloaded_tracks ORDER BY downloaded_at DESC');
 
-  return rows.map((r) => ({
-    videoId: r.video_id,
-    title: r.title,
-    artist: r.artist,
-    artworkUrl: r.artwork_url,
-    localUri: r.local_uri,
-    localArtworkUri: r.local_artwork_uri || undefined,
-    durationSec: r.duration_sec,
-    downloadedAt: r.downloaded_at,
-  }));
+    return rows.map((r) => ({
+      videoId: r.video_id,
+      title: r.title ?? 'Unknown Track',
+      artist: r.artist ?? 'Unknown Artist',
+      artworkUrl: r.artwork_url ?? '',
+      localUri: r.local_uri,
+      localArtworkUri: r.local_artwork_uri || undefined,
+      durationSec: r.duration_sec ?? 0,
+      downloadedAt: r.downloaded_at ?? Date.now(),
+    }));
+  } catch (e) {
+    console.warn('Failed to get downloaded tracks from db', e);
+    return [];
+  }
 }
 
 export async function deleteDownloadedTrack(videoId: string): Promise<void> {

@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -39,6 +40,7 @@ interface ConfirmDialogState {
 }
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
+  const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks } = usePlayer();
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
 
@@ -98,7 +100,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   return (
     <View style={styles.container}>
       {/* Top Bar */}
-      <View style={styles.topBar}>
+      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
         <TouchableOpacity
           onPress={onBack}
           style={styles.backBtn}
@@ -111,7 +113,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       </View>
 
       <ScrollView
-        contentContainerStyle={styles.scrollContent}
+        contentContainerStyle={[
+          styles.scrollContent,
+          { paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40 },
+        ]}
         showsVerticalScrollIndicator={false}
       >
         {/* MUSIC & PLAYBACK SECTION */}

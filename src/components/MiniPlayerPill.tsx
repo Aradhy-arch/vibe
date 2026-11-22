@@ -7,11 +7,14 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  FadeInDown,
+  FadeOutDown,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Music, Pause, Play, SkipForward } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
@@ -19,6 +22,7 @@ import { Colors, Typography } from '../theme/catppuccin';
 import { SongArtwork } from './SongArtwork';
 
 export const MiniPlayerPill: React.FC = () => {
+  const insets = useSafeAreaInsets();
   const {
     playbackState,
     togglePlayPause,
@@ -71,9 +75,19 @@ export const MiniPlayerPill: React.FC = () => {
     return null;
   }
 
+  const bottomPosition = (insets.bottom > 0 ? insets.bottom : 8) + 62;
+
   return (
     <GestureDetector gesture={panGesture}>
-      <Animated.View style={[styles.container, animatedStyle]}>
+      <Animated.View
+        entering={FadeInDown.duration(320).springify().damping(15)}
+        exiting={FadeOutDown.duration(200)}
+        style={[
+          styles.container,
+          { bottom: bottomPosition },
+          animatedStyle,
+        ]}
+      >
         <TouchableOpacity
           activeOpacity={0.9}
           onPress={expandNowPlaying}

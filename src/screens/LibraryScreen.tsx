@@ -13,6 +13,7 @@ import {
 import {
   ArrowDownToLine,
   Check,
+  FileDown,
   FolderPlus,
   ListMusic,
   Plus,
@@ -23,6 +24,7 @@ import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
 import { Colors, Typography } from '../theme/catppuccin';
 import { DownloadedTrack, Playlist, Track } from '../types';
+import { pickAndParseVibePlaylist } from '../services/vibePlaylistService';
 
 interface LibraryScreenProps {
   onOpenPlaylist: (playlist: Playlist) => void;
@@ -33,6 +35,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
     playlists,
     downloadedTracks,
     createPlaylist,
+    addTrackToPlaylist,
     playTrack,
     removeDownload,
     showToast,
@@ -41,6 +44,26 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
   const [activeTab, setActiveTab] = useState<'playlists' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+
+  const handleImportVibeToLibrary = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    try {
+      const parsed = await pickAndParseVibePlaylist();
+      if (!parsed || parsed.tracks.length === 0) {
+        showToast('No tracks found in .vibe file');
+        return;
+      }
+      const title = parsed.title || 'Imported Playlist';
+      const pl = await createPlaylist(title);
+      for (const track of parsed.tracks) {
+        await addTrackToPlaylist(pl.id, track);
+      }
+      showToast(`Imported playlist "${pl.name}" (${parsed.tracks.length} tracks)`);
+    } catch (e: any) {
+      console.warn('Import vibe error', e);
+      showToast(e.message || 'Import canceled');
+    }
+  };
 
   const formatTotalDuration = (sec: number) => {
     if (!sec || sec <= 0) return '0 min';
@@ -66,17 +89,23 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
   };
 
   const handlePlayDownloaded = (track: DownloadedTrack, index: number) => {
+    if (!track) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const asTracks: Track[] = downloadedTracks.map((d) => ({
-      videoId: d.videoId,
-      title: d.title,
-      artist: d.artist,
-      artworkUrl: d.localArtworkUri || d.artworkUrl,
-      durationSec: d.durationSec,
-      streamUrl: d.localUri,
-      localUri: d.localUri,
-    }));
-    playTrack(asTracks[index], asTracks, index);
+    const asTracks: Track[] = (downloadedTracks || [])
+      .filter((d) => Boolean(d && d.videoId))
+      .map((d) => ({
+        videoId: d.videoId,
+        title: d.title ?? 'Unknown Track',
+        artist: d.artist ?? 'Unknown Artist',
+        artworkUrl: d.localArtworkUri || d.artworkUrl || '',
+        durationSec: d.durationSec ?? 0,
+        streamUrl: d.localUri,
+        localUri: d.localUri,
+      }));
+
+    if (asTracks.length === 0) return;
+    const safeIndex = Math.max(0, Math.min(index, asTracks.length - 1));
+    playTrack(asTracks[safeIndex], asTracks, safeIndex);
   };
 
   const handleDeleteDownloaded = async (track: DownloadedTrack) => {
@@ -111,22 +140,34 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
 
   return (
     <View style={styles.container}>
-      {/* Header with Title and "+ New Playlist" action button */}
+      {/* Header with Title and Playlist Actions */}
       <View style={styles.headerRow}>
         <Text style={styles.headerTitle}>Your Library</Text>
         {activeTab === 'playlists' && (
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setIsCreateModalOpen(true);
-            }}
-            style={styles.newPlaylistPill}
-            activeOpacity={0.8}
-            accessibilityLabel="Create new playlist"
-          >
-            <Plus size={16} color={Colors.mauve} />
-            <Text style={styles.newPlaylistText}>New Playlist</Text>
-          </TouchableOpacity>
+          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+            <TouchableOpacity
+              onPress={handleImportVibeToLibrary}
+              style={styles.newPlaylistPill}
+              activeOpacity={0.8}
+              accessibilityLabel="Import .vibe playlist"
+            >
+              <FileDown size={15} color={Colors.mauve} />
+              <Text style={styles.newPlaylistText}>Import .vibe</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                setIsCreateModalOpen(true);
+              }}
+              style={styles.newPlaylistPill}
+              activeOpacity={0.8}
+              accessibilityLabel="Create new playlist"
+            >
+              <Plus size={16} color={Colors.mauve} />
+              <Text style={styles.newPlaylistText}>New</Text>
+            </TouchableOpacity>
+          </View>
         )}
       </View>
 
@@ -209,52 +250,60 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
       ) : (
         /* Downloaded Tracks List (Internal Offline Storage) */
         <FlatList
-          data={downloadedTracks}
-          keyExtractor={(item) => item.videoId}
+          data={downloadedTracks || []}
+          keyExtractor={(item, index) => item?.videoId || `dl_${index}`}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item, index }) => (
-            <View style={styles.downloadRow}>
-              <TouchableOpacity
-                style={styles.downloadRowMain}
-                onPress={() => handlePlayDownloaded(item, index)}
-                activeOpacity={0.7}
-              >
-                <SongArtwork
-                  uri={item.localArtworkUri || item.artworkUrl}
-                  size={48}
-                  borderRadius={8}
-                />
-                <View style={styles.downloadRowMeta}>
-                  <Text style={styles.downloadRowTitle} numberOfLines={1}>
-                    {item.title}
-                  </Text>
-                  <View style={styles.downloadRowSub}>
-                    <View style={styles.offlineBadge}>
-                      <Check size={11} color={Colors.mauve} />
-                      <Text style={styles.offlineBadgeText}>Offline</Text>
-                    </View>
-                    <Text style={styles.downloadRowArtist} numberOfLines={1}>
-                      {item.artist}
-                    </Text>
-                  </View>
-                </View>
-              </TouchableOpacity>
+          renderItem={({ item, index }) => {
+            if (!item) return null;
+            const title = item.title ?? 'Unknown Track';
+            const artist = item.artist ?? 'Unknown Artist';
+            const durationSec = item.durationSec ?? 0;
+            const artworkUri = item.localArtworkUri || item.artworkUrl || '';
 
-              <View style={styles.downloadRowRight}>
-                <Text style={styles.durationText}>
-                  {formatTrackDuration(item.durationSec)}
-                </Text>
+            return (
+              <View style={styles.downloadRow}>
                 <TouchableOpacity
-                  onPress={() => handleDeleteDownloaded(item)}
-                  style={styles.deleteDownloadBtn}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  accessibilityLabel="Remove offline download"
+                  style={styles.downloadRowMain}
+                  onPress={() => handlePlayDownloaded(item, index)}
+                  activeOpacity={0.7}
                 >
-                  <Trash2 size={18} color={Colors.textMuted} />
+                  <SongArtwork
+                    uri={artworkUri}
+                    size={48}
+                    borderRadius={8}
+                  />
+                  <View style={styles.downloadRowMeta}>
+                    <Text style={styles.downloadRowTitle} numberOfLines={1}>
+                      {title}
+                    </Text>
+                    <View style={styles.downloadRowSub}>
+                      <View style={styles.offlineBadge}>
+                        <Check size={11} color={Colors.mauve} />
+                        <Text style={styles.offlineBadgeText}>Offline</Text>
+                      </View>
+                      <Text style={styles.downloadRowArtist} numberOfLines={1}>
+                        {artist}
+                      </Text>
+                    </View>
+                  </View>
                 </TouchableOpacity>
+
+                <View style={styles.downloadRowRight}>
+                  <Text style={styles.durationText}>
+                    {formatTrackDuration(durationSec)}
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => handleDeleteDownloaded(item)}
+                    style={styles.deleteDownloadBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Remove offline download"
+                  >
+                    <Trash2 size={18} color={Colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
               </View>
-            </View>
-          )}
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <ArrowDownToLine size={48} color={Colors.textMuted} />
