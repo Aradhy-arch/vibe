@@ -2,7 +2,7 @@ const http = require('http');
 const { Ytdl } = require('@distube/ytdl-core');
 
 const ytdl = new Ytdl();
-const PORT = 8082;
+const PORT = process.env.STREAM_PORT || 8089;
 const HOST = '0.0.0.0';
 
 // In-memory 2-hour cache for resolved stream URLs
@@ -207,7 +207,7 @@ async function searchGenuineMusic(query) {
             artist: r.artistName,
             artworkUrl: artwork,
             durationSec: sec,
-            streamUrl: `http://192.168.31.30:8082/stream?q=${encodeURIComponent(`${r.artistName} - ${r.trackName}`)}`
+            streamUrl: `/stream?q=${encodeURIComponent(`${r.artistName} - ${r.trackName}`)}`
           });
         }
 
@@ -272,7 +272,7 @@ async function searchYouTubeMusicOnly(query) {
           artist: cleanArtist,
           artworkUrl: thumb,
           durationSec: sec,
-          streamUrl: `http://192.168.31.30:8082/stream?v=${v.videoId}`
+          streamUrl: `/stream?v=${v.videoId}`
         });
 
         if (results.length >= 20) break;

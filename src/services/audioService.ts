@@ -21,7 +21,7 @@ import { getSmartRecommendations } from './recommendationEngine';
  */
 export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
   {
-    videoId: 'show_me_how',
+    videoId: 'wIuBcb2T35U',
     title: 'Show Me How',
     artist: 'Men I Trust',
     genre: 'Dream Pop',
@@ -30,7 +30,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 215,
   },
   {
-    videoId: 'space_song',
+    videoId: 'RBtlPT23PTM',
     title: 'Space Song',
     artist: 'Beach House',
     genre: 'Shoegaze',
@@ -39,7 +39,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 320,
   },
   {
-    videoId: 'texas_sun',
+    videoId: 'hNfO71Kff_g',
     title: 'Texas Sun',
     artist: 'Leon Bridges & Khruangbin',
     genre: 'Psychedelic Soul',
@@ -48,7 +48,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 252,
   },
   {
-    videoId: 'goodie_bag',
+    videoId: 'y_b3X8xR-9c',
     title: 'Goodie Bag',
     artist: 'Still Woozy',
     genre: 'Indie Pop',
@@ -57,7 +57,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 154,
   },
   {
-    videoId: 'homage',
+    videoId: '81Q4m1k5YtI',
     title: 'Homage',
     artist: 'Mild High Club',
     genre: 'Psychedelic Pop',
@@ -66,7 +66,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 177,
   },
   {
-    videoId: 'archie_marry_me',
+    videoId: '1mmc3GmVd48',
     title: 'Archie, Marry Me',
     artist: 'Alvvays',
     genre: 'Indie Rock',
@@ -75,7 +75,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 196,
   },
   {
-    videoId: 'baby_blue',
+    videoId: 'q3q_j7F3x1A',
     title: 'Baby Blue',
     artist: 'King Krule',
     genre: 'Post-Punk',
@@ -84,7 +84,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 216,
   },
   {
-    videoId: 'freaking_out',
+    videoId: 'MEp_Jk_Lw6Y',
     title: 'Freaking Out the Neighborhood',
     artist: 'Mac DeMarco',
     genre: 'Jangle Pop',
@@ -93,7 +93,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 173,
   },
   {
-    videoId: 'sofia',
+    videoId: 'L9l8zCOwEII',
     title: 'Sofia',
     artist: 'Clairo',
     genre: 'Bedroom Pop',
@@ -102,7 +102,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 188,
   },
   {
-    videoId: 'feeling_lonely',
+    videoId: 'f2Fm03XG93o',
     title: 'Feeling Lonely',
     artist: 'boy pablo',
     genre: 'Indie Pop',
@@ -111,7 +111,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 198,
   },
   {
-    videoId: 'locket',
+    videoId: 'BqnG_Ei35JE',
     title: 'Locket',
     artist: 'Crumb',
     genre: 'Psychedelic Rock',
@@ -120,7 +120,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 317,
   },
   {
-    videoId: 'right_side',
+    videoId: '_QZqW_VqV68',
     title: 'Right Side of My Neck',
     artist: 'Faye Webster',
     genre: 'Indie Folk',
@@ -129,7 +129,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 153,
   },
   {
-    videoId: 'freelance',
+    videoId: 'bO64_O_28oQ',
     title: 'Freelance',
     artist: 'Toro y Moi',
     genre: 'Chillwave',
@@ -138,7 +138,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 226,
   },
   {
-    videoId: 'three_nights',
+    videoId: 'mX1XOf_xYvE',
     title: '3 Nights',
     artist: 'Dominic Fike',
     genre: 'Alternative',
@@ -147,7 +147,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 177,
   },
   {
-    videoId: 'be_sweet',
+    videoId: '2Zcqdt_xPjE',
     title: 'Be Sweet',
     artist: 'Japanese Breakfast',
     genre: 'Indie Pop',
@@ -156,7 +156,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 195,
   },
   {
-    videoId: 'arlo_twosided',
+    videoId: 'r75n16f2O_Q',
     title: '2SIDED',
     artist: 'Arlo Parks',
     genre: 'Indie R&B',
@@ -165,7 +165,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 177,
   },
   {
-    videoId: 'a_little_while',
+    videoId: 'uJvG8rUomzE',
     title: 'A Little While',
     artist: 'Yellow Days',
     genre: 'Soul',
@@ -174,7 +174,7 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
     durationSec: 169,
   },
   {
-    videoId: 'lover_is_a_day',
+    videoId: 'fE5U9N56w1Q',
     title: 'Lover Is a Day',
     artist: 'Cuco',
     genre: 'Romantic',

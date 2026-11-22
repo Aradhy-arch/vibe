@@ -1,6 +1,7 @@
 import { EventEmitter, requireNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
+import Constants from 'expo-constants';
 
 export interface Subscription {
   remove: () => void;
@@ -53,11 +54,19 @@ let mockState: PlaybackState = {
 
 const listeners = new Set<(state: PlaybackState) => void>();
 const trackEndedListeners = new Set<(data: { videoId: string }) => void>();
-const LOCAL_STREAM_SERVER = 'http://192.168.31.30:8082';
+export function getStreamServerUrl(): string {
+  const hostUri =
+    Constants.expoConfig?.hostUri ||
+    (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
+    '';
+  const host = hostUri ? hostUri.split(':')[0] : 'localhost';
+  const port = process.env.EXPO_PUBLIC_STREAM_PORT || 8089;
+  return `http://${host}:${port}`;
+}
 
 export async function getTrendingTracks(): Promise<Track[]> {
   try {
-    const res = await fetch(`${LOCAL_STREAM_SERVER}/trending`);
+    const res = await fetch(`${getStreamServerUrl()}/trending`);
     if (res.ok) {
       const data: Track[] = await res.json();
       if (data && data.length > 0) {
@@ -84,7 +93,7 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
 
   // 1. Query full songs via local stream resolver with strict filters
   try {
-    const res = await fetch(`${LOCAL_STREAM_SERVER}/search?q=${encodeURIComponent(query)}`);
+    const res = await fetch(`${getStreamServerUrl()}/search?q=${encodeURIComponent(query)}`);
     if (res.ok) {
       const data: Track[] = await res.json();
       if (data && data.length > 0) {
@@ -117,7 +126,7 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
               artist: item.artistName || 'Unknown Artist',
               artworkUrl: art,
               durationSec: sec,
-              streamUrl: `${LOCAL_STREAM_SERVER}/stream?q=${encodeURIComponent(`${item.artistName} - ${item.trackName}`)}`,
+              streamUrl: `${getStreamServerUrl()}/stream?q=${encodeURIComponent(`${item.artistName} - ${item.trackName}`)}`,
             };
           })
           .filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
@@ -136,7 +145,7 @@ export async function resolveAudioStream(videoId: string, query?: string): Promi
   }
 
   const qParam = query ? `&q=${encodeURIComponent(query)}` : '';
-  return `${LOCAL_STREAM_SERVER}/stream?v=${encodeURIComponent(videoId)}${qParam}`;
+  return `${getStreamServerUrl()}/stream?v=${encodeURIComponent(videoId)}${qParam}`;
 }
 
 export async function getRelatedTracks(videoId: string): Promise<Track[]> {
@@ -156,12 +165,12 @@ export async function getRelatedTracks(videoId: string): Promise<Track[]> {
 
   return [
     {
-      videoId: 'show_me_how',
+      videoId: 'wIuBcb2T35U',
       title: 'Show Me How',
       artist: 'Men I Trust',
       artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg',
       durationSec: 215,
-      streamUrl: `${LOCAL_STREAM_SERVER}/stream?q=Men+I+Trust+-+Show+Me+How`,
+      streamUrl: `${getStreamServerUrl()}/stream?v=wIuBcb2T35U`,
     },
   ];
 }
@@ -179,9 +188,11 @@ export async function playTrack(track: Track): Promise<void> {
     } catch {}
 
     // Play full audio stream in Expo Go via expo-audio
+    const serverUrl = getStreamServerUrl();
     const url =
-      track.streamUrl ||
-      `${LOCAL_STREAM_SERVER}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`;
+      track.streamUrl && track.streamUrl.startsWith('http')
+        ? track.streamUrl
+        : `${serverUrl}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`;
 
     // Reset track ended guard for new track
     trackEndedFired = false;
