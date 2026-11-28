@@ -24,6 +24,7 @@ Builds:
   - versionName: 1.0.0
     versionCode: 1
     commit: v1.0.0
+    nodejs: 20
     subdir: android
     gradle:
       - assembleRelease
