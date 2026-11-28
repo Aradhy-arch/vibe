@@ -1,0 +1,32 @@
+Categories:
+  - Multimedia
+License: MIT
+AuthorName: Aradhy
+SourceCode: https://github.com/Aradhy-arch/vibe
+IssueTracker: https://github.com/Aradhy-arch/vibe/issues
+
+AutoName: Vibe
+Summary: Independent, ad-free music player with Catppuccin Mocha aesthetic
+Description: |-
+  Vibe is an independent, distraction-free native music player built with Expo, React Native, and a high-performance native Kotlin audio engine.
+
+  Features:
+  * Zero ads, zero accounts, zero tracking or telemetry
+  * Catppuccin Mocha palette with tactile spring animations and haptics
+  * Background playback and lock screen controls via AndroidX Media3
+  * High-quality audio streaming and offline caching
+  * Crate digging discovery feed and custom playlists
+
+RepoType: git
+Repo: https://github.com/Aradhy-arch/vibe.git
+
+Builds:
+  - versionName: 1.0.0
+    versionCode: 1
+    commit: v1.0.0
+    subdir: android
+    gradle:
+      - assembleRelease
+    prebuild:
+      - npm install
+      - npx expo prebuild --platform android --no-install

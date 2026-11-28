@@ -40,5 +40,13 @@
     "@types/react": "~19.3.0",
     "typescript": "~5.8.0"
   },
-  "private": true
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Aradhy-arch/vibe.git"
+  },
+  "bugs": {
+    "url": "https://github.com/Aradhy-arch/vibe/issues"
+  },
+  "homepage": "https://github.com/Aradhy-arch/vibe#readme"
 }

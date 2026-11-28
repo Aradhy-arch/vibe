@@ -1,0 +1,9 @@
+Vibe is a pure, independent music player built for Android with zero ads, zero accounts or sign-ins, zero tracking, and zero monetization.
+
+Features:
+• Clean Catppuccin Mocha aesthetic with smooth spring physics and tactile haptic feedback
+• Native AndroidX Media3 audio playback engine with background playback and lock screen controls
+• Seamless offline caching and zero-gap lookahead stream prefetching
+• Crate Digging card feed to discover new tracks with left/right swipe interactions
+• Full local playlist management, reordering, and instant import/export (.vibe format)
+• Edge-to-edge immersive interface with ambient dynamic glow and zero UI jitter
