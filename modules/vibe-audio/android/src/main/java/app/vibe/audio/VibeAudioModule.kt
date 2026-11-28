@@ -5,19 +5,22 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
 
-    private val moduleScope = CoroutineScope(Dispatchers.Main)
+    private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private var service: VibePlaybackService? = null
     private var isBound = false
-    private var pendingAction: (() -> Unit)? = null
+    private val pendingActions = mutableListOf<(VibePlaybackService) -> Unit>()
 
     private fun getPlaybackService(): VibePlaybackService? {
         return service ?: VibePlaybackService.instance
@@ -28,12 +31,7 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         if (s != null) {
             action(s)
         } else {
-            pendingAction = {
-                val boundService = getPlaybackService()
-                if (boundService != null) {
-                    action(boundService)
-                }
-            }
+            pendingActions.add(action)
             ensureServiceBound()
         }
     }
@@ -45,8 +43,10 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
                 service = s
                 s.setPlaybackListener(this@VibeAudioModule)
                 isBound = true
-                pendingAction?.invoke()
-                pendingAction = null
+
+                val queued = pendingActions.toList()
+                pendingActions.clear()
+                queued.forEach { it(s) }
             }
         }
 
@@ -59,9 +59,18 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
 
     private fun ensureServiceBound() {
         val context = appContext.reactContext?.applicationContext ?: return
+        val existing = VibePlaybackService.instance
+        if (existing != null) {
+            service = existing
+            existing.setPlaybackListener(this@VibeAudioModule)
+            if (!isBound) {
+                val intent = Intent(context, VibePlaybackService::class.java)
+                context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+            }
+            return
+        }
         if (service == null && !isBound) {
             val intent = Intent(context, VibePlaybackService::class.java)
-            androidx.core.content.ContextCompat.startForegroundService(context, intent)
             context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
         }
     }
@@ -76,6 +85,8 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         }
 
         OnDestroy {
+            pendingActions.clear()
+            service?.setPlaybackListener(null)
             val context = appContext.reactContext?.applicationContext
             if (isBound && context != null) {
                 try {
@@ -85,26 +96,31 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
                 }
                 isBound = false
             }
+            moduleScope.cancel()
         }
 
-        AsyncFunction("searchTracks") { query: String, smartAudioMatch: Boolean? ->
+        AsyncFunction("searchTracks") Coroutine { query: String, smartAudioMatch: Boolean ->
             withContext(Dispatchers.IO) {
-                val results = NewPipeService.searchTracks(query, smartAudioMatch ?: true)
+                val results = NewPipeService.searchTracks(query, smartAudioMatch)
                 results.map { it.toMap() }
             }
         }
 
-        AsyncFunction("resolveAudioStream") { videoId: String ->
+        AsyncFunction("resolveAudioStream") Coroutine { videoId: String, query: String ->
             withContext(Dispatchers.IO) {
-                NewPipeService.resolveAudioStream(videoId)
+                NewPipeService.resolveAudioStream(videoId, query.ifBlank { null })
             }
         }
 
-        AsyncFunction("getRelatedTracks") { videoId: String ->
+        AsyncFunction("getRelatedTracks") Coroutine { videoId: String ->
             withContext(Dispatchers.IO) {
                 val results = NewPipeService.getRelatedTracks(videoId)
                 results.map { it.toMap() }
             }
+        }
+
+        Function("getStreamHeaders") { url: String ->
+            NewPipeService.getPlaybackHeaders(url)
         }
 
         Function("playTrack") { trackMap: Map<String, Any?> ->
@@ -114,10 +130,10 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             }
         }
 
-        Function("setQueue") { tracksList: List<Map<String, Any?>>, startIndex: Int? ->
+        Function("setQueue") { tracksList: List<Map<String, Any?>>, startIndex: Int ->
             val tracks = tracksList.map { TrackData.fromMap(it) }
             moduleScope.launch(Dispatchers.Main) {
-                withService { it.setQueue(tracks, startIndex ?: 0) }
+                withService { it.setQueue(tracks, startIndex) }
             }
         }
 
@@ -158,7 +174,9 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         }
 
         Function("setKeepPlayingOnClose") { enabled: Boolean ->
-            withService { it.setKeepPlayingPreference(enabled) }
+            moduleScope.launch(Dispatchers.Main) {
+                withService { it.setKeepPlayingPreference(enabled) }
+            }
         }
 
         Function("setRecommendedTrack") { trackMap: Map<String, Any?> ->

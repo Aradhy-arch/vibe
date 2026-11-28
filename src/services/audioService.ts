@@ -270,12 +270,21 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
  */
 export async function resolveStream(videoId: string, query?: string): Promise<string | null> {
   const cachedUrl = await getCachedStreamUrl(videoId);
-  if (cachedUrl) {
+  if (
+    cachedUrl &&
+    !cachedUrl.includes('localhost') &&
+    !cachedUrl.includes('127.0.0.1') &&
+    !cachedUrl.includes('192.168.')
+  ) {
     return cachedUrl;
   }
 
   const resolvedUrl = await VibeAudio.resolveAudioStream(videoId, query);
-  if (resolvedUrl) {
+  if (
+    resolvedUrl &&
+    !resolvedUrl.includes('localhost') &&
+    !resolvedUrl.includes('127.0.0.1')
+  ) {
     await setCachedStreamUrl(videoId, resolvedUrl);
   }
   return resolvedUrl;

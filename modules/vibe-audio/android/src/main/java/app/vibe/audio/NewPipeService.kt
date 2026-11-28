@@ -1,32 +1,75 @@
 package app.vibe.audio
 
+import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
 import org.schabi.newpipe.extractor.MediaFormat
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
-import org.schabi.newpipe.extractor.services.youtube.YouTubeService
+import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 object NewPipeService {
+    private const val TAG = "VibeNewPipe"
+    private const val DESKTOP_USER_AGENT =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+
     private val isInitialized = AtomicBoolean(false)
+    private val youtubeIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
+
+    private val fallbackHttpClient = OkHttpClient.Builder()
+        .connectTimeout(8, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .build()
 
     fun ensureInitialized() {
         if (isInitialized.compareAndSet(false, true)) {
             try {
                 NewPipe.init(OkHttpDownloader.getInstance())
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "NewPipe init error", e)
             }
         }
     }
 
     /**
-     * Cleans artist names by removing YouTube topic suffixes and common noise.
+     * Returns HTTP request headers matching the client that generated the stream URL
+     * so ExoPlayer and file downloads do not get HTTP 403 from googlevideo.com.
      */
+    fun getPlaybackHeaders(url: String): Map<String, String> {
+        return try {
+            when {
+                YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> mapOf(
+                    "User-Agent" to YoutubeParsingHelper.getVisionOsUserAgent(null)
+                )
+                YoutubeParsingHelper.isWebStreamingUrl(url) -> mapOf(
+                    "User-Agent" to DESKTOP_USER_AGENT,
+                    "Origin" to "https://www.youtube.com",
+                    "Referer" to "https://www.youtube.com/"
+                )
+                url.contains("c=ANDROID_VR") -> mapOf(
+                    "User-Agent" to "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                )
+                else -> mapOf(
+                    "User-Agent" to DESKTOP_USER_AGENT
+                )
+            }
+        } catch (_: Exception) {
+            mapOf("User-Agent" to DESKTOP_USER_AGENT)
+        }
+    }
+
     private fun cleanArtist(rawArtist: String?): String {
         if (rawArtist.isNullOrBlank()) return "Unknown Artist"
         return rawArtist
@@ -36,9 +79,6 @@ object NewPipeService {
             .trim()
     }
 
-    /**
-     * Cleans song titles by stripping extraneous video tags like (Official Music Video).
-     */
     private fun cleanTitle(rawTitle: String?): String {
         if (rawTitle.isNullOrBlank()) return "Unknown Title"
         return rawTitle
@@ -49,21 +89,41 @@ object NewPipeService {
             .trim()
     }
 
+    private fun normalizeArtwork(rawUrl: String?, videoId: String): String {
+        if (rawUrl.isNullOrBlank()) {
+            return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        }
+        return if (rawUrl.startsWith("//")) "https:$rawUrl" else rawUrl
+    }
+
     /**
-     * Search for songs using NewPipe YouTube extractor filtered to music songs.
+     * Search for songs using NewPipe YouTube extractor, falling back to unfiltered search if music filter returns empty.
      */
     suspend fun searchTracks(query: String, smartAudioMatch: Boolean = true): List<TrackData> = withContext(Dispatchers.IO) {
         ensureInitialized()
-        try {
-            val service = ServiceList.YouTube as YouTubeService
-            // Refine search query with "Full Song" when smartAudioMatch is active
-            val searchQuery = if (smartAudioMatch && !query.contains("full song", ignoreCase = true)) {
-                "$query Full Song"
-            } else {
-                query
-            }
-            val contentFilter = if (smartAudioMatch) listOf("music_songs") else emptyList()
-            val searchExtractor = service.getSearchExtractor(searchQuery, contentFilter, null)
+        val searchQuery = if (smartAudioMatch && !query.contains("full song", ignoreCase = true)) {
+            "$query Full Song"
+        } else {
+            query
+        }
+
+        val primaryFilter = if (smartAudioMatch) listOf("music_songs") else emptyList()
+        val primaryResults = runSearch(searchQuery, primaryFilter)
+        if (primaryResults.isNotEmpty()) {
+            return@withContext primaryResults
+        }
+
+        // Retry without content filter or modifier if strict music filter returned empty
+        if (smartAudioMatch) {
+            return@withContext runSearch(query, emptyList())
+        }
+        emptyList()
+    }
+
+    private fun runSearch(searchQuery: String, contentFilter: List<String>): List<TrackData> {
+        return try {
+            val service = ServiceList.YouTube
+            val searchExtractor = service.getSearchExtractor(searchQuery, contentFilter, "")
             searchExtractor.fetchPage()
 
             val items = searchExtractor.initialPage.items
@@ -73,11 +133,9 @@ object NewPipeService {
                 if (item is StreamInfoItem) {
                     val rawUrl = item.url ?: ""
                     val videoId = extractVideoId(rawUrl)
-                    // Strict 10-minute maximum limit (600s) and 60-second minimum limit
                     if (videoId.isNotBlank() && item.duration in 60L..600L) {
-                        val highestResArtwork = item.thumbnails.maxByOrNull { it.width }?.url
-                            ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80"
-                        
+                        val bestThumb = item.thumbnails.maxByOrNull { it.width }?.url
+                        val artworkUrl = normalizeArtwork(bestThumb, videoId)
                         val duration = if (item.duration > 0) item.duration else 180L
 
                         tracks.add(
@@ -85,7 +143,7 @@ object NewPipeService {
                                 videoId = videoId,
                                 title = cleanTitle(item.name),
                                 artist = cleanArtist(item.uploaderName),
-                                artworkUrl = highestResArtwork,
+                                artworkUrl = artworkUrl,
                                 durationSec = duration
                             )
                         )
@@ -94,81 +152,161 @@ object NewPipeService {
             }
             tracks
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "Search error for '$searchQuery': ${e.message}")
             emptyList()
         }
     }
 
     /**
-     * Resolves the highest-bitrate M4A or WebM audio-only stream URL for a videoId.
+     * Resolves the highest-bitrate M4A or WebM direct HTTP audio stream URL for a videoId.
+     * Uses fallbackQuery if videoId is an iTunes ID or slug.
      */
-    suspend fun resolveAudioStream(videoId: String): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveAudioStream(videoId: String, fallbackQuery: String? = null): String? = withContext(Dispatchers.IO) {
         ensureInitialized()
-        try {
-            var targetId = videoId
-            // If videoId is not a valid 11-character YouTube ID, resolve it via search
-            if (targetId.length != 11 || targetId.contains("_") || targetId.startsWith("itunes_")) {
-                val cleanQuery = targetId
-                    .removePrefix("itunes_")
-                    .replace("_", " ")
-                val searchResults = searchTracks(cleanQuery, smartAudioMatch = true)
+        var targetId = videoId.trim()
+
+        if (!youtubeIdRegex.matches(targetId)) {
+            val cleanQuery = if (!fallbackQuery.isNullOrBlank()) {
+                fallbackQuery.trim()
+            } else {
+                targetId.removePrefix("itunes_").replace("_", " ").trim()
+            }
+            if (cleanQuery.isNotBlank()) {
+                val searchResults = searchTracks(cleanQuery, smartAudioMatch = false)
                 if (searchResults.isNotEmpty()) {
                     targetId = searchResults[0].videoId
                 } else {
+                    Log.w(TAG, "No YouTube search result for query '$cleanQuery'")
                     return@withContext null
                 }
+            } else {
+                return@withContext null
             }
+        }
 
+        // Primary: NewPipeExtractor
+        try {
             val watchUrl = "https://www.youtube.com/watch?v=$targetId"
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
 
-            // Prefer MediaFormat.M4A audio streams first, fallback to highest bitrate available
-            val audioStreams = streamInfo.audioStreams
+            // Only keep actual HTTP URLs (ignore DASH XML manifest strings where isUrl == false)
+            val audioStreams = streamInfo.audioStreams.filter {
+                it.isUrl && !it.content.isNullOrBlank() && it.content.startsWith("http")
+            }
             val m4aStreams = audioStreams.filter { it.format == MediaFormat.M4A }
             val candidateStreams = if (m4aStreams.isNotEmpty()) m4aStreams else audioStreams
 
-            val bestStream: AudioStream? = candidateStreams.maxByOrNull { it.averageBitrate }
-                ?: candidateStreams.maxByOrNull { it.bitrate }
+            val bestStream: AudioStream? = candidateStreams.maxByOrNull {
+                if (it.averageBitrate > 0) it.averageBitrate else it.bitrate
+            }
 
-            bestStream?.content ?: resolveFallback(targetId)
+            if (bestStream != null && !bestStream.content.isNullOrBlank()) {
+                return@withContext bestStream.content
+            }
         } catch (e: Exception) {
-            e.printStackTrace()
-            resolveFallback(videoId)
+            Log.w(TAG, "NewPipe extraction failed for $targetId: ${e.message}", e)
         }
+
+        // Secondary fallback: Innertube ANDROID_VR + Piped API
+        return@withContext resolveFallback(targetId)
     }
 
     private fun resolveFallback(targetId: String): String? {
-        val instances = listOf(
-            "https://pipedapi.kavin.rocks/streams/",
-            "https://api.piped.privacy.com.de/streams/",
-            "https://pipedapi.tokhmi.xyz/streams/"
-        )
-        val okClient = okhttp3.OkHttpClient.Builder()
-            .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .readTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-            .build()
+        // 1. Try YouTube InnerTube ANDROID_VR player (returns unciphered direct URLs)
+        try {
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply {
+                    put("client", JSONObject().apply {
+                        put("hl", "en")
+                        put("gl", "US")
+                        put("clientName", "ANDROID_VR")
+                        put("clientVersion", "1.60.19")
+                    })
+                })
+                put("videoId", targetId)
+            }.toString()
 
-        for (base in instances) {
-            try {
-                val req = okhttp3.Request.Builder()
-                    .url(base + targetId)
-                    .header("User-Agent", "Mozilla/5.0")
-                    .build()
-                val res = okClient.newCall(req).execute()
+            val req = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header(
+                    "User-Agent",
+                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                )
+                .build()
+
+            fallbackHttpClient.newCall(req).execute().use { res ->
                 if (res.isSuccessful) {
-                    val body = res.body?.string() ?: continue
-                    val json = org.json.JSONObject(body)
-                    val audioStreams = json.optJSONArray("audioStreams")
-                    if (audioStreams != null && audioStreams.length() > 0) {
-                        for (i in 0 until audioStreams.length()) {
-                            val stream = audioStreams.getJSONObject(i)
-                            val url = stream.optString("url")
-                            if (url.isNotBlank()) return url
+                    val body = res.body?.string()
+                    if (!body.isNullOrBlank()) {
+                        val json = JSONObject(body)
+                        val streamingData = json.optJSONObject("streamingData")
+                        val formats = streamingData?.optJSONArray("adaptiveFormats")
+                        if (formats != null) {
+                            var bestUrl: String? = null
+                            var bestBitrate = -1
+                            for (i in 0 until formats.length()) {
+                                val fmt = formats.getJSONObject(i)
+                                val mime = fmt.optString("mimeType")
+                                val directUrl = fmt.optString("url")
+                                if (mime.startsWith("audio/") && directUrl.startsWith("http")) {
+                                    val bitrate = fmt.optInt("bitrate", 0)
+                                    val isMp4 = mime.contains("mp4")
+                                    val score = if (isMp4) bitrate + 1_000_000 else bitrate
+                                    if (score > bestBitrate) {
+                                        bestBitrate = score
+                                        bestUrl = directUrl
+                                    }
+                                }
+                            }
+                            if (!bestUrl.isNullOrBlank()) {
+                                return bestUrl
+                            }
                         }
                     }
                 }
-            } catch (e: Exception) {
-                // Try next instance
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "ANDROID_VR fallback failed for $targetId: ${e.message}")
+        }
+
+        // 2. Try Piped instances
+        val instances = listOf(
+            "https://pipedapi.kavin.rocks/streams/",
+            "https://api.piped.private.coffee/streams/",
+            "https://pipedapi.tokhmi.xyz/streams/"
+        )
+        for (base in instances) {
+            try {
+                val req = Request.Builder()
+                    .url(base + targetId)
+                    .header("User-Agent", DESKTOP_USER_AGENT)
+                    .build()
+                fallbackHttpClient.newCall(req).execute().use { res ->
+                    if (res.isSuccessful) {
+                        val body = res.body?.string() ?: return@use
+                        val json = JSONObject(body)
+                        val audioStreams: JSONArray = json.optJSONArray("audioStreams") ?: return@use
+                        var bestUrl: String? = null
+                        var bestScore = -1
+                        for (i in 0 until audioStreams.length()) {
+                            val stream = audioStreams.getJSONObject(i)
+                            val url = stream.optString("url")
+                            val mimeType = stream.optString("mimeType")
+                            val bitrate = stream.optInt("bitrate", 0)
+                            if (url.startsWith("http")) {
+                                val score = if (mimeType.contains("mp4")) bitrate + 1_000_000 else bitrate
+                                if (score > bestScore) {
+                                    bestScore = score
+                                    bestUrl = url
+                                }
+                            }
+                        }
+                        if (!bestUrl.isNullOrBlank()) return bestUrl
+                    }
+                }
+            } catch (_: Exception) {
+                // try next instance
             }
         }
         return null
@@ -179,8 +317,11 @@ object NewPipeService {
      */
     suspend fun getRelatedTracks(videoId: String): List<TrackData> = withContext(Dispatchers.IO) {
         ensureInitialized()
+        if (!youtubeIdRegex.matches(videoId.trim())) {
+            return@withContext emptyList()
+        }
         try {
-            val watchUrl = "https://www.youtube.com/watch?v=$videoId"
+            val watchUrl = "https://www.youtube.com/watch?v=${videoId.trim()}"
             val streamInfo = StreamInfo.getInfo(ServiceList.YouTube, watchUrl)
             val relatedItems = streamInfo.relatedItems ?: emptyList()
 
@@ -188,10 +329,9 @@ object NewPipeService {
             for (item in relatedItems) {
                 if (item is StreamInfoItem) {
                     val id = extractVideoId(item.url ?: "")
-                    // Strict 10-minute maximum limit (600s) and 60-second minimum limit
                     if (id.isNotBlank() && item.duration in 60L..600L) {
-                        val highestResArtwork = item.thumbnails.maxByOrNull { it.width }?.url
-                            ?: "https://images.unsplash.com/photo-1511671782779-c97d3d27a1d4?w=500&q=80"
+                        val bestThumb = item.thumbnails.maxByOrNull { it.width }?.url
+                        val artworkUrl = normalizeArtwork(bestThumb, id)
                         val duration = if (item.duration > 0) item.duration else 180L
 
                         tracks.add(
@@ -199,7 +339,7 @@ object NewPipeService {
                                 videoId = id,
                                 title = cleanTitle(item.name),
                                 artist = cleanArtist(item.uploaderName),
-                                artworkUrl = highestResArtwork,
+                                artworkUrl = artworkUrl,
                                 durationSec = duration
                             )
                         )
@@ -208,18 +348,16 @@ object NewPipeService {
             }
             tracks
         } catch (e: Exception) {
-            e.printStackTrace()
+            Log.w(TAG, "getRelatedTracks failed for $videoId: ${e.message}")
             emptyList()
         }
     }
 
     private fun extractVideoId(url: String): String {
-        return if (url.contains("v=")) {
-            url.substringAfter("v=").substringBefore("&")
-        } else if (url.contains("youtu.be/")) {
-            url.substringAfter("youtu.be/").substringBefore("?")
-        } else {
-            url.substringAfterLast("/")
+        return when {
+            url.contains("v=") -> url.substringAfter("v=").substringBefore("&")
+            url.contains("youtu.be/") -> url.substringAfter("youtu.be/").substringBefore("?")
+            else -> url.substringAfterLast("/")
         }
     }
 }

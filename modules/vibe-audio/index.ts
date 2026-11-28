@@ -1,4 +1,4 @@
-import { EventEmitter, requireNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule } from 'expo-modules-core';
 import { Platform } from 'react-native';
 import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import Constants from 'expo-constants';
@@ -28,13 +28,12 @@ export interface PlaybackState {
 let VibeAudioNative: any = null;
 let nativeEventEmitter: any = null;
 
-try {
-  if (Platform.OS === 'android') {
-    VibeAudioNative = requireNativeModule('VibeAudio');
-    nativeEventEmitter = new EventEmitter(VibeAudioNative);
+if (Platform.OS === 'android') {
+  VibeAudioNative = requireOptionalNativeModule('VibeAudio');
+  if (VibeAudioNative) {
+    // As of Expo SDK 52+, native modules extend EventEmitter directly
+    nativeEventEmitter = VibeAudioNative;
   }
-} catch {
-  VibeAudioNative = null;
 }
 
 // Fallback audio player for Expo Go
@@ -54,19 +53,24 @@ let mockState: PlaybackState = {
 
 const listeners = new Set<(state: PlaybackState) => void>();
 const trackEndedListeners = new Set<(data: { videoId: string }) => void>();
-export function getStreamServerUrl(): string {
+export function getStreamServerUrl(): string | null {
   const hostUri =
     Constants.expoConfig?.hostUri ||
     (Constants as any).manifest2?.extra?.expoGo?.debuggerHost ||
     '';
-  const host = hostUri ? hostUri.split(':')[0] : 'localhost';
+  if (!hostUri) {
+    return null;
+  }
+  const host = hostUri.split(':')[0];
   const port = process.env.EXPO_PUBLIC_STREAM_PORT || 8089;
   return `http://${host}:${port}`;
 }
 
 export async function getTrendingTracks(): Promise<Track[]> {
+  const serverUrl = getStreamServerUrl();
+  if (!serverUrl) return [];
   try {
-    const res = await fetch(`${getStreamServerUrl()}/trending`);
+    const res = await fetch(`${serverUrl}/trending`);
     if (res.ok) {
       const data: Track[] = await res.json();
       if (data && data.length > 0) {
@@ -82,29 +86,33 @@ export async function getTrendingTracks(): Promise<Track[]> {
 export async function searchTracks(query: string, smartAudioMatch: boolean = true): Promise<Track[]> {
   if (VibeAudioNative?.searchTracks) {
     try {
-      const nativeResults = await VibeAudioNative.searchTracks(query, smartAudioMatch);
+      const nativeResults = await VibeAudioNative.searchTracks(query, Boolean(smartAudioMatch));
       if (nativeResults && nativeResults.length > 0) {
         return nativeResults.filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
       }
     } catch (e) {
-      console.warn('Native search error, trying stream server', e);
+      console.warn('Native search error', e);
     }
   }
 
-  // 1. Query full songs via local stream resolver with strict filters
-  try {
-    const res = await fetch(`${getStreamServerUrl()}/search?q=${encodeURIComponent(query)}`);
-    if (res.ok) {
-      const data: Track[] = await res.json();
-      if (data && data.length > 0) {
-        return data.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
+  const serverUrl = getStreamServerUrl();
+
+  // 1. Query full songs via local dev stream resolver (Expo Go dev only)
+  if (serverUrl) {
+    try {
+      const res = await fetch(`${serverUrl}/search?q=${encodeURIComponent(query)}`);
+      if (res.ok) {
+        const data: Track[] = await res.json();
+        if (data && data.length > 0) {
+          return data.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
+        }
       }
+    } catch (e) {
+      console.warn('Stream server search unreachable, falling back', e);
     }
-  } catch (e) {
-    console.warn('Stream server search unreachable, falling back', e);
   }
 
-  // 2. Secondary fallback directly to iTunes Music
+  // 2. Secondary fallback directly to iTunes Music (no localhost streamUrl when in standalone APK!)
   try {
     const res = await fetch(
       `https://itunes.apple.com/search?term=${encodeURIComponent(query)}&entity=song&limit=25`
@@ -121,12 +129,14 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
             if (art.startsWith('//')) art = `https:${art}`;
 
             return {
-              videoId: String(item.trackId),
+              videoId: `itunes_${item.trackId}`,
               title: item.trackName || 'Unknown Title',
               artist: item.artistName || 'Unknown Artist',
               artworkUrl: art,
               durationSec: sec,
-              streamUrl: `${getStreamServerUrl()}/stream?q=${encodeURIComponent(`${item.artistName} - ${item.trackName}`)}`,
+              streamUrl: serverUrl
+                ? `${serverUrl}/stream?q=${encodeURIComponent(`${item.artistName} - ${item.trackName}`)}`
+                : undefined,
             };
           })
           .filter((t: Track) => t.durationSec >= 60 && t.durationSec <= 600);
@@ -141,11 +151,32 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
 
 export async function resolveAudioStream(videoId: string, query?: string): Promise<string | null> {
   if (VibeAudioNative?.resolveAudioStream) {
-    return await VibeAudioNative.resolveAudioStream(videoId);
+    try {
+      return await VibeAudioNative.resolveAudioStream(videoId, query || '');
+    } catch (e) {
+      console.warn('Native resolveAudioStream failed', e);
+      return null;
+    }
+  }
+
+  const serverUrl = getStreamServerUrl();
+  if (!serverUrl) {
+    return null;
   }
 
   const qParam = query ? `&q=${encodeURIComponent(query)}` : '';
-  return `${getStreamServerUrl()}/stream?v=${encodeURIComponent(videoId)}${qParam}`;
+  return `${serverUrl}/stream?v=${encodeURIComponent(videoId)}${qParam}`;
+}
+
+export async function getStreamHeaders(url: string): Promise<Record<string, string>> {
+  if (VibeAudioNative?.getStreamHeaders) {
+    try {
+      return VibeAudioNative.getStreamHeaders(url) || {};
+    } catch (e) {
+      console.warn('Native getStreamHeaders failed', e);
+    }
+  }
+  return {};
 }
 
 export async function getRelatedTracks(videoId: string): Promise<Track[]> {
@@ -163,6 +194,7 @@ export async function getRelatedTracks(videoId: string): Promise<Track[]> {
   const trending = await getTrendingTracks();
   if (trending.length > 0) return trending;
 
+  const serverUrl = getStreamServerUrl();
   return [
     {
       videoId: 'OZRYzH0Q0pU',
@@ -170,7 +202,7 @@ export async function getRelatedTracks(videoId: string): Promise<Track[]> {
       artist: 'Men I Trust',
       artworkUrl: 'https://is1-ssl.mzstatic.com/image/thumb/Music126/v4/cf/57/39/cf5739e6-332a-e64c-bed0-b763893c0517/artwork.jpg/600x600bb.jpg',
       durationSec: 215,
-      streamUrl: `${getStreamServerUrl()}/stream?v=OZRYzH0Q0pU`,
+      streamUrl: serverUrl ? `${serverUrl}/stream?v=OZRYzH0Q0pU` : undefined,
     },
   ];
 }
@@ -192,7 +224,13 @@ export async function playTrack(track: Track): Promise<void> {
     const url =
       track.streamUrl && track.streamUrl.startsWith('http')
         ? track.streamUrl
-        : `${serverUrl}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`;
+        : serverUrl
+          ? `${serverUrl}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`
+          : '';
+
+    if (!url) {
+      throw new Error('Native audio module unavailable and no dev stream server configured');
+    }
 
     // Reset track ended guard for new track
     trackEndedFired = false;

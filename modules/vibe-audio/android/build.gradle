@@ -1,0 +1,53 @@
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'app.vibe.audio'
+version = '1.0.0'
+
+expoModule {
+  canBePublished false
+}
+
+android {
+  namespace "app.vibe.audio"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    consumerProguardFiles 'consumer-rules.pro'
+  }
+
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+    coreLibraryDesugaringEnabled true
+  }
+}
+
+repositories {
+  mavenCentral()
+  maven { url 'https://jitpack.io' }
+}
+
+dependencies {
+  coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.4'
+
+  implementation "androidx.core:core-ktx:1.15.0"
+
+  // OkHttp Client (match React Native & expo-updates 4.9.2)
+  implementation "com.squareup.okhttp3:okhttp:4.9.2"
+
+  // NewPipeExtractor for YouTube audio & metadata extraction (pulls tested rhino 1.8.1 + nanojson + jsoup)
+  implementation("com.github.TeamNewPipe:NewPipeExtractor:v0.27.1") {
+    exclude group: 'com.github.spotbugs', module: 'spotbugs-annotations'
+  }
+
+  // Media3 ExoPlayer & MediaSession (match expo-audio 1.9.1)
+  def androidxMedia3Version = "1.9.1"
+  implementation "androidx.media3:media3-exoplayer:$androidxMedia3Version"
+  implementation "androidx.media3:media3-session:$androidxMedia3Version"
+  implementation "androidx.media3:media3-common:$androidxMedia3Version"
+  implementation "androidx.media3:media3-ui:$androidxMedia3Version"
+  implementation "androidx.media3:media3-datasource-okhttp:$androidxMedia3Version"
+}

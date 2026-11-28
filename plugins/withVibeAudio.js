@@ -1,23 +1,58 @@
-const { withAndroidManifest, withProjectBuildGradle } = require('@expo/config-plugins');
+const {
+  withAndroidManifest,
+  withProjectBuildGradle,
+  withAppBuildGradle,
+} = require('@expo/config-plugins');
 
 function withJitpackRepository(config) {
   return withProjectBuildGradle(config, (config) => {
-    if (!config.modResults.contents.includes('https://jitpack.io')) {
+    if (!config.modResults.contents.includes('jitpack.io')) {
       config.modResults.contents = config.modResults.contents.replace(
         /allprojects\s*\{\s*repositories\s*\{/,
-        `allprojects {\n    repositories {\n        maven { url 'https://jitpack.io' }`
+        `allprojects {\n    repositories {\n        maven { url 'https://www.jitpack.io' }`
       );
     }
     return config;
   });
 }
 
+function withCoreLibraryDesugaring(config) {
+  return withAppBuildGradle(config, (config) => {
+    let contents = config.modResults.contents;
+
+    if (!contents.includes('coreLibraryDesugaringEnabled')) {
+      if (/compileOptions\s*\{/.test(contents)) {
+        contents = contents.replace(
+          /compileOptions\s*\{/,
+          `compileOptions {\n        coreLibraryDesugaringEnabled true`
+        );
+      } else {
+        contents = contents.replace(
+          /android\s*\{/,
+          `android {\n    compileOptions {\n        sourceCompatibility JavaVersion.VERSION_17\n        targetCompatibility JavaVersion.VERSION_17\n        coreLibraryDesugaringEnabled true\n    }`
+        );
+      }
+    }
+
+    if (!contents.includes('desugar_jdk_libs')) {
+      contents = contents.replace(
+        /dependencies\s*\{/,
+        `dependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs_nio:2.1.4'`
+      );
+    }
+
+    config.modResults.contents = contents;
+    return config;
+  });
+}
+
 /**
  * Expo Config Plugin for vibe-audio native Android configuration.
- * Injects required permissions and declares VibePlaybackService as a MediaPlayback foreground service.
+ * Injects required permissions, JitPack repo, core library desugaring, and VibePlaybackService declaration.
  */
 module.exports = function withVibeAudio(config) {
   config = withJitpackRepository(config);
+  config = withCoreLibraryDesugaring(config);
   return withAndroidManifest(config, (config) => {
     const androidManifest = config.modResults.manifest;
 

@@ -277,7 +277,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         } catch (e) {
           console.warn('Error checking offline file info', e);
         }
-      } else if (!streamUrl) {
+      } else if (
+        !streamUrl ||
+        streamUrl.includes('localhost') ||
+        streamUrl.includes('127.0.0.1') ||
+        streamUrl.includes('192.168.')
+      ) {
         const queryTerm = `${track.artist} - ${track.title}`;
         streamUrl = (await resolveStream(track.videoId, queryTerm)) || undefined;
       }
@@ -476,15 +481,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         await ensureDownloadDirectories();
 
-        // 2. Resolve fresh audio stream URL via VibeAudio.resolveAudioStream(videoId) (not cached)
-        const freshStreamUrl = await VibeAudio.resolveAudioStream(track.videoId);
-        if (!freshStreamUrl) {
+        // 2. Resolve fresh audio stream URL via VibeAudio.resolveAudioStream(videoId, query)
+        const queryTerm = `${track.artist} - ${track.title}`;
+        const freshStreamUrl = await VibeAudio.resolveAudioStream(track.videoId, queryTerm);
+        if (!freshStreamUrl || freshStreamUrl.includes('localhost') || freshStreamUrl.includes('127.0.0.1')) {
           throw new Error('Unable to resolve audio stream for offline download');
         }
 
         // 3. Download the audio stream via FileSystem.createDownloadResumable to audio/${videoId}.m4a
+        const headers = await VibeAudio.getStreamHeaders(freshStreamUrl);
         const localAudioPath = `${AUDIO_DIR}${track.videoId}.m4a`;
-        const audioResumable = FileSystem.createDownloadResumable(freshStreamUrl, localAudioPath);
+        const audioResumable = FileSystem.createDownloadResumable(
+          freshStreamUrl,
+          localAudioPath,
+          Object.keys(headers).length > 0 ? { headers } : undefined
+        );
         const audioResult = await audioResumable.downloadAsync();
         if (!audioResult || !audioResult.uri) {
           throw new Error('Audio download failed');
