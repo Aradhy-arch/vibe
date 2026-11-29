@@ -103,7 +103,16 @@ const MainNavigator: React.FC = () => {
 
   useEffect(() => {
     if (Platform.OS === 'android' && Platform.Version >= 33) {
-      PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS).catch(() => {});
+      const timer = setTimeout(() => {
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS)
+          .then((granted) => {
+            if (!granted) {
+              return PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.POST_NOTIFICATIONS);
+            }
+          })
+          .catch(() => {});
+      }, 600);
+      return () => clearTimeout(timer);
     }
   }, []);
 

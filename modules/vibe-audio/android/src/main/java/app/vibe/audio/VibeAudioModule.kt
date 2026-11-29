@@ -5,9 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
+import android.util.Log
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +19,10 @@ import kotlinx.coroutines.withContext
 
 class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
 
-    private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val moduleExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e("VibeAudioModule", "Unhandled coroutine error", throwable)
+    }
+    private val moduleScope = CoroutineScope(SupervisorJob() + Dispatchers.Main + moduleExceptionHandler)
     private var service: VibePlaybackService? = null
     private var isBound = false
     private val pendingActions = mutableListOf<(VibePlaybackService) -> Unit>()
@@ -27,26 +32,40 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
     }
 
     private fun withService(action: (VibePlaybackService) -> Unit) {
-        val s = getPlaybackService()
-        if (s != null) {
-            action(s)
-        } else {
-            pendingActions.add(action)
-            ensureServiceBound()
+        try {
+            val s = getPlaybackService()
+            if (s != null) {
+                action(s)
+            } else {
+                pendingActions.add(action)
+                ensureServiceBound()
+            }
+        } catch (t: Throwable) {
+            Log.e("VibeAudioModule", "withService failed", t)
         }
     }
 
     private val serviceConnection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
-            if (binder is VibePlaybackService.LocalBinder) {
-                val s = binder.getService()
-                service = s
-                s.setPlaybackListener(this@VibeAudioModule)
-                isBound = true
+            try {
+                if (binder is VibePlaybackService.LocalBinder) {
+                    val s = binder.getService()
+                    service = s
+                    s.setPlaybackListener(this@VibeAudioModule)
+                    isBound = true
 
-                val queued = pendingActions.toList()
-                pendingActions.clear()
-                queued.forEach { it(s) }
+                    val queued = pendingActions.toList()
+                    pendingActions.clear()
+                    queued.forEach {
+                        try {
+                            it(s)
+                        } catch (t: Throwable) {
+                            Log.e("VibeAudioModule", "Pending action failed", t)
+                        }
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.e("VibeAudioModule", "onServiceConnected error", t)
             }
         }
 
@@ -58,20 +77,24 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
     }
 
     private fun ensureServiceBound() {
-        val context = appContext.reactContext?.applicationContext ?: return
-        val existing = VibePlaybackService.instance
-        if (existing != null) {
-            service = existing
-            existing.setPlaybackListener(this@VibeAudioModule)
-            if (!isBound) {
+        try {
+            val context = appContext.reactContext?.applicationContext ?: return
+            val existing = VibePlaybackService.instance
+            if (existing != null) {
+                service = existing
+                existing.setPlaybackListener(this@VibeAudioModule)
+                if (!isBound) {
+                    val intent = Intent(context, VibePlaybackService::class.java)
+                    context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+                }
+                return
+            }
+            if (service == null && !isBound) {
                 val intent = Intent(context, VibePlaybackService::class.java)
                 context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
             }
-            return
-        }
-        if (service == null && !isBound) {
-            val intent = Intent(context, VibePlaybackService::class.java)
-            context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
+        } catch (t: Throwable) {
+            Log.e("VibeAudioModule", "ensureServiceBound failed", t)
         }
     }
 
@@ -201,15 +224,27 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
     }
 
     override fun onStateChanged(state: PlaybackStateData) {
-        sendEvent("onPlaybackStateChanged", state.toMap())
+        try {
+            sendEvent("onPlaybackStateChanged", state.toMap())
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "sendEvent onPlaybackStateChanged failed", t)
+        }
     }
 
     override fun onTrackEnded(videoId: String) {
-        sendEvent("onTrackEnded", mapOf("videoId" to videoId))
+        try {
+            sendEvent("onTrackEnded", mapOf("videoId" to videoId))
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "sendEvent onTrackEnded failed", t)
+        }
     }
 
     override fun onError(message: String) {
-        sendEvent("onError", mapOf("message" to message))
-        sendEvent("onPlaybackError", mapOf("message" to message))
+        try {
+            sendEvent("onError", mapOf("message" to message))
+            sendEvent("onPlaybackError", mapOf("message" to message))
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "sendEvent onError failed", t)
+        }
     }
 }

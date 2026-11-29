@@ -30,6 +30,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     ],
   },
   plugins: [
+    'expo-asset',
     'expo-sqlite',
     'expo-updates',
     'expo-sharing',
@@ -46,6 +47,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ],
   updates: {
     url: 'https://u.expo.dev/4c079f9a-d7f4-43cc-9117-44c64f16f454',
+    fallbackToCacheTimeout: 5000,
   },
   extra: {
     eas: {

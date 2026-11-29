@@ -33,12 +33,14 @@ object NewPipeService {
         .followRedirects(true)
         .build()
 
+    @Synchronized
     fun ensureInitialized() {
-        if (isInitialized.compareAndSet(false, true)) {
+        if (!isInitialized.get()) {
             try {
                 NewPipe.init(OkHttpDownloader.getInstance())
-            } catch (e: Exception) {
-                Log.e(TAG, "NewPipe init error", e)
+                isInitialized.set(true)
+            } catch (t: Throwable) {
+                Log.e(TAG, "NewPipe init error", t)
             }
         }
     }
@@ -151,8 +153,8 @@ object NewPipeService {
                 }
             }
             tracks
-        } catch (e: Exception) {
-            Log.w(TAG, "Search error for '$searchQuery': ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "Search error for '$searchQuery': ${t.message}")
             emptyList()
         }
     }
@@ -203,12 +205,17 @@ object NewPipeService {
             if (bestStream != null && !bestStream.content.isNullOrBlank()) {
                 return@withContext bestStream.content
             }
-        } catch (e: Exception) {
-            Log.w(TAG, "NewPipe extraction failed for $targetId: ${e.message}", e)
+        } catch (t: Throwable) {
+            Log.w(TAG, "NewPipe extraction failed for $targetId: ${t.message}", t)
         }
 
         // Secondary fallback: Innertube ANDROID_VR + Piped API
-        return@withContext resolveFallback(targetId)
+        return@withContext try {
+            resolveFallback(targetId)
+        } catch (t: Throwable) {
+            Log.w(TAG, "Fallback resolution error for $targetId: ${t.message}")
+            null
+        }
     }
 
     private fun resolveFallback(targetId: String): String? {
@@ -347,8 +354,8 @@ object NewPipeService {
                 }
             }
             tracks
-        } catch (e: Exception) {
-            Log.w(TAG, "getRelatedTracks failed for $videoId: ${e.message}")
+        } catch (t: Throwable) {
+            Log.w(TAG, "getRelatedTracks failed for $videoId: ${t.message}")
             emptyList()
         }
     }

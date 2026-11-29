@@ -1,7 +1,14 @@
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule } from 'expo';
 import { Platform } from 'react-native';
-import { createAudioPlayer, setAudioModeAsync, AudioPlayer } from 'expo-audio';
 import Constants from 'expo-constants';
+
+function getExpoAudio(): any {
+  try {
+    return require('expo-audio');
+  } catch {
+    return null;
+  }
+}
 
 export interface Subscription {
   remove: () => void;
@@ -63,7 +70,7 @@ if (Platform.OS === 'android') {
 }
 
 // Fallback audio player for Expo Go
-let fallbackPlayer: AudioPlayer | null = null;
+let fallbackPlayer: any = null;
 let lastStatusEmitTime = 0;
 let lastPlayingState = false;
 let trackEndedFired = false;
@@ -244,9 +251,14 @@ export async function playTrack(track: Track): Promise<void> {
       console.warn('Native playTrack error', e);
     }
   } else {
+    const expoAudio = getExpoAudio();
+    if (!expoAudio) {
+      throw new Error('Native audio module unavailable and expo-audio fallback could not be loaded');
+    }
+
     // Ensure device audio mode is configured for playback (even in silent mode)
     try {
-      await setAudioModeAsync({
+      await expoAudio.setAudioModeAsync({
         playsInSilentMode: true,
         shouldPlayInBackground: true,
       });
@@ -270,7 +282,7 @@ export async function playTrack(track: Track): Promise<void> {
 
     try {
       if (!fallbackPlayer) {
-        fallbackPlayer = createAudioPlayer(url);
+        fallbackPlayer = expoAudio.createAudioPlayer(url);
         fallbackPlayer.addListener('playbackStatusUpdate', (status: any) => {
           const now = Date.now();
           const isPlaying = !!status.playing;

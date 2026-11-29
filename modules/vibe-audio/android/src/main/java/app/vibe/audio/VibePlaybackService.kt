@@ -24,6 +24,7 @@ import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -50,7 +51,10 @@ class VibePlaybackService : MediaSessionService() {
     private var player: ExoPlayer? = null
     private var mediaSession: MediaSession? = null
     private val serviceJob = Job()
-    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob)
+    private val serviceExceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Unhandled coroutine error in VibePlaybackService", throwable)
+    }
+    private val serviceScope = CoroutineScope(Dispatchers.Main + serviceJob + serviceExceptionHandler)
     private var progressTickerJob: Job? = null
     private var loadTrackJob: Job? = null
 
@@ -584,18 +588,18 @@ class VibePlaybackService : MediaSessionService() {
     // ==========================================
 
     fun setRecommendedTrack(track: TrackData) {
-        val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
-        prefs.edit()
-            .putString("rec_video_id", track.videoId)
-            .putString("rec_title", track.title)
-            .putString("rec_artist", track.artist)
-            .putString("rec_artwork_url", track.artworkUrl)
-            .putLong("rec_duration_sec", track.durationSec)
-            .putString("rec_stream_url", track.streamUrl ?: "")
-            .apply()
-
-        if (player?.isPlaying != true && queue.isEmpty()) {
-            preparePersistentRecommendation()
+        try {
+            val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString("rec_video_id", track.videoId)
+                .putString("rec_title", track.title)
+                .putString("rec_artist", track.artist)
+                .putString("rec_artwork_url", track.artworkUrl)
+                .putLong("rec_duration_sec", track.durationSec)
+                .putString("rec_stream_url", track.streamUrl ?: "")
+                .apply()
+        } catch (t: Throwable) {
+            Log.w(TAG, "Failed to persist recommended track", t)
         }
     }
 
@@ -620,17 +624,21 @@ class VibePlaybackService : MediaSessionService() {
         )
 
         serviceScope.launch {
-            val artworkBytes = withContext(Dispatchers.IO) {
-                fetchArtworkBytes(track.artworkUrl)
-            }
-            val metadata = buildMediaMetadata(track, isRecommendationBadge = true, artworkBytes = artworkBytes)
-            val mediaItem = MediaItem.Builder()
-                .setMediaId(track.videoId)
-                .setMediaMetadata(metadata)
-                .build()
+            try {
+                val artworkBytes = withContext(Dispatchers.IO) {
+                    fetchArtworkBytes(track.artworkUrl)
+                }
+                val metadata = buildMediaMetadata(track, isRecommendationBadge = true, artworkBytes = artworkBytes)
+                val mediaItem = MediaItem.Builder()
+                    .setMediaId(track.videoId)
+                    .setMediaMetadata(metadata)
+                    .build()
 
-            player?.setMediaItem(mediaItem)
-            player?.pause()
+                player?.setMediaItem(mediaItem)
+                player?.pause()
+            } catch (t: Throwable) {
+                Log.w(TAG, "preparePersistentRecommendation error", t)
+            }
         }
     }
 

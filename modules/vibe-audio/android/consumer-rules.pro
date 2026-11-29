@@ -21,6 +21,7 @@
 
 # Parsing & serialization dependencies of NewPipeExtractor
 -keep class com.grack.nanojson.** { *; }
+-keep class org.jsoup.** { *; }
 -dontwarn org.jsoup.**
 -dontwarn javax.annotation.**
 
