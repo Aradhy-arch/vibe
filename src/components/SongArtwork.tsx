@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { Music } from 'lucide-react-native';
 import { Colors } from '../theme/catppuccin';
@@ -19,8 +19,14 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
   const [isLoaded, setIsLoaded] = useState(false);
   const [hasError, setHasError] = useState(false);
 
-  const normalizedUri = uri && uri.startsWith('//') ? `https:${uri}` : uri;
-  const shouldAttempt = Boolean(normalizedUri && normalizedUri.trim().length > 0 && !hasError);
+  const raw = typeof uri === 'string' ? uri.trim() : '';
+  const normalizedUri = raw.startsWith('//') ? `https:${raw}` : raw;
+  const shouldAttempt = Boolean(normalizedUri.length > 0 && !hasError);
+
+  useEffect(() => {
+    setIsLoaded(false);
+    setHasError(false);
+  }, [normalizedUri]);
 
   return (
     <View

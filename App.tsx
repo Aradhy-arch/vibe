@@ -11,7 +11,7 @@ import {
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Home as HomeIcon, Library as LibraryIcon } from 'lucide-react-native';
+import { AlertTriangle, Home as HomeIcon, Library as LibraryIcon, RotateCcw } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 
 import { MiniPlayerPill } from './src/components/MiniPlayerPill';
@@ -25,6 +25,58 @@ import { PlaylistDetailScreen } from './src/screens/PlaylistDetailScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { Colors } from './src/theme/catppuccin';
 import { Playlist } from './src/types';
+
+interface ErrorBoundaryState {
+  hasError: boolean;
+  errorMessage: string;
+}
+
+class VibeErrorBoundary extends React.Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false, errorMessage: '' };
+  }
+
+  static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
+    const message =
+      error instanceof Error ? error.message : 'An unexpected rendering error occurred.';
+    return { hasError: true, errorMessage: message };
+  }
+
+  componentDidCatch(error: unknown, info: React.ErrorInfo) {
+    console.warn('Vibe UI caught error:', error, info?.componentStack);
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <View style={styles.errorContainer}>
+          <View style={styles.errorCard}>
+            <View style={styles.errorIconWrap}>
+              <AlertTriangle size={28} color={Colors.peach} />
+            </View>
+            <Text style={styles.errorTitle}>Something hiccuped</Text>
+            <Text style={styles.errorBody} numberOfLines={4}>
+              {this.state.errorMessage || 'A screen encountered an unexpected error.'}
+            </Text>
+            <TouchableOpacity
+              onPress={() => this.setState({ hasError: false, errorMessage: '' })}
+              style={styles.recoverBtn}
+              activeOpacity={0.8}
+            >
+              <RotateCcw size={16} color={Colors.canvas} />
+              <Text style={styles.recoverBtnText}>Recover App</Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type PrimaryTab = 'home' | 'library';
 
@@ -57,7 +109,7 @@ const MainNavigator: React.FC = () => {
 
   const handleTabSwitch = (tab: PrimaryTab) => {
     if (activeTab !== tab) {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setActiveTab(tab);
     }
   };
@@ -174,15 +226,69 @@ export default function App() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: Colors.canvas }}>
       <SafeAreaProvider>
-        <PlayerProvider>
-          <MainNavigator />
-        </PlayerProvider>
+        <VibeErrorBoundary>
+          <PlayerProvider>
+            <MainNavigator />
+          </PlayerProvider>
+        </VibeErrorBoundary>
       </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }
 
 const styles = StyleSheet.create({
+  errorContainer: {
+    flex: 1,
+    backgroundColor: Colors.canvas,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  errorCard: {
+    width: '100%',
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 24,
+    alignItems: 'center',
+  },
+  errorIconWrap: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
+    backgroundColor: 'rgba(250, 179, 135, 0.15)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  errorTitle: {
+    color: Colors.textPrimary,
+    fontSize: 18,
+    fontWeight: '700',
+    marginBottom: 8,
+  },
+  errorBody: {
+    color: Colors.textSecondary,
+    fontSize: 13,
+    textAlign: 'center',
+    lineHeight: 19,
+    marginBottom: 20,
+  },
+  recoverBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.mauve,
+    paddingVertical: 12,
+    paddingHorizontal: 22,
+    borderRadius: 22,
+  },
+  recoverBtnText: {
+    color: Colors.canvas,
+    fontSize: 14,
+    fontWeight: '700',
+  },
   container: {
     flex: 1,
     backgroundColor: Colors.canvas,

@@ -8,10 +8,15 @@ export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (dbInstance) return dbInstance;
   if (!dbPromise) {
     dbPromise = (async () => {
-      const db = await SQLite.openDatabaseAsync('vibe.db');
-      await initDatabase(db);
-      dbInstance = db;
-      return db;
+      try {
+        const db = await SQLite.openDatabaseAsync('vibe.db');
+        await initDatabase(db);
+        dbInstance = db;
+        return db;
+      } catch (err) {
+        dbPromise = null;
+        throw err;
+      }
     })();
   }
   return dbPromise;
@@ -183,6 +188,7 @@ export async function deletePlaylist(id: string): Promise<void> {
 // ==========================================
 
 export async function addTrackToPlaylist(playlistId: string, track: Track): Promise<void> {
+  if (!playlistId || !track?.videoId) return;
   const db = await getDatabase();
   const countRow = await db.getFirstAsync<{ count: number }>(
     'SELECT COUNT(*) as count FROM playlist_tracks WHERE playlist_id = ?',
@@ -190,6 +196,9 @@ export async function addTrackToPlaylist(playlistId: string, track: Track): Prom
   );
   const position = countRow?.count ?? 0;
   const id = 'pt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 6);
+  const safeDuration = Number.isFinite(Number(track.durationSec))
+    ? Math.max(0, Math.round(Number(track.durationSec)))
+    : 0;
 
   await db.runAsync(
     `INSERT INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
@@ -197,11 +206,11 @@ export async function addTrackToPlaylist(playlistId: string, track: Track): Prom
     [
       id,
       playlistId,
-      track.videoId,
-      track.title,
-      track.artist,
-      track.artworkUrl,
-      track.durationSec,
+      String(track.videoId),
+      String(track.title || 'Unknown Track'),
+      String(track.artist || 'Unknown Artist'),
+      String(track.artworkUrl || ''),
+      safeDuration,
       position,
     ]
   );
@@ -261,8 +270,12 @@ export async function getAllPlaylistArtists(): Promise<string[]> {
 // ==========================================
 
 export async function recordRecentTrack(track: Track): Promise<void> {
+  if (!track || !track.videoId) return;
   const db = await getDatabase();
   const playedAt = Date.now();
+  const safeDuration = Number.isFinite(Number(track.durationSec))
+    ? Math.max(0, Math.round(Number(track.durationSec)))
+    : 0;
 
   await db.runAsync(
     `INSERT INTO recent_tracks (video_id, title, artist, artwork_url, duration_sec, played_at)
@@ -273,7 +286,14 @@ export async function recordRecentTrack(track: Track): Promise<void> {
        artwork_url = excluded.artwork_url,
        duration_sec = excluded.duration_sec,
        played_at = excluded.played_at`,
-    [track.videoId, track.title, track.artist, track.artworkUrl, track.durationSec, playedAt]
+    [
+      String(track.videoId),
+      String(track.title || 'Unknown Track'),
+      String(track.artist || 'Unknown Artist'),
+      String(track.artworkUrl || ''),
+      safeDuration,
+      playedAt,
+    ]
   );
 
   // Keep recent list clean (max 50 tracks)
@@ -503,20 +523,24 @@ export async function getPreferenceWeights(): Promise<{
 // ==========================================
 
 export async function saveDownloadedTrack(track: DownloadedTrack): Promise<void> {
+  if (!track || !track.videoId || !track.localUri) return;
   const db = await getDatabase();
+  const safeDuration = Number.isFinite(Number(track.durationSec))
+    ? Math.max(0, Math.round(Number(track.durationSec)))
+    : 0;
   await db.runAsync(
     `INSERT OR REPLACE INTO downloaded_tracks 
      (video_id, title, artist, artwork_url, local_uri, local_artwork_uri, duration_sec, downloaded_at) 
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
-      track.videoId,
-      track.title,
-      track.artist,
-      track.artworkUrl,
-      track.localUri,
+      String(track.videoId),
+      String(track.title || 'Unknown Track'),
+      String(track.artist || 'Unknown Artist'),
+      String(track.artworkUrl || ''),
+      String(track.localUri),
       track.localArtworkUri || null,
-      track.durationSec,
-      track.downloadedAt,
+      safeDuration,
+      Number.isFinite(Number(track.downloadedAt)) ? Number(track.downloadedAt) : Date.now(),
     ]
   );
 }

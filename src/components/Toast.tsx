@@ -1,10 +1,6 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import Animated, {
-  FadeInDown,
-  FadeOutDown,
-  Layout,
-} from 'react-native-reanimated';
+import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { Colors } from '../theme/catppuccin';
 
@@ -22,11 +18,11 @@ export const Toast: React.FC<ToastProps> = ({
   onDismiss,
 }) => {
   useEffect(() => {
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   }, []);
 
   const handleAction = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (onAction) {
       onAction();
     }
@@ -35,9 +31,8 @@ export const Toast: React.FC<ToastProps> = ({
 
   return (
     <Animated.View
-      entering={FadeInDown.springify().damping(18)}
-      exiting={FadeOutDown.duration(200)}
-      layout={Layout.springify()}
+      entering={FadeInDown.duration(220)}
+      pointerEvents="box-none"
       style={styles.container}
     >
       <View style={styles.toastCard}>

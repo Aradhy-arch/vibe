@@ -43,6 +43,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
     playbackState,
     playTrack,
     addToQueue,
+    addMultipleToQueue,
     removeFromQueue,
     reorderQueue,
     clearQueue,
@@ -62,6 +63,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   // Track current playing track via ref so changing songs NEVER auto-refreshes recommendation cards
   const currentTrackIdRef = useRef<string | undefined>(playbackState.currentTrack?.videoId);
   currentTrackIdRef.current = playbackState.currentTrack?.videoId;
+  const recommendationsRef = useRef<Track[]>(recommendations);
+  recommendationsRef.current = recommendations;
 
   const isPrefetchingRef = useRef(false);
 
@@ -96,9 +99,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
   const loadRecommendations = useCallback(async () => {
     setIsLoadingRecs(true);
     try {
-      const existingDeckIds = recommendations.length > 0
-        ? new Set(recommendations.map((t) => t.videoId))
-        : undefined;
+      const currentDeck = recommendationsRef.current;
+      const existingDeckIds =
+        currentDeck.length > 0 ? new Set(currentDeck.map((t) => t.videoId)) : undefined;
 
       const recs = await getRecommendations(undefined, currentTrackIdRef.current, existingDeckIds);
       if (recs && recs.length > 0) {
@@ -109,7 +112,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
           return [...prev, ...uniqueToAdd];
         });
         // Send the #1 top recommended track to persistent MPRIS player
-        VibeAudio.setRecommendedTrack(recs[0]);
+        VibeAudio.setRecommendedTrack(recs[0]).catch(() => {});
       }
     } catch (e) {
       console.warn('Failed to load recommendations', e);
@@ -117,7 +120,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
       setIsLoadingRecs(false);
       setIsRefreshing(false);
     }
-  }, [recommendations]);
+  }, []);
 
   // Run only once on initial screen mount
   useEffect(() => {
@@ -229,27 +232,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
 
   const handleSearchResultTap = useCallback(
     async (selectedTrack: Track) => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       // 1. Set active queue to ONLY the single tapped track and start playback immediately
       await playTrack(selectedTrack, [selectedTrack], 0);
 
       // 2. Fetch 3-5 related tracks in the background to append after the selected track finishes
       try {
         const related = await VibeAudio.getRelatedTracks(selectedTrack.videoId);
-        if (related && related.length > 0) {
-          related.slice(0, 4).forEach((track) => {
-            addToQueue(track);
-          });
+        if (Array.isArray(related) && related.length > 0) {
+          addMultipleToQueue(related.slice(0, 4));
         }
       } catch (e) {
         // Gracefully continue
       }
     },
-    [playTrack, addToQueue]
+    [playTrack, addMultipleToQueue]
   );
 
   // Up Next tracks: queue items positioned after the currently playing track
-  const upNextTracks = queue.slice(playbackState.queueIndex + 1);
+  const safeQueueIndex = Math.max(0, playbackState.queueIndex || 0);
+  const upNextTracks = queue.slice(safeQueueIndex + 1);
 
   // Search Results Mode
   if (searchQuery.trim().length > 0) {
@@ -266,7 +268,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
         ) : (
           <FlatList
             data={searchResults}
-            keyExtractor={(item) => item.videoId}
+            keyExtractor={(item, idx) => `${item.videoId}_${idx}`}
             contentContainerStyle={styles.searchList}
             initialNumToRender={10}
             maxToRenderPerBatch={10}
@@ -357,9 +359,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({ searchQuery }) => {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.recentsStrip}
           >
-            {recents.map((item) => (
+            {recents.map((item, idx) => (
               <TouchableOpacity
-                key={item.videoId}
+                key={`${item.videoId}_${idx}`}
                 onPress={() => handleRecentTap(item)}
                 style={styles.recentCard}
                 activeOpacity={0.8}

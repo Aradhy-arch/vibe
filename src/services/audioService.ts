@@ -360,16 +360,18 @@ function generateTasteProfilingQueries(
   }
 
   for (const r of recents) {
-    if (!penalizedArtists.has(r.artist.toLowerCase()) && !seenArtists.has(r.artist.toLowerCase())) {
-      favoriteArtists.push(r.artist);
-      seenArtists.add(r.artist.toLowerCase());
+    const artistName = r?.artist || '';
+    if (artistName && !penalizedArtists.has(artistName.toLowerCase()) && !seenArtists.has(artistName.toLowerCase())) {
+      favoriteArtists.push(artistName);
+      seenArtists.add(artistName.toLowerCase());
     }
   }
 
   for (const pa of playlistArtists) {
-    if (!penalizedArtists.has(pa.toLowerCase()) && !seenArtists.has(pa.toLowerCase())) {
-      favoriteArtists.push(pa);
-      seenArtists.add(pa.toLowerCase());
+    const artistName = pa || '';
+    if (artistName && !penalizedArtists.has(artistName.toLowerCase()) && !seenArtists.has(artistName.toLowerCase())) {
+      favoriteArtists.push(artistName);
+      seenArtists.add(artistName.toLowerCase());
     }
   }
 
@@ -445,7 +447,7 @@ export async function getRecommendations(
     if (t.durationSec < 60 || t.durationSec > 600) return false;
     if (excludedSet.has(t.videoId)) return false;
     if (addedIds.has(t.videoId)) return false;
-    if (penalizedArtists.has(t.artist.toLowerCase())) return false;
+    if (penalizedArtists.has((t.artist || '').toLowerCase())) return false;
     return true;
   };
 
@@ -467,6 +469,7 @@ export async function getRecommendations(
 
   const searchBatches = await Promise.all(searchPromises);
   for (const batch of searchBatches) {
+    if (!Array.isArray(batch)) continue;
     for (const t of batch) {
       if (isEligible(t)) {
         addedIds.add(t.videoId);
@@ -484,6 +487,7 @@ export async function getRecommendations(
     for (const seedId of candidateSeeds) {
       try {
         const related = await VibeAudio.getRelatedTracks(seedId);
+        if (!Array.isArray(related)) continue;
         for (const t of related) {
           if (isEligible(t)) {
             addedIds.add(t.videoId);

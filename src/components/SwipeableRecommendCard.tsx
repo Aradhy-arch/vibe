@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dimensions,
   Image,
@@ -16,7 +16,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Check, ListPlus, Music, Trash2 } from 'lucide-react-native';
+import { ListPlus, Music, Trash2 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
@@ -41,29 +41,51 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
 }) => {
   const [imgError, setImgError] = useState(false);
   const [isImgLoaded, setIsImgLoaded] = useState(false);
+  const hasTriggeredRef = useRef(false);
+  const isMountedRef = useRef(true);
   const translateX = useSharedValue(0);
   const translateY = useSharedValue(0);
 
-  const rawArt = track.artworkUrl;
-  const normalizedArt = rawArt && rawArt.startsWith('//') ? `https:${rawArt}` : rawArt;
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    hasTriggeredRef.current = false;
+    setImgError(false);
+    setIsImgLoaded(false);
+    translateX.value = 0;
+    translateY.value = 0;
+  }, [track.videoId, translateX, translateY]);
+
+  const rawArt = typeof track.artworkUrl === 'string' ? track.artworkUrl.trim() : '';
+  const normalizedArt = rawArt.startsWith('//') ? `https:${rawArt}` : rawArt;
 
   const formatDuration = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
+    const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+    const m = Math.floor(safeSec / 60);
+    const s = Math.floor(safeSec % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const triggerHaptic = (style: Haptics.ImpactFeedbackStyle) => {
-    Haptics.impactAsync(style);
-  };
+  const triggerHaptic = useCallback((style: Haptics.ImpactFeedbackStyle) => {
+    Haptics.impactAsync(style).catch(() => {});
+  }, []);
 
-  const handleDismiss = () => {
+  const handleDismiss = useCallback(() => {
+    if (!isMountedRef.current || hasTriggeredRef.current) return;
+    hasTriggeredRef.current = true;
     onSwipeLeft(track);
-  };
+  }, [onSwipeLeft, track]);
 
-  const handleQueue = () => {
+  const handleQueue = useCallback(() => {
+    if (!isMountedRef.current || hasTriggeredRef.current) return;
+    hasTriggeredRef.current = true;
     onSwipeRight(track);
-  };
+  }, [onSwipeRight, track]);
 
   const panGesture = Gesture.Pan()
     .enabled(isTopCard)
@@ -73,18 +95,24 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
       translateX.value = event.translationX;
       translateY.value = event.translationY * 0.25;
     })
-    .onEnd((event) => {
+    .onEnd(() => {
       if (translateX.value < -SWIPE_THRESHOLD) {
         // Fling off to the left (Dismiss)
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Light);
-        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 250 }, () => {
-          runOnJS(handleDismiss)();
+        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 250 }, (finished) => {
+          'worklet';
+          if (finished) {
+            runOnJS(handleDismiss)();
+          }
         });
       } else if (translateX.value > SWIPE_THRESHOLD) {
         // Fling off to the right (Quick Queue / Save)
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Medium);
-        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 250 }, () => {
-          runOnJS(handleQueue)();
+        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 250 }, (finished) => {
+          'worklet';
+          if (finished) {
+            runOnJS(handleQueue)();
+          }
         });
       } else {
         // Spring back to center

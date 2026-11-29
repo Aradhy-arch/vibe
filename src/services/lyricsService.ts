@@ -50,7 +50,7 @@ export function parseLrcLyrics(lrcText: string): LyricLine[] {
  * Cleans song title and artist strings to maximize lyrics match rate.
  */
 function sanitizeForLyrics(text: string): string {
-  return text
+  return (text || '')
     .replace(/\(Official Audio\)|\[Official Audio\]/gi, '')
     .replace(/\(Official Video\)|\[Official Video\]/gi, '')
     .replace(/\(Official Music Video\)|\[Official Music Video\]/gi, '')
@@ -117,8 +117,8 @@ export async function getTrackLyrics(
     });
 
     if (res.ok) {
-      const results: any[] = await res.json();
-      if (results && results.length > 0) {
+      const results: any = await res.json();
+      if (Array.isArray(results) && results.length > 0) {
         // Find best match with synced lyrics first, then plain
         const best =
           results.find((r) => r.syncedLyrics && r.syncedLyrics.length > 0) ||

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Modal,
   ScrollView,
   StyleSheet,
@@ -13,8 +14,11 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  CheckCircle2,
   Database,
+  DownloadCloud,
   Heart,
+  RefreshCw,
   RotateCcw,
   ShieldCheck,
   Trash2,
@@ -22,10 +26,20 @@ import {
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import * as Updates from 'expo-updates';
 import { usePlayer } from '../context/PlayerContext';
 import { clearAllDismissed } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { SeekStep } from '../types';
+
+type UpdateStatusState =
+  | 'idle'
+  | 'checking'
+  | 'downloading'
+  | 'ready'
+  | 'upToDate'
+  | 'unavailable'
+  | 'error';
 
 interface SettingsScreenProps {
   onBack: () => void;
@@ -43,6 +57,67 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks } = usePlayer();
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>('idle');
+  const [updateMessage, setUpdateMessage] = useState<string>('');
+
+  const handleCheckForUpdates = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (!Updates.isEnabled) {
+      setUpdateStatus('unavailable');
+      setUpdateMessage('OTA updates are disabled in development / Expo Go builds.');
+      showToast('OTA updates require a standalone build');
+      return;
+    }
+
+    try {
+      setUpdateStatus('checking');
+      setUpdateMessage('Checking EAS Update channel...');
+      const checkResult = await Updates.checkForUpdateAsync();
+
+      if (!checkResult.isAvailable) {
+        setUpdateStatus('upToDate');
+        setUpdateMessage('You are already running the latest update.');
+        showToast('vibe is up to date');
+        return;
+      }
+
+      setUpdateStatus('downloading');
+      setUpdateMessage('Update found! Downloading new bundle...');
+      const fetchResult = await Updates.fetchUpdateAsync();
+
+      if (fetchResult.isNew) {
+        setUpdateStatus('ready');
+        setUpdateMessage('Update downloaded and ready to apply.');
+        showToast('Update ready! Tap Restart to apply');
+      } else {
+        setUpdateStatus('upToDate');
+        setUpdateMessage('You are already running the latest update.');
+        showToast('vibe is up to date');
+      }
+    } catch (e: any) {
+      console.warn('OTA update check failed:', e);
+      setUpdateStatus('error');
+      setUpdateMessage(e?.message || 'Unable to reach update server.');
+      showToast('Update check failed');
+    }
+  };
+
+  const handleApplyUpdate = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    try {
+      await Updates.reloadAsync();
+    } catch (e: any) {
+      console.warn('Update reload failed:', e);
+      showToast(e?.message || 'Could not reload app');
+    }
+  };
+
+  const currentChannel = Updates.channel || 'preview';
+  const currentUpdateLabel = Updates.updateId
+    ? `OTA ${Updates.updateId.slice(0, 8)}`
+    : Updates.isEmbeddedLaunch
+      ? 'Embedded Bundle'
+      : 'Development';
 
   const handleKeepPlayingToggle = async (val: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -231,6 +306,78 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <RotateCcw size={16} color={Colors.peach} />
             <Text style={styles.actionBtnText}>Reset Dismissed Recommendations</Text>
           </TouchableOpacity>
+        </View>
+
+        {/* APP UPDATES SECTION */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+          <DownloadCloud size={18} color={Colors.green} />
+          <Text style={styles.sectionTitle}>App Updates</Text>
+        </View>
+
+        <View style={styles.settingCard}>
+          <Text style={styles.settingLabel}>Over-the-Air Updates</Text>
+          <Text style={styles.settingDesc}>
+            Check for crash fixes and UI improvements directly over EAS Update without reinstalling the APK.
+          </Text>
+          <Text style={styles.updateMetaText}>
+            Channel: {currentChannel} • {currentUpdateLabel}
+          </Text>
+
+          {updateMessage.length > 0 && (
+            <View
+              style={[
+                styles.updateStatusBanner,
+                updateStatus === 'error' && styles.updateBannerError,
+                (updateStatus === 'ready' || updateStatus === 'upToDate') && styles.updateBannerSuccess,
+              ]}
+            >
+              {updateStatus === 'upToDate' || updateStatus === 'ready' ? (
+                <CheckCircle2 size={15} color={Colors.green} />
+              ) : updateStatus === 'error' ? (
+                <AlertTriangle size={15} color={Colors.red} />
+              ) : (
+                <RefreshCw size={15} color={Colors.mauve} />
+              )}
+              <Text style={styles.updateStatusText}>{updateMessage}</Text>
+            </View>
+          )}
+
+          {updateStatus === 'ready' ? (
+            <TouchableOpacity
+              onPress={handleApplyUpdate}
+              style={[styles.actionBtn, styles.updateRestartBtn]}
+              activeOpacity={0.8}
+            >
+              <RotateCcw size={16} color={Colors.canvas} />
+              <Text style={[styles.actionBtnText, { color: Colors.canvas }]}>
+                Restart & Apply Update
+              </Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              onPress={handleCheckForUpdates}
+              disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
+              style={[
+                styles.actionBtn,
+                styles.updateCheckBtn,
+                (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.7 },
+              ]}
+              activeOpacity={0.8}
+            >
+              {updateStatus === 'checking' || updateStatus === 'downloading' ? (
+                <ActivityIndicator size="small" color={Colors.mauve} />
+              ) : (
+                <RefreshCw size={16} color={Colors.mauve} />
+              )}
+              <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>
+                {updateStatus === 'checking'
+                  ? 'Checking for Updates...'
+                  : updateStatus === 'downloading'
+                    ? 'Downloading Update...'
+                    : 'Check for Updates'}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
 
         {/* PHILOSOPHY & PURITY SECTION */}
@@ -429,6 +576,46 @@ const styles = StyleSheet.create({
     color: Colors.peach,
     fontSize: 13,
     fontWeight: '600',
+  },
+  updateMetaText: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    marginTop: 8,
+    fontSize: 11,
+  },
+  updateStatusBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 12,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    backgroundColor: Colors.surfacePill,
+    borderColor: Colors.border,
+    borderWidth: 1,
+  },
+  updateBannerSuccess: {
+    backgroundColor: 'rgba(166, 227, 161, 0.1)',
+    borderColor: 'rgba(166, 227, 161, 0.35)',
+  },
+  updateBannerError: {
+    backgroundColor: 'rgba(243, 139, 168, 0.1)',
+    borderColor: 'rgba(243, 139, 168, 0.35)',
+  },
+  updateStatusText: {
+    ...Typography.caption,
+    color: Colors.textPrimary,
+    flex: 1,
+    lineHeight: 16,
+  },
+  updateCheckBtn: {
+    backgroundColor: 'rgba(203, 166, 247, 0.12)',
+    borderColor: Colors.mauve,
+  },
+  updateRestartBtn: {
+    backgroundColor: Colors.green,
+    borderColor: Colors.green,
   },
   brandTitle: {
     ...Typography.titleLarge,

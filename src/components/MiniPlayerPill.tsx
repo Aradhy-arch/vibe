@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback } from 'react';
 import {
   StyleSheet,
   Text,
@@ -8,7 +8,6 @@ import {
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   FadeInDown,
-  FadeOutDown,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -31,37 +30,44 @@ export const MiniPlayerPill: React.FC = () => {
   } = usePlayer();
 
   const currentTrack = playbackState.currentTrack;
-  const progressRatio =
-    playbackState.durationMs > 0
-      ? Math.min(playbackState.positionMs / playbackState.durationMs, 1)
+  const safeDuration =
+    Number.isFinite(playbackState.durationMs) && playbackState.durationMs > 0
+      ? playbackState.durationMs
       : 0;
+  const safePos =
+    Number.isFinite(playbackState.positionMs) && playbackState.positionMs > 0
+      ? playbackState.positionMs
+      : 0;
+  const progressRatio = safeDuration > 0 ? Math.min(Math.max(safePos / safeDuration, 0), 1) : 0;
 
   const translateY = useSharedValue(0);
 
-  const expandNowPlaying = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const expandNowPlaying = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setIsNowPlayingExpanded(true);
-  };
+  }, [setIsNowPlayingExpanded]);
 
   const handlePlayPause = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     await togglePlayPause();
   };
 
   const handleSkipNext = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     await skipNext();
   };
 
   // Upward drag expands into Now Playing
   const panGesture = Gesture.Pan()
+    .activeOffsetY([-12, 12])
+    .failOffsetX([-20, 20])
     .onUpdate((event) => {
       if (event.translationY < 0) {
         translateY.value = event.translationY;
       }
     })
     .onEnd((event) => {
-      if (event.translationY < -40 || event.velocityY > 300) {
+      if (event.translationY < -40 || event.velocityY < -300) {
         runOnJS(expandNowPlaying)();
       }
       translateY.value = withSpring(0);
@@ -78,16 +84,15 @@ export const MiniPlayerPill: React.FC = () => {
   const bottomPosition = (insets.bottom > 0 ? insets.bottom : 8) + 62;
 
   return (
-    <GestureDetector gesture={panGesture}>
-      <Animated.View
-        entering={FadeInDown.duration(320).springify().damping(15)}
-        exiting={FadeOutDown.duration(200)}
-        style={[
-          styles.container,
-          { bottom: bottomPosition },
-          animatedStyle,
-        ]}
-      >
+    <Animated.View
+      entering={FadeInDown.duration(260)}
+      style={[
+        styles.container,
+        { bottom: bottomPosition },
+        animatedStyle,
+      ]}
+    >
+      <GestureDetector gesture={panGesture}>
         <TouchableOpacity
           activeOpacity={0.9}
           onPress={expandNowPlaying}
@@ -152,8 +157,8 @@ export const MiniPlayerPill: React.FC = () => {
             </TouchableOpacity>
           </View>
         </TouchableOpacity>
-      </Animated.View>
-    </GestureDetector>
+      </GestureDetector>
+    </Animated.View>
   );
 };
 

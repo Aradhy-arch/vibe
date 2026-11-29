@@ -114,7 +114,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
   };
 
   const renderCoverMosaic = (previews: string[] = []) => {
-    if (previews.length === 0) {
+    const validPreviews = (Array.isArray(previews) ? previews : []).filter(
+      (url) => typeof url === 'string' && url.trim().length > 0
+    );
+
+    if (validPreviews.length === 0) {
       return (
         <View style={styles.mosaicPlaceholder}>
           <ListMusic size={32} color={Colors.textMuted} />
@@ -122,17 +126,17 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
       );
     }
 
-    if (previews.length < 4) {
+    if (validPreviews.length < 4) {
       return (
-        <Image source={{ uri: previews[0] }} style={styles.singleCover} resizeMode="cover" />
+        <Image source={{ uri: validPreviews[0] }} style={styles.singleCover} resizeMode="cover" />
       );
     }
 
     // 2x2 cover mosaic
     return (
       <View style={styles.mosaicGrid}>
-        {previews.slice(0, 4).map((url, i) => (
-          <Image key={i} source={{ uri: url }} style={styles.mosaicQuarter} resizeMode="cover" />
+        {validPreviews.slice(0, 4).map((url, i) => (
+          <Image key={`${i}_${url}`} source={{ uri: url }} style={styles.mosaicQuarter} resizeMode="cover" />
         ))}
       </View>
     );

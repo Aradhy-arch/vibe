@@ -96,8 +96,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   };
 
   const handlePlayFromTrack = (index: number) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const mapped = mapToTrackList(tracks);
+    if (!mapped[index]) return;
     playTrack(mapped[index], mapped, index);
   };
 
@@ -165,9 +166,14 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   };
 
   const handleSaveTitle = async () => {
-    if (!editedTitle.trim()) return;
-    await renamePlaylist(playlist.id, editedTitle.trim());
+    if (!isEditingTitle) return;
     setIsEditingTitle(false);
+    if (!editedTitle.trim()) return;
+    try {
+      await renamePlaylist(playlist.id, editedTitle.trim());
+    } catch (e) {
+      console.warn('Rename playlist failed', e);
+    }
   };
 
   const handleExportVibe = async () => {

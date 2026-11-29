@@ -25,6 +25,32 @@ export interface PlaybackState {
   loopMode: boolean;
 }
 
+function sanitizeTrack(track: Track): Track {
+  const safeDuration = Number(track?.durationSec);
+  return {
+    videoId: String(track?.videoId || '').trim(),
+    title: String(track?.title || 'Unknown Track'),
+    artist: String(track?.artist || 'Unknown Artist'),
+    artworkUrl: typeof track?.artworkUrl === 'string' ? track.artworkUrl : '',
+    durationSec: Number.isFinite(safeDuration) && safeDuration > 0 ? Math.round(safeDuration) : 0,
+    streamUrl: typeof track?.streamUrl === 'string' && track.streamUrl.length > 0 ? track.streamUrl : null,
+  };
+}
+
+function sanitizePlaybackState(raw: any): PlaybackState {
+  const pos = Number(raw?.positionMs);
+  const dur = Number(raw?.durationMs);
+  const qIdx = Number(raw?.queueIndex);
+  return {
+    isPlaying: Boolean(raw?.isPlaying),
+    positionMs: Number.isFinite(pos) && pos >= 0 ? pos : 0,
+    durationMs: Number.isFinite(dur) && dur >= 0 ? dur : 0,
+    currentTrack: raw?.currentTrack && raw.currentTrack.videoId ? sanitizeTrack(raw.currentTrack) : null,
+    queueIndex: Number.isFinite(qIdx) && qIdx >= 0 ? Math.floor(qIdx) : 0,
+    loopMode: Boolean(raw?.loopMode),
+  };
+}
+
 let VibeAudioNative: any = null;
 let nativeEventEmitter: any = null;
 
@@ -208,8 +234,15 @@ export async function getRelatedTracks(videoId: string): Promise<Track[]> {
 }
 
 export async function playTrack(track: Track): Promise<void> {
+  if (!track || !track.videoId) return;
+  const cleanTrack = sanitizeTrack(track);
+
   if (VibeAudioNative?.playTrack) {
-    VibeAudioNative.playTrack(track);
+    try {
+      VibeAudioNative.playTrack(cleanTrack);
+    } catch (e) {
+      console.warn('Native playTrack error', e);
+    }
   } else {
     // Ensure device audio mode is configured for playback (even in silent mode)
     try {
@@ -222,10 +255,10 @@ export async function playTrack(track: Track): Promise<void> {
     // Play full audio stream in Expo Go via expo-audio
     const serverUrl = getStreamServerUrl();
     const url =
-      track.streamUrl && track.streamUrl.startsWith('http')
-        ? track.streamUrl
+      cleanTrack.streamUrl && cleanTrack.streamUrl.startsWith('http')
+        ? cleanTrack.streamUrl
         : serverUrl
-          ? `${serverUrl}/stream?q=${encodeURIComponent(`${track.artist} - ${track.title}`)}&v=${encodeURIComponent(track.videoId)}`
+          ? `${serverUrl}/stream?q=${encodeURIComponent(`${cleanTrack.artist} - ${cleanTrack.title}`)}&v=${encodeURIComponent(cleanTrack.videoId)}`
           : '';
 
     if (!url) {
@@ -275,19 +308,30 @@ export async function playTrack(track: Track): Promise<void> {
     mockState = {
       ...mockState,
       isPlaying: true,
-      currentTrack: track,
+      currentTrack: cleanTrack,
       positionMs: 0,
-      durationMs: track.durationSec * 1000,
+      durationMs: cleanTrack.durationSec * 1000,
     };
     listeners.forEach((cb) => cb(mockState));
   }
 }
 
 export async function setQueue(tracks: Track[], startIndex: number = 0): Promise<void> {
+  const validTracks = (Array.isArray(tracks) ? tracks : [])
+    .filter((t) => Boolean(t && t.videoId))
+    .map(sanitizeTrack);
+  if (validTracks.length === 0) return;
+
+  const safeStartIndex = Math.max(0, Math.min(Math.floor(Number(startIndex) || 0), validTracks.length - 1));
+
   if (VibeAudioNative?.setQueue) {
-    VibeAudioNative.setQueue(tracks, startIndex);
+    try {
+      VibeAudioNative.setQueue(validTracks, safeStartIndex);
+    } catch (e) {
+      console.warn('Native setQueue error', e);
+    }
   } else {
-    const cur = tracks[startIndex] || null;
+    const cur = validTracks[safeStartIndex] || null;
     if (cur) {
       await playTrack(cur);
     }
@@ -296,7 +340,11 @@ export async function setQueue(tracks: Track[], startIndex: number = 0): Promise
 
 export async function play(): Promise<void> {
   if (VibeAudioNative?.play) {
-    VibeAudioNative.play();
+    try {
+      VibeAudioNative.play();
+    } catch (e) {
+      console.warn('Native play error', e);
+    }
   } else {
     fallbackPlayer?.play();
     mockState = { ...mockState, isPlaying: true };
@@ -306,7 +354,11 @@ export async function play(): Promise<void> {
 
 export async function pause(): Promise<void> {
   if (VibeAudioNative?.pause) {
-    VibeAudioNative.pause();
+    try {
+      VibeAudioNative.pause();
+    } catch (e) {
+      console.warn('Native pause error', e);
+    }
   } else {
     fallbackPlayer?.pause();
     mockState = { ...mockState, isPlaying: false };
@@ -315,24 +367,33 @@ export async function pause(): Promise<void> {
 }
 
 export async function seekTo(positionMs: number): Promise<void> {
+  const safePos = Number.isFinite(Number(positionMs)) ? Math.max(0, Math.round(Number(positionMs))) : 0;
   if (VibeAudioNative?.seekTo) {
-    VibeAudioNative.seekTo(positionMs);
+    try {
+      VibeAudioNative.seekTo(safePos);
+    } catch (e) {
+      console.warn('Native seekTo error', e);
+    }
   } else {
     if (fallbackPlayer) {
       try {
-        await fallbackPlayer.seekTo(positionMs / 1000);
+        await fallbackPlayer.seekTo(safePos / 1000);
       } catch (e) {
         console.warn('Seek error', e);
       }
     }
-    mockState = { ...mockState, positionMs };
+    mockState = { ...mockState, positionMs: safePos };
     listeners.forEach((cb) => cb(mockState));
   }
 }
 
 export async function skipNext(): Promise<void> {
   if (VibeAudioNative?.skipNext) {
-    VibeAudioNative.skipNext();
+    try {
+      VibeAudioNative.skipNext();
+    } catch (e) {
+      console.warn('Native skipNext error', e);
+    }
   } else {
     trackEndedListeners.forEach((cb) => cb({ videoId: mockState.currentTrack?.videoId || '' }));
   }
@@ -340,44 +401,68 @@ export async function skipNext(): Promise<void> {
 
 export async function skipPrevious(): Promise<void> {
   if (VibeAudioNative?.skipPrevious) {
-    VibeAudioNative.skipPrevious();
+    try {
+      VibeAudioNative.skipPrevious();
+    } catch (e) {
+      console.warn('Native skipPrevious error', e);
+    }
   }
 }
 
 export async function setLoopMode(enabled: boolean): Promise<void> {
   if (VibeAudioNative?.setLoopMode) {
-    VibeAudioNative.setLoopMode(enabled);
+    try {
+      VibeAudioNative.setLoopMode(Boolean(enabled));
+    } catch (e) {
+      console.warn('Native setLoopMode error', e);
+    }
   } else {
     if (fallbackPlayer) {
-      fallbackPlayer.loop = enabled;
+      fallbackPlayer.loop = Boolean(enabled);
     }
-    mockState = { ...mockState, loopMode: enabled };
+    mockState = { ...mockState, loopMode: Boolean(enabled) };
     listeners.forEach((cb) => cb(mockState));
   }
 }
 
 export async function setKeepPlayingOnClose(enabled: boolean): Promise<void> {
   if (VibeAudioNative?.setKeepPlayingOnClose) {
-    VibeAudioNative.setKeepPlayingOnClose(enabled);
+    try {
+      VibeAudioNative.setKeepPlayingOnClose(Boolean(enabled));
+    } catch (e) {
+      console.warn('Native setKeepPlayingOnClose error', e);
+    }
   }
 }
 
 export async function setRecommendedTrack(track: Track): Promise<void> {
+  if (!track || !track.videoId) return;
   if (VibeAudioNative?.setRecommendedTrack) {
-    VibeAudioNative.setRecommendedTrack(track);
+    try {
+      VibeAudioNative.setRecommendedTrack(sanitizeTrack(track));
+    } catch (e) {
+      console.warn('Native setRecommendedTrack error', e);
+    }
   }
 }
 
 export async function getPlaybackState(): Promise<PlaybackState> {
   if (VibeAudioNative?.getPlaybackState) {
-    return await VibeAudioNative.getPlaybackState();
+    try {
+      const raw = await VibeAudioNative.getPlaybackState();
+      return sanitizePlaybackState(raw);
+    } catch (e) {
+      console.warn('Native getPlaybackState error', e);
+    }
   }
   return mockState;
 }
 
 export function addPlaybackStateListener(listener: (state: PlaybackState) => void): Subscription {
   if (nativeEventEmitter) {
-    return nativeEventEmitter.addListener('onPlaybackStateChanged', listener);
+    return nativeEventEmitter.addListener('onPlaybackStateChanged', (raw: any) => {
+      listener(sanitizePlaybackState(raw));
+    });
   }
   listeners.add(listener);
   return {

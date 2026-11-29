@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Dimensions,
@@ -11,7 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
   useAnimatedStyle,
@@ -49,16 +49,18 @@ const AnimatedLyricLine: React.FC<{
   isActive: boolean;
   onPress: () => void;
 }> = React.memo(({ text, isActive, onPress }) => {
-  const animatedStyle = useAnimatedStyle(() => {
-    return {
-      opacity: withTiming(isActive ? 1.0 : 0.45, { duration: 250 }),
-      transform: [
-        {
-          scale: withSpring(isActive ? 1.06 : 1.0, { damping: 14, stiffness: 120 }),
-        },
-      ],
-    };
-  }, [isActive]);
+  const opacity = useSharedValue(isActive ? 1.0 : 0.45);
+  const scale = useSharedValue(isActive ? 1.06 : 1.0);
+
+  useEffect(() => {
+    opacity.value = withTiming(isActive ? 1.0 : 0.45, { duration: 250 });
+    scale.value = withSpring(isActive ? 1.06 : 1.0, { damping: 14, stiffness: 120 });
+  }, [isActive, opacity, scale]);
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    opacity: opacity.value,
+    transform: [{ scale: scale.value }],
+  }));
 
   return (
     <TouchableOpacity
@@ -104,12 +106,13 @@ export const NowPlayingSheet: React.FC = () => {
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPositionMs, setScrubPositionMs] = useState(0);
-  const [trackWidth, setTrackWidth] = useState(SCREEN_WIDTH - 48);
+  const [trackWidth, setTrackWidth] = useState(Math.max(SCREEN_WIDTH - 48, 1));
 
   const lyricsListRef = useRef<FlatList<LyricLine>>(null);
   const currentTrack = playbackState.currentTrack;
-  const currentPos = isScrubbing ? scrubPositionMs : playbackState.positionMs;
-  const duration = playbackState.durationMs > 0 ? playbackState.durationMs : 1000;
+  const safePositionMs = Number.isFinite(playbackState.positionMs) && playbackState.positionMs > 0 ? playbackState.positionMs : 0;
+  const currentPos = isScrubbing && Number.isFinite(scrubPositionMs) ? scrubPositionMs : safePositionMs;
+  const duration = Number.isFinite(playbackState.durationMs) && playbackState.durationMs > 0 ? playbackState.durationMs : 1000;
   const progressRatio = Math.min(Math.max(currentPos / duration, 0), 1);
 
   const downloaded = currentTrack ? isDownloaded(currentTrack.videoId) : false;
@@ -164,7 +167,13 @@ export const NowPlayingSheet: React.FC = () => {
 
   // Auto-scroll lyrics view to keep current active line in focus
   useEffect(() => {
-    if (isLyricsVisible && activeLyricIndex >= 0 && lyricsListRef.current) {
+    if (
+      isLyricsVisible &&
+      lyrics?.synced &&
+      activeLyricIndex >= 0 &&
+      activeLyricIndex < lyrics.synced.length &&
+      lyricsListRef.current
+    ) {
       try {
         lyricsListRef.current.scrollToIndex({
           index: activeLyricIndex,
@@ -173,24 +182,32 @@ export const NowPlayingSheet: React.FC = () => {
         });
       } catch {}
     }
-  }, [activeLyricIndex, isLyricsVisible]);
+  }, [activeLyricIndex, isLyricsVisible, lyrics?.synced]);
 
   const formatTime = (ms: number) => {
-    const totalSec = Math.floor(ms / 1000);
+    const safeMs = Number.isFinite(ms) && ms > 0 ? ms : 0;
+    const totalSec = Math.floor(safeMs / 1000);
     const m = Math.floor(totalSec / 60);
     const s = Math.floor(totalSec % 60);
     return `${m < 10 ? '0' : ''}${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const closeSheet = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+  const closeSheet = useCallback(() => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setIsNowPlayingExpanded(false);
-  };
+  }, [setIsNowPlayingExpanded]);
 
   const sheetTranslateY = useSharedValue(0);
 
+  useEffect(() => {
+    if (isNowPlayingExpanded) {
+      sheetTranslateY.value = 0;
+    }
+  }, [isNowPlayingExpanded, sheetTranslateY]);
+
   // Dedicated dismiss gesture attached ONLY to the header/drag area
   const dismissGesture = Gesture.Pan()
+    .activeOffsetY([10, 9999])
     .onUpdate((event) => {
       if (event.translationY > 0) {
         sheetTranslateY.value = event.translationY;
@@ -198,9 +215,11 @@ export const NowPlayingSheet: React.FC = () => {
     })
     .onEnd((event) => {
       if (event.translationY > 80 || event.velocityY > 500) {
+        sheetTranslateY.value = 0;
         runOnJS(closeSheet)();
+      } else {
+        sheetTranslateY.value = withSpring(0);
       }
-      sheetTranslateY.value = withSpring(0);
     });
 
   const sheetAnimatedStyle = useAnimatedStyle(() => ({
@@ -215,18 +234,21 @@ export const NowPlayingSheet: React.FC = () => {
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: (evt) => {
           setIsScrubbing(true);
-          const x = evt.nativeEvent.locationX;
-          const ratio = Math.max(0, Math.min(x / trackWidth, 1));
+          const safeWidth = trackWidth > 0 ? trackWidth : 1;
+          const x = evt.nativeEvent.locationX || 0;
+          const ratio = Math.max(0, Math.min(x / safeWidth, 1));
           setScrubPositionMs(ratio * duration);
         },
         onPanResponderMove: (evt) => {
-          const x = evt.nativeEvent.locationX;
-          const ratio = Math.max(0, Math.min(x / trackWidth, 1));
+          const safeWidth = trackWidth > 0 ? trackWidth : 1;
+          const x = evt.nativeEvent.locationX || 0;
+          const ratio = Math.max(0, Math.min(x / safeWidth, 1));
           setScrubPositionMs(ratio * duration);
         },
         onPanResponderRelease: async (evt) => {
-          const x = evt.nativeEvent.locationX;
-          const ratio = Math.max(0, Math.min(x / trackWidth, 1));
+          const safeWidth = trackWidth > 0 ? trackWidth : 1;
+          const x = evt.nativeEvent.locationX || 0;
+          const ratio = Math.max(0, Math.min(x / safeWidth, 1));
           const targetMs = ratio * duration;
           await seekTo(targetMs);
           setIsScrubbing(false);
@@ -240,7 +262,7 @@ export const NowPlayingSheet: React.FC = () => {
 
   const handleDownloadToggle = async () => {
     if (!currentTrack) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 
     if (downloaded) {
       await removeDownload(currentTrack.videoId);
@@ -258,7 +280,7 @@ export const NowPlayingSheet: React.FC = () => {
       transparent={false}
       onRequestClose={closeSheet}
     >
-      <View style={styles.canvas}>
+      <GestureHandlerRootView style={styles.canvas}>
         <Animated.View
           style={[
             styles.content,
@@ -386,7 +408,10 @@ export const NowPlayingSheet: React.FC = () => {
           <View style={styles.scrubberContainer}>
             <View
               style={styles.scrubberTrackHit}
-              onLayout={(e) => setTrackWidth(e.nativeEvent.layout.width)}
+              onLayout={(e) => {
+                const w = e.nativeEvent.layout.width;
+                if (w > 0) setTrackWidth(w);
+              }}
               {...panResponder.panHandlers}
             >
               <View style={styles.scrubberTrack}>
@@ -532,7 +557,7 @@ export const NowPlayingSheet: React.FC = () => {
           onClose={() => setIsAddToPlaylistVisible(false)}
           track={currentTrack}
         />
-      </View>
+      </GestureHandlerRootView>
     </Modal>
   );
 };

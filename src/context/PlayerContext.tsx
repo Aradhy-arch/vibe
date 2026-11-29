@@ -54,6 +54,7 @@ interface PlayerContextType {
   skipPrevious: () => Promise<void>;
   toggleLoop: () => Promise<void>;
   addToQueue: (track: Track) => void;
+  addMultipleToQueue: (tracks: Track[]) => void;
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
@@ -120,12 +121,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [isNowPlayingExpanded, setIsNowPlayingExpanded] = useState<boolean>(false);
   const [activeToast, setActiveToast] = useState<ToastData | null>(null);
 
-  const toastTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queueRef = useRef<Track[]>(queue);
   queueRef.current = queue;
   const playbackStateRef = useRef<PlaybackState>(playbackState);
   playbackStateRef.current = playbackState;
   const downloadedMapRef = useRef<Map<string, DownloadedTrack>>(new Map());
+  const playRequestIdRef = useRef<number>(0);
+  const skipNextRef = useRef<() => Promise<void>>(async () => {});
 
   const showToast = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current) {
@@ -229,18 +232,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   // Subscribe to native playback events
   useEffect(() => {
     const subState = VibeAudio.addPlaybackStateListener((newState) => {
+      if (!newState || typeof newState !== 'object') return;
       setPlaybackState((prev) => ({
         ...prev,
         ...newState,
+        currentTrack: newState.currentTrack ?? prev.currentTrack,
+        positionMs: Number.isFinite(newState.positionMs) ? newState.positionMs : prev.positionMs,
+        durationMs:
+          Number.isFinite(newState.durationMs) && newState.durationMs > 0
+            ? newState.durationMs
+            : prev.durationMs,
       }));
     });
 
     const subEnded = VibeAudio.addTrackEndedListener(() => {
-      skipNext();
+      if (playbackStateRef.current.loopMode) return;
+      skipNextRef.current().catch((e) => console.warn('Auto skipNext error', e));
     });
 
     const subError = VibeAudio.addPlaybackErrorListener((data) => {
-      showToast(data.message || 'Playback error occurred');
+      showToast(data?.message || 'Playback error occurred');
     });
 
     return () => {
@@ -248,93 +259,122 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       subEnded.remove();
       subError.remove();
     };
-  }, []);
+  }, [showToast]);
 
   const playTrack = useCallback(
     async (track: Track, newQueue?: Track[], index: number = 0) => {
-      const tracksToSet = newQueue && newQueue.length > 0 ? newQueue : [track];
-      const targetIndex = newQueue ? index : 0;
+      if (!track || !track.videoId) return;
+      const reqId = ++playRequestIdRef.current;
 
-      setQueue(tracksToSet);
+      try {
+        const filteredQueue =
+          newQueue && newQueue.length > 0
+            ? newQueue.filter((t) => Boolean(t && t.videoId))
+            : [track];
+        const tracksToSet = filteredQueue.length > 0 ? filteredQueue : [track];
+        const targetIndex = newQueue
+          ? Math.max(0, Math.min(index, tracksToSet.length - 1))
+          : 0;
 
-      // Check if this track is downloaded locally for instant offline playback
-      const downloaded = downloadedMapRef.current.get(track.videoId);
-      let streamUrl = track.streamUrl;
-      let artworkUrl = track.artworkUrl;
+        setQueue(tracksToSet);
 
-      if (downloaded && downloaded.localUri) {
-        try {
-          const fileInfo = await FileSystem.getInfoAsync(downloaded.localUri);
-          if (fileInfo.exists) {
-            streamUrl = downloaded.localUri;
-            if (downloaded.localArtworkUri) {
-              const artInfo = await FileSystem.getInfoAsync(downloaded.localArtworkUri);
-              if (artInfo.exists) {
-                artworkUrl = downloaded.localArtworkUri;
+        // Check if this track is downloaded locally for instant offline playback
+        const downloaded = downloadedMapRef.current.get(track.videoId);
+        let streamUrl = track.streamUrl;
+        let artworkUrl = track.artworkUrl;
+
+        if (downloaded && downloaded.localUri) {
+          try {
+            const fileInfo = await FileSystem.getInfoAsync(downloaded.localUri);
+            if (fileInfo.exists) {
+              streamUrl = downloaded.localUri;
+              if (downloaded.localArtworkUri) {
+                const artInfo = await FileSystem.getInfoAsync(downloaded.localArtworkUri);
+                if (artInfo.exists) {
+                  artworkUrl = downloaded.localArtworkUri;
+                }
               }
             }
+          } catch (e) {
+            console.warn('Error checking offline file info', e);
           }
-        } catch (e) {
-          console.warn('Error checking offline file info', e);
+        } else if (
+          !streamUrl ||
+          streamUrl.includes('localhost') ||
+          streamUrl.includes('127.0.0.1') ||
+          streamUrl.includes('192.168.')
+        ) {
+          const queryTerm = `${track.artist || ''} - ${track.title || ''}`;
+          streamUrl = (await resolveStream(track.videoId, queryTerm)) || undefined;
         }
-      } else if (
-        !streamUrl ||
-        streamUrl.includes('localhost') ||
-        streamUrl.includes('127.0.0.1') ||
-        streamUrl.includes('192.168.')
-      ) {
-        const queryTerm = `${track.artist} - ${track.title}`;
-        streamUrl = (await resolveStream(track.videoId, queryTerm)) || undefined;
+
+        // Abort if user tapped another song while stream resolution was in flight
+        if (reqId !== playRequestIdRef.current) return;
+
+        const preparedTrack: Track = { ...track, streamUrl, artworkUrl };
+        const updatedQueue = [...tracksToSet];
+        updatedQueue[targetIndex] = preparedTrack;
+        setQueue(updatedQueue);
+
+        // Update native queue and play
+        if (updatedQueue.length > 1) {
+          await VibeAudio.setQueue(updatedQueue, targetIndex);
+        } else {
+          await VibeAudio.playTrack(preparedTrack);
+        }
+
+        setPlaybackState((prev) => ({
+          ...prev,
+          isPlaying: true,
+          currentTrack: preparedTrack,
+          queueIndex: targetIndex,
+          positionMs: 0,
+          durationMs: (preparedTrack.durationSec || 180) * 1000,
+        }));
+
+        // Record in recent tracks SQLite table
+        await dbRecordRecentTrack(track);
+        await refreshRecents();
+      } catch (e: any) {
+        console.warn('playTrack failed:', e);
+        showToast(e?.message || 'Unable to play track');
       }
-
-      const preparedTrack: Track = { ...track, streamUrl, artworkUrl };
-      const updatedQueue = [...tracksToSet];
-      updatedQueue[targetIndex] = preparedTrack;
-      setQueue(updatedQueue);
-
-      // Update native queue and play
-      if (updatedQueue.length > 1) {
-        await VibeAudio.setQueue(updatedQueue, targetIndex);
-      } else {
-        await VibeAudio.playTrack(preparedTrack);
-      }
-
-      setPlaybackState((prev) => ({
-        ...prev,
-        isPlaying: true,
-        currentTrack: preparedTrack,
-        queueIndex: targetIndex,
-        positionMs: 0,
-        durationMs: (preparedTrack.durationSec || 180) * 1000,
-      }));
-
-      // Record in recent tracks SQLite table
-      await dbRecordRecentTrack(track);
-      await refreshRecents();
     },
-    [refreshRecents]
+    [refreshRecents, showToast]
   );
 
   const togglePlayPause = useCallback(async () => {
-    if (playbackState.isPlaying) {
-      await VibeAudio.pause();
-      setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
-    } else {
-      await VibeAudio.play();
-      setPlaybackState((prev) => ({ ...prev, isPlaying: true }));
+    try {
+      if (playbackState.isPlaying) {
+        await VibeAudio.pause();
+        setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
+      } else {
+        await VibeAudio.play();
+        setPlaybackState((prev) => ({ ...prev, isPlaying: true }));
+      }
+    } catch (e) {
+      console.warn('togglePlayPause failed:', e);
     }
   }, [playbackState.isPlaying]);
 
   const seekTo = useCallback(async (positionMs: number) => {
-    await VibeAudio.seekTo(positionMs);
-    setPlaybackState((prev) => ({ ...prev, positionMs }));
+    const safePos = Number.isFinite(positionMs) && positionMs >= 0 ? positionMs : 0;
+    try {
+      await VibeAudio.seekTo(safePos);
+      setPlaybackState((prev) => ({ ...prev, positionMs: safePos }));
+    } catch (e) {
+      console.warn('seekTo failed:', e);
+    }
   }, []);
 
   const quickSeek = useCallback(
     async (direction: 'forward' | 'backward') => {
-      const stepMs = settings.seekStep * 1000;
-      const currentPos = playbackState.positionMs;
-      const maxDur = playbackState.durationMs || 10000;
+      const stepMs = (settings.seekStep || 5) * 1000;
+      const currentPos = Number.isFinite(playbackState.positionMs) ? playbackState.positionMs : 0;
+      const maxDur =
+        Number.isFinite(playbackState.durationMs) && playbackState.durationMs > 0
+          ? playbackState.durationMs
+          : 10000;
       const targetPos =
         direction === 'forward'
           ? Math.min(currentPos + stepMs, maxDur)
@@ -358,8 +398,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (curState.queueIndex + 1 < curQueue.length) {
         const nextIdx = curState.queueIndex + 1;
         const nextTrack = curQueue[nextIdx];
-        await playTrack(nextTrack, curQueue, nextIdx);
-        return;
+        if (nextTrack) {
+          await playTrack(nextTrack, curQueue, nextIdx);
+          return;
+        }
       }
 
       // 2. If loop mode is enabled, loop back to the first song in queue
@@ -395,48 +437,79 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, [playTrack]);
 
+  skipNextRef.current = skipNext;
+
   const clearRecentTracks = useCallback(async () => {
     await dbClearRecentTracks();
     await refreshRecents();
   }, [refreshRecents]);
 
   const skipPrevious = useCallback(async () => {
-    if (playbackState.positionMs > 3000) {
-      await seekTo(0);
-      return;
-    }
-    if (playbackState.queueIndex > 0) {
-      const prevIdx = playbackState.queueIndex - 1;
-      const prevTrack = queue[prevIdx];
-      await playTrack(prevTrack, queue, prevIdx);
-    } else {
-      await seekTo(0);
+    try {
+      if (playbackState.positionMs > 3000) {
+        await seekTo(0);
+        return;
+      }
+      if (playbackState.queueIndex > 0 && queue[playbackState.queueIndex - 1]) {
+        const prevIdx = playbackState.queueIndex - 1;
+        const prevTrack = queue[prevIdx];
+        await playTrack(prevTrack, queue, prevIdx);
+      } else {
+        await seekTo(0);
+      }
+    } catch (e) {
+      console.warn('skipPrevious failed:', e);
     }
   }, [playbackState.positionMs, playbackState.queueIndex, queue, playTrack, seekTo]);
 
   const toggleLoop = useCallback(async () => {
-    const nextLoop = !playbackState.loopMode;
-    await VibeAudio.setLoopMode(nextLoop);
-    await dbUpdateSetting('loopEnabled', nextLoop);
-    setPlaybackState((prev) => ({ ...prev, loopMode: nextLoop }));
-    setSettings((prev) => ({ ...prev, loopEnabled: nextLoop }));
+    try {
+      const nextLoop = !playbackState.loopMode;
+      await VibeAudio.setLoopMode(nextLoop);
+      await dbUpdateSetting('loopEnabled', nextLoop);
+      setPlaybackState((prev) => ({ ...prev, loopMode: nextLoop }));
+      setSettings((prev) => ({ ...prev, loopEnabled: nextLoop }));
+    } catch (e) {
+      console.warn('toggleLoop failed:', e);
+    }
   }, [playbackState.loopMode]);
 
   const addToQueue = useCallback(
     (track: Track) => {
+      if (!track || !track.videoId) return;
+      const curQueue = queueRef.current;
+      const curState = playbackStateRef.current;
+      if (!curState.currentTrack || curQueue.length === 0) {
+        playTrack(track, [track], 0);
+        return;
+      }
+      const curIdx = Math.max(0, Math.min(curState.queueIndex, curQueue.length - 1));
+      // Insert right after the currently playing song so it plays next!
       setQueue((prev) => {
-        const curIdx = playbackStateRef.current.queueIndex;
-        if (!playbackStateRef.current.currentTrack || prev.length === 0) {
-          playTrack(track, [track], 0);
-          return [track];
-        }
-        // Insert right after the currently playing song so it plays next!
-        const nextQueue = [
-          ...prev.slice(0, curIdx + 1),
-          track,
-          ...prev.slice(curIdx + 1),
-        ];
-        return nextQueue;
+        const idx = Math.max(0, Math.min(curIdx, prev.length - 1));
+        return [...prev.slice(0, idx + 1), track, ...prev.slice(idx + 1)];
+      });
+    },
+    [playTrack]
+  );
+
+  const addMultipleToQueue = useCallback(
+    (tracks: Track[]) => {
+      const valid = (tracks || []).filter((t) => Boolean(t && t.videoId));
+      if (valid.length === 0) return;
+
+      const curQueue = queueRef.current;
+      const curState = playbackStateRef.current;
+      if (!curState.currentTrack || curQueue.length === 0) {
+        playTrack(valid[0], valid, 0);
+        return;
+      }
+
+      setQueue((prev) => {
+        const existing = new Set(prev.map((t) => t.videoId));
+        const unique = valid.filter((t) => !existing.has(t.videoId));
+        if (unique.length === 0) return prev;
+        return [...prev, ...unique];
       });
     },
     [playTrack]
@@ -662,6 +735,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         skipPrevious,
         toggleLoop,
         addToQueue,
+        addMultipleToQueue,
         removeFromQueue,
         reorderQueue,
         clearQueue,
