@@ -20,6 +20,7 @@ import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.google.common.util.concurrent.Futures
@@ -271,7 +272,10 @@ class VibePlaybackService : MediaSessionService() {
         if (sessionActivityIntent != null) {
             sessionBuilder.setSessionActivity(sessionActivityIntent)
         }
-        mediaSession = sessionBuilder.build()
+        val builtSession = sessionBuilder.build()
+        mediaSession = builtSession
+        addSession(builtSession)
+        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {
@@ -339,6 +343,11 @@ class VibePlaybackService : MediaSessionService() {
         progressTickerJob = null
     }
 
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        super.onStartCommand(intent, flags, startId)
+        return START_STICKY
+    }
+
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
         return mediaSession
     }
@@ -348,13 +357,12 @@ class VibePlaybackService : MediaSessionService() {
         val keepPlaying = prefs.getBoolean("keep_playing_on_close", true)
 
         if (player?.isPlaying == true && keepPlaying) {
-            // Keep foreground playback alive like Spotify
+            // Keep foreground playback & media notification alive
             return
         }
 
-        // App swiped away while paused or keepPlaying disabled: pin recommendation in MPRIS
         player?.pause()
-        preparePersistentRecommendation()
+        stopSelf()
         super.onTaskRemoved(rootIntent)
     }
 

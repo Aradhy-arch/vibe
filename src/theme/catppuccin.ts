@@ -1,33 +1,46 @@
 import { TextStyle, ViewStyle } from 'react-native';
 
 export const Colors = {
-  // Canvas & Backgrounds
-  canvas: '#1E1E2E', // Deep Velvet Slate
-  surface: '#2A2B3C', // Elevated Card Surface
-  surfacePill: '#313244', // Floating Pill Surface
-  surfaceOverlay: 'rgba(30, 30, 46, 0.88)', // Frosted overlay
+  // Canvas & Surfaces (Catppuccin Mocha Evolved — Rich Deep Depth)
+  canvas: '#11111B', // Deep Crust Canvas
+  canvasAlt: '#181825', // Mantle Surface
+  surface: '#1E1E2E', // Base Card Surface
+  surfaceElevated: '#26273A', // Interactive Elevated Tile
+  surfacePill: '#313244', // Floating Pill & Chip Surface
+  surfaceGlass: 'rgba(20, 20, 32, 0.94)', // Frosted Dock & Bar
+  surfaceOverlay: 'rgba(17, 17, 27, 0.88)',
 
   // Hairline Borders
-  border: '#45475A', // Crisp 1px hairline border
-  borderSubtle: '#36384A',
+  border: 'rgba(205, 214, 244, 0.10)',
+  borderSubtle: 'rgba(205, 214, 244, 0.06)',
+  borderAccent: 'rgba(203, 166, 247, 0.28)',
 
-  // Primary Accent
-  mauve: '#CBA6F7', // Mauve: Active playback, scrubbers, switches, primary actions
-  mauveGlow: 'rgba(203, 166, 247, 0.25)',
-
-  // Secondary Accents
-  peach: '#FAB387', // Warm highlights, undo toasts
-  sapphire: '#89B4FA', // Metadata badges
-  green: '#A6E3A1', // Active states, confirmations
-  red: '#F38BA8', // Destructive actions
+  // Primary & Vibrant Accents
+  mauve: '#CBA6F7',
+  mauveGlow: 'rgba(203, 166, 247, 0.22)',
+  lavender: '#B4BEFE',
+  pink: '#F5C2E7',
+  peach: '#FAB387',
+  sapphire: '#89B4FA',
+  teal: '#94E2D5',
+  green: '#A6E3A1',
+  yellow: '#F9E2AF',
+  red: '#F38BA8',
 
   // Typography
-  textPrimary: '#CDD6F4', // High contrast title & body
-  textSecondary: '#A6ADC8', // Artist, secondary labels
-  textMuted: '#6C7086', // Placeholders, timestamps, borders
+  textPrimary: '#CDD6F4',
+  textSecondary: '#A6ADC8',
+  textMuted: '#6C7086',
 };
 
 export const Typography = {
+  heroTitle: {
+    color: Colors.textPrimary,
+    fontSize: 26,
+    fontWeight: '800' as const,
+    letterSpacing: -0.7,
+  } satisfies TextStyle,
+
   titleLarge: {
     color: Colors.textPrimary,
     fontSize: 22,
@@ -54,7 +67,6 @@ export const Typography = {
     fontWeight: '400' as const,
   } satisfies TextStyle,
 
-  // Tabular figures for timestamps (prevents digit-jitter during playback)
   timestamp: {
     color: Colors.textSecondary,
     fontSize: 12,

@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   interpolate,
@@ -16,13 +17,14 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { ListPlus, Music, Trash2 } from 'lucide-react-native';
+import { ListPlus, Music, Play, Trash2 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.35;
+const CARD_WIDTH = SCREEN_WIDTH - 36;
+const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.34;
 
 interface SwipeableRecommendCardProps {
   track: Track;
@@ -93,31 +95,28 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
     .failOffsetY([-15, 15])
     .onUpdate((event) => {
       translateX.value = event.translationX;
-      translateY.value = event.translationY * 0.25;
+      translateY.value = event.translationY * 0.2;
     })
     .onEnd(() => {
       if (translateX.value < -SWIPE_THRESHOLD) {
-        // Fling off to the left (Dismiss)
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Light);
-        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 250 }, (finished) => {
+        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 240 }, (finished) => {
           'worklet';
           if (finished) {
             runOnJS(handleDismiss)();
           }
         });
       } else if (translateX.value > SWIPE_THRESHOLD) {
-        // Fling off to the right (Quick Queue / Save)
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Medium);
-        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 250 }, (finished) => {
+        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 240 }, (finished) => {
           'worklet';
           if (finished) {
             runOnJS(handleQueue)();
           }
         });
       } else {
-        // Spring back to center
-        translateX.value = withSpring(0, { damping: 15 });
-        translateY.value = withSpring(0, { damping: 15 });
+        translateX.value = withSpring(0, { damping: 16 });
+        translateY.value = withSpring(0, { damping: 16 });
       }
     });
 
@@ -125,7 +124,7 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
     const rotate = interpolate(
       translateX.value,
       [-SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2],
-      [-12, 0, 12]
+      [-10, 0, 10]
     );
 
     return {
@@ -137,33 +136,28 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
     };
   });
 
-  const rightOverlayStyle = useAnimatedStyle(() => {
-    const opacity = interpolate(translateX.value, [20, SWIPE_THRESHOLD], [0, 0.9]);
-    return { opacity };
-  });
+  const rightOverlayStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [20, SWIPE_THRESHOLD], [0, 0.92]),
+  }));
 
-  const leftOverlayStyle = useAnimatedStyle(() => {
-    const opacity = interpolate(translateX.value, [-SWIPE_THRESHOLD, -20], [0.9, 0]);
-    return { opacity };
-  });
+  const leftOverlayStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(translateX.value, [-SWIPE_THRESHOLD, -20], [0.92, 0]),
+  }));
 
   return (
     <GestureDetector gesture={panGesture}>
       <Animated.View style={[styles.cardContainer, cardAnimatedStyle]}>
         <TouchableOpacity
-          activeOpacity={0.92}
+          activeOpacity={0.94}
           onPress={() => onTap(track)}
           style={styles.innerCard}
         >
-          {/* Cover Art */}
           <View style={styles.imageWrapper}>
-            {/* Guaranteed Base Layer: Always present vinyl icon */}
             <View style={[StyleSheet.absoluteFill, styles.artworkFallback]}>
-              <Music size={58} color={Colors.mauve} />
+              <Music size={62} color={Colors.mauve} />
             </View>
 
-            {/* Image Layer on top - fades in ONLY when loaded */}
-            {normalizedArt && !imgError && (
+            {normalizedArt.length > 0 && !imgError && (
               <Image
                 source={{ uri: normalizedArt }}
                 style={[StyleSheet.absoluteFill, { opacity: isImgLoaded ? 1 : 0 }]}
@@ -179,32 +173,28 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
               />
             )}
 
-            {/* Quick Queue Glow / Overlay Indicator (Swiping Right) */}
-            <Animated.View style={[styles.swipeOverlay, styles.queueOverlay, rightOverlayStyle]}>
-              <View style={styles.overlayPill}>
-                <ListPlus size={22} color={Colors.mauve} />
-                <Text style={styles.queueOverlayText}>ADD TO QUEUE</Text>
-              </View>
-            </Animated.View>
+            {/* Editorial Gradient Overlay on Artwork Bottom */}
+            <LinearGradient
+              colors={['transparent', 'rgba(17, 17, 27, 0.45)', 'rgba(17, 17, 27, 0.95)']}
+              locations={[0.38, 0.72, 1]}
+              style={StyleSheet.absoluteFill}
+            />
 
-            {/* Dismiss Glow / Overlay Indicator (Swiping Left) */}
-            <Animated.View style={[styles.swipeOverlay, styles.dismissOverlay, leftOverlayStyle]}>
-              <View style={[styles.overlayPill, styles.dismissPill]}>
-                <Trash2 size={22} color={Colors.red} />
-                <Text style={styles.dismissOverlayText}>DISMISS</Text>
+            {/* Top Genre & Duration Pills */}
+            <View style={styles.topBadgeRow}>
+              <View style={styles.genrePill}>
+                <Text style={styles.genrePillText}>
+                  {track.genre || (track.isExploratory ? 'Explore' : 'Picked for you')}
+                </Text>
               </View>
-            </Animated.View>
-
-            {/* Duration Badge */}
-            <View style={styles.durationBadge}>
-              <Text style={styles.durationText}>{formatDuration(track.durationSec)}</Text>
+              <View style={styles.durationBadge}>
+                <Text style={styles.durationText}>{formatDuration(track.durationSec)}</Text>
+              </View>
             </View>
-          </View>
 
-          {/* Metadata Section - Translucent & Frosted Glass with Opaque Logo */}
-          <View style={styles.metadataContainer}>
-            <View style={styles.metadataRow}>
-              <View style={styles.metadataTextGroup}>
+            {/* Track Info Layered Inside Card Bottom */}
+            <View style={styles.overlayMeta}>
+              <View style={styles.metaTextGroup}>
                 <Text style={styles.title} numberOfLines={1}>
                   {track.title}
                 </Text>
@@ -212,11 +202,26 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
                   {track.artist}
                 </Text>
               </View>
-              {/* Fully Opaque Logo / Vinyl Badge */}
-              <View style={styles.opaqueLogoBadge}>
-                <Music size={18} color={Colors.mauve} />
+
+              <View style={styles.playCircle}>
+                <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
               </View>
             </View>
+
+            {/* Swipe Overlays */}
+            <Animated.View style={[styles.swipeOverlay, styles.queueOverlay, rightOverlayStyle]}>
+              <View style={styles.overlayPill}>
+                <ListPlus size={20} color={Colors.mauve} />
+                <Text style={styles.queueOverlayText}>ADD TO QUEUE</Text>
+              </View>
+            </Animated.View>
+
+            <Animated.View style={[styles.swipeOverlay, styles.dismissOverlay, leftOverlayStyle]}>
+              <View style={[styles.overlayPill, styles.dismissPill]}>
+                <Trash2 size={20} color={Colors.red} />
+                <Text style={styles.dismissOverlayText}>SKIP</Text>
+              </View>
+            </Animated.View>
           </View>
         </TouchableOpacity>
       </Animated.View>
@@ -226,33 +231,93 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
 
 const styles = StyleSheet.create({
   cardContainer: {
-    width: SCREEN_WIDTH - 40,
+    width: CARD_WIDTH,
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 22,
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
-    elevation: 8,
+    shadowOffset: { width: 0, height: 10 },
+    shadowOpacity: 0.42,
+    shadowRadius: 16,
+    elevation: 10,
   },
   innerCard: {
     width: '100%',
   },
   imageWrapper: {
     width: '100%',
-    aspectRatio: 1,
+    height: Math.min(CARD_WIDTH * 0.92, 330),
     backgroundColor: Colors.surfacePill,
     position: 'relative',
-    overflow: 'hidden',
-  },
-  artwork: {
-    width: '100%',
-    height: '100%',
+    justifyContent: 'space-between',
   },
   artworkFallback: {
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#1E1B2E',
+  },
+  topBadgeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 14,
+  },
+  genrePill: {
+    backgroundColor: 'rgba(17, 17, 27, 0.72)',
+    borderColor: Colors.borderAccent,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+  },
+  genrePillText: {
+    color: Colors.mauve,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  durationBadge: {
+    backgroundColor: 'rgba(17, 17, 27, 0.72)',
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 4,
+    paddingHorizontal: 9,
+  },
+  durationText: {
+    ...Typography.timestamp,
+    fontSize: 11,
+    color: Colors.textPrimary,
+  },
+  overlayMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingBottom: 16,
+    gap: 12,
+  },
+  metaTextGroup: {
+    flex: 1,
+  },
+  title: {
+    color: '#FFFFFF',
+    fontSize: 19,
+    fontWeight: '800',
+    letterSpacing: -0.4,
+  },
+  artist: {
+    color: Colors.textSecondary,
+    fontSize: 13.5,
+    fontWeight: '500',
+    marginTop: 2,
+  },
+  playCircle: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: Colors.mauve,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -262,10 +327,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   queueOverlay: {
-    backgroundColor: 'rgba(203, 166, 247, 0.4)',
+    backgroundColor: 'rgba(203, 166, 247, 0.35)',
   },
   dismissOverlay: {
-    backgroundColor: 'rgba(243, 139, 168, 0.4)',
+    backgroundColor: 'rgba(243, 139, 168, 0.35)',
   },
   overlayPill: {
     flexDirection: 'row',
@@ -274,7 +339,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.canvas,
     paddingVertical: 10,
     paddingHorizontal: 18,
-    borderRadius: 30,
+    borderRadius: 999,
     borderColor: Colors.mauve,
     borderWidth: 1.5,
   },
@@ -284,66 +349,14 @@ const styles = StyleSheet.create({
   queueOverlayText: {
     color: Colors.mauve,
     fontWeight: '800',
-    fontSize: 14,
-    letterSpacing: 0.5,
+    fontSize: 13,
+    letterSpacing: 0.4,
   },
   dismissOverlayText: {
     color: Colors.red,
     fontWeight: '800',
-    fontSize: 14,
-    letterSpacing: 0.5,
-  },
-  durationBadge: {
-    position: 'absolute',
-    bottom: 12,
-    right: 12,
-    backgroundColor: 'rgba(30, 30, 46, 0.85)',
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingVertical: 4,
-    paddingHorizontal: 8,
-  },
-  durationText: {
-    ...Typography.timestamp,
-    fontSize: 11,
-    color: Colors.textPrimary,
-  },
-  metadataContainer: {
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    backgroundColor: 'rgba(24, 24, 37, 0.72)',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(203, 166, 247, 0.16)',
-  },
-  metadataRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 12,
-  },
-  metadataTextGroup: {
-    flex: 1,
-  },
-  opaqueLogoBadge: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.canvas,
-    borderColor: 'rgba(203, 166, 247, 0.3)',
-    borderWidth: 1.5,
-    justifyContent: 'center',
-    alignItems: 'center',
-    opacity: 1,
-  },
-  title: {
-    ...Typography.titleMedium,
-    fontSize: 18,
-  },
-  artist: {
-    ...Typography.body,
-    color: Colors.textSecondary,
-    marginTop: 4,
+    fontSize: 13,
+    letterSpacing: 0.4,
   },
 });
 

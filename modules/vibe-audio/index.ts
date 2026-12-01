@@ -212,6 +212,25 @@ export async function getStreamHeaders(url: string): Promise<Record<string, stri
   return {};
 }
 
+export async function downloadAudio(
+  videoId: string,
+  query: string,
+  destPath: string
+): Promise<boolean> {
+  if (VibeAudioNative?.downloadAudio) {
+    try {
+      return Boolean(await VibeAudioNative.downloadAudio(String(videoId || ''), String(query || ''), String(destPath || '')));
+    } catch (e) {
+      console.warn('Native downloadAudio failed', e);
+    }
+  }
+  return false;
+}
+
+export function hasNativeDownloader(): boolean {
+  return Boolean(VibeAudioNative?.downloadAudio);
+}
+
 export async function getRelatedTracks(videoId: string): Promise<Track[]> {
   if (VibeAudioNative?.getRelatedTracks) {
     try {

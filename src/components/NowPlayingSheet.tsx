@@ -11,6 +11,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   runOnJS,
@@ -24,6 +25,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  ListMusic,
   ListPlus,
   Mic2,
   Pause,
@@ -33,6 +35,7 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
@@ -42,19 +45,19 @@ import { AddToPlaylistModal } from './AddToPlaylistModal';
 import { SongArtwork } from './SongArtwork';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 64, 340);
+const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 56, 336);
 
 const AnimatedLyricLine: React.FC<{
   text: string;
   isActive: boolean;
   onPress: () => void;
 }> = React.memo(({ text, isActive, onPress }) => {
-  const opacity = useSharedValue(isActive ? 1.0 : 0.45);
-  const scale = useSharedValue(isActive ? 1.06 : 1.0);
+  const opacity = useSharedValue(isActive ? 1.0 : 0.42);
+  const scale = useSharedValue(isActive ? 1.05 : 1.0);
 
   useEffect(() => {
-    opacity.value = withTiming(isActive ? 1.0 : 0.45, { duration: 250 });
-    scale.value = withSpring(isActive ? 1.06 : 1.0, { damping: 14, stiffness: 120 });
+    opacity.value = withTiming(isActive ? 1.0 : 0.42, { duration: 240 });
+    scale.value = withSpring(isActive ? 1.05 : 1.0, { damping: 14, stiffness: 120 });
   }, [isActive, opacity, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -85,9 +88,11 @@ export const NowPlayingSheet: React.FC = () => {
   const insets = useSafeAreaInsets();
   const {
     playbackState,
+    queue,
     settings,
     isNowPlayingExpanded,
     setIsNowPlayingExpanded,
+    playTrack,
     togglePlayPause,
     seekTo,
     quickSeek,
@@ -98,10 +103,12 @@ export const NowPlayingSheet: React.FC = () => {
     removeDownload,
     isDownloaded,
     isDownloading,
+    clearQueue,
   } = usePlayer();
 
   const [isAddToPlaylistVisible, setIsAddToPlaylistVisible] = useState(false);
   const [isLyricsVisible, setIsLyricsVisible] = useState(false);
+  const [isQueueVisible, setIsQueueVisible] = useState(false);
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -110,15 +117,24 @@ export const NowPlayingSheet: React.FC = () => {
 
   const lyricsListRef = useRef<FlatList<LyricLine>>(null);
   const currentTrack = playbackState.currentTrack;
-  const safePositionMs = Number.isFinite(playbackState.positionMs) && playbackState.positionMs > 0 ? playbackState.positionMs : 0;
-  const currentPos = isScrubbing && Number.isFinite(scrubPositionMs) ? scrubPositionMs : safePositionMs;
-  const duration = Number.isFinite(playbackState.durationMs) && playbackState.durationMs > 0 ? playbackState.durationMs : 1000;
+  const safePositionMs =
+    Number.isFinite(playbackState.positionMs) && playbackState.positionMs > 0
+      ? playbackState.positionMs
+      : 0;
+  const currentPos =
+    isScrubbing && Number.isFinite(scrubPositionMs) ? scrubPositionMs : safePositionMs;
+  const duration =
+    Number.isFinite(playbackState.durationMs) && playbackState.durationMs > 0
+      ? playbackState.durationMs
+      : 1000;
   const progressRatio = Math.min(Math.max(currentPos / duration, 0), 1);
 
   const downloaded = currentTrack ? isDownloaded(currentTrack.videoId) : false;
   const downloading = currentTrack ? isDownloading(currentTrack.videoId) : false;
+  const safeQueueIndex = Math.max(0, playbackState.queueIndex || 0);
+  const upNextTracks = queue.slice(safeQueueIndex + 1);
 
-  // Fetch lyrics when track changes or lyrics mode is opened
+  // Fetch lyrics when track changes
   useEffect(() => {
     let isCancelled = false;
     async function loadLyrics() {
@@ -151,7 +167,6 @@ export const NowPlayingSheet: React.FC = () => {
     };
   }, [currentTrack?.videoId, currentTrack?.title, currentTrack?.artist]);
 
-  // Synchronized active lyric line calculation
   const activeLyricIndex = useMemo(() => {
     if (!lyrics?.synced || lyrics.synced.length === 0) return -1;
     let idx = -1;
@@ -165,7 +180,6 @@ export const NowPlayingSheet: React.FC = () => {
     return idx;
   }, [lyrics?.synced, currentPos]);
 
-  // Auto-scroll lyrics view to keep current active line in focus
   useEffect(() => {
     if (
       isLyricsVisible &&
@@ -194,6 +208,7 @@ export const NowPlayingSheet: React.FC = () => {
 
   const closeSheet = useCallback(() => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setIsQueueVisible(false);
     setIsNowPlayingExpanded(false);
   }, [setIsNowPlayingExpanded]);
 
@@ -205,7 +220,6 @@ export const NowPlayingSheet: React.FC = () => {
     }
   }, [isNowPlayingExpanded, sheetTranslateY]);
 
-  // Dedicated dismiss gesture attached ONLY to the header/drag area
   const dismissGesture = Gesture.Pan()
     .activeOffsetY([10, 9999])
     .onUpdate((event) => {
@@ -226,7 +240,6 @@ export const NowPlayingSheet: React.FC = () => {
     transform: [{ translateY: sheetTranslateY.value }],
   }));
 
-  // Isolated touch scrubber using PanResponder
   const panResponder = useMemo(
     () =>
       PanResponder.create({
@@ -281,68 +294,116 @@ export const NowPlayingSheet: React.FC = () => {
       onRequestClose={closeSheet}
     >
       <GestureHandlerRootView style={styles.canvas}>
+        <LinearGradient
+          colors={['#2E224A', '#1B192B', Colors.canvas]}
+          locations={[0, 0.48, 1]}
+          style={StyleSheet.absoluteFill}
+        />
+
         <Animated.View
           style={[
             styles.content,
             {
-              paddingTop: Math.max(insets.top, 12) + 6,
-              paddingBottom: insets.bottom > 0 ? insets.bottom : 20,
+              paddingTop: Math.max(insets.top, 12) + 4,
+              paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 20,
             },
             sheetAnimatedStyle,
           ]}
         >
-          {/* Header with dismiss drag handle & action icons */}
+          {/* Header Drag Area */}
           <GestureDetector gesture={dismissGesture}>
             <View style={styles.header}>
               <TouchableOpacity
                 onPress={closeSheet}
-                style={styles.collapseButton}
+                style={styles.headerIconBtn}
                 hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
                 accessibilityLabel="Collapse player"
               >
-                <ChevronDown size={28} color={Colors.textPrimary} />
+                <ChevronDown size={26} color={Colors.textPrimary} />
               </TouchableOpacity>
-              <View style={styles.dragPill} />
-              <View style={styles.headerActions}>
-                {/* Lyrics Mode Toggle Button */}
-                <TouchableOpacity
-                  onPress={() => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                    setIsLyricsVisible((prev) => !prev);
-                  }}
-                  style={[
-                    styles.headerActionBtn,
-                    isLyricsVisible && styles.headerActionBtnActive,
-                  ]}
-                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                  accessibilityLabel="Toggle lyrics"
-                >
-                  <Mic2
-                    size={21}
-                    color={isLyricsVisible ? Colors.mauve : Colors.textSecondary}
-                  />
-                </TouchableOpacity>
 
-                {/* Add to Playlist Button */}
-                <TouchableOpacity
-                  onPress={() => setIsAddToPlaylistVisible(true)}
-                  style={styles.headerActionBtn}
-                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                  accessibilityLabel="Add to playlist"
-                >
-                  <ListPlus size={22} color={Colors.mauve} />
-                </TouchableOpacity>
+              <View style={styles.headerCenter}>
+                <Text style={styles.headerOverline}>PLAYING NOW</Text>
+                <Text style={styles.headerSource}>
+                  {downloaded ? 'Offline Library' : 'Studio Audio'}
+                </Text>
               </View>
+
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  setIsAddToPlaylistVisible(true);
+                }}
+                style={styles.headerIconBtn}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityLabel="Add to playlist"
+              >
+                <ListPlus size={22} color={Colors.mauve} />
+              </TouchableOpacity>
             </View>
           </GestureDetector>
 
-          {/* Center Area: Album Artwork OR Live Synchronized Lyrics Viewer */}
-          {isLyricsVisible ? (
-            <View style={styles.lyricsContainer}>
+          {/* Main Showcase: Queue / Synced Lyrics / Hero Artwork */}
+          {isQueueVisible ? (
+            <View style={styles.panelBox}>
+              <View style={styles.panelHeader}>
+                <Text style={styles.panelTitle}>Up Next ({upNextTracks.length})</Text>
+                <View style={styles.panelHeaderActions}>
+                  {upNextTracks.length > 0 && (
+                    <TouchableOpacity onPress={clearQueue} style={styles.panelChipBtn}>
+                      <Text style={styles.panelChipText}>Clear</Text>
+                    </TouchableOpacity>
+                  )}
+                  <TouchableOpacity
+                    onPress={() => setIsQueueVisible(false)}
+                    style={styles.panelCloseBtn}
+                  >
+                    <X size={18} color={Colors.textSecondary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+              {upNextTracks.length === 0 ? (
+                <View style={styles.lyricsLoadingCenter}>
+                  <ListMusic size={34} color={Colors.textMuted} />
+                  <Text style={styles.noLyricsTitle}>Queue is empty</Text>
+                  <Text style={styles.noLyricsSubtitle}>
+                    Swipe right on discovery cards or tap + on any track to queue next.
+                  </Text>
+                </View>
+              ) : (
+                <FlatList
+                  data={upNextTracks}
+                  keyExtractor={(item, i) => `${item.videoId}_${i}`}
+                  showsVerticalScrollIndicator={false}
+                  renderItem={({ item, index }) => {
+                    const actualIdx = safeQueueIndex + 1 + index;
+                    return (
+                      <TouchableOpacity
+                        style={styles.queueRow}
+                        onPress={() => playTrack(item, queue, actualIdx)}
+                        activeOpacity={0.75}
+                      >
+                        <SongArtwork uri={item.artworkUrl} size={42} borderRadius={8} />
+                        <View style={styles.queueMeta}>
+                          <Text style={styles.queueTitle} numberOfLines={1}>
+                            {item.title}
+                          </Text>
+                          <Text style={styles.queueArtist} numberOfLines={1}>
+                            {item.artist}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  }}
+                />
+              )}
+            </View>
+          ) : isLyricsVisible ? (
+            <View style={styles.panelBox}>
               {isLoadingLyrics ? (
                 <View style={styles.lyricsLoadingCenter}>
                   <ActivityIndicator size="large" color={Colors.mauve} />
-                  <Text style={styles.lyricsLoadingText}>Loading lyrics...</Text>
+                  <Text style={styles.lyricsLoadingText}>Fetching synced lyrics...</Text>
                 </View>
               ) : lyrics?.synced && lyrics.synced.length > 0 ? (
                 <FlatList
@@ -357,7 +418,7 @@ export const NowPlayingSheet: React.FC = () => {
                       text={item.text}
                       isActive={index === activeLyricIndex}
                       onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                         seekTo(item.timeMs);
                       }}
                     />
@@ -376,35 +437,56 @@ export const NowPlayingSheet: React.FC = () => {
                   <Mic2 size={36} color={Colors.textMuted} />
                   <Text style={styles.noLyricsTitle}>No Lyrics Found</Text>
                   <Text style={styles.noLyricsSubtitle}>
-                    Lyrics for "{currentTrack.title}" are not yet cataloged.
+                    Lyrics for "{currentTrack.title}" are not cataloged yet.
                   </Text>
                 </View>
               )}
             </View>
           ) : (
-            /* High-Resolution 1:1 Album Artwork with Ambient Glow */
             <View style={styles.artworkContainer}>
               <View style={styles.ambientGlow} />
               <SongArtwork
                 uri={currentTrack.artworkUrl}
                 size={ARTWORK_SIZE}
-                borderRadius={24}
-                iconSize={72}
+                borderRadius={20}
+                iconSize={76}
               />
             </View>
           )}
 
-          {/* Track Title & Clean Artist */}
-          <View style={styles.infoSection}>
-            <Text style={styles.trackTitle} numberOfLines={2}>
-              {currentTrack.title}
-            </Text>
-            <Text style={styles.trackArtist} numberOfLines={1}>
-              {currentTrack.artist}
-            </Text>
+          {/* Track Metadata + Download Offline Button */}
+          <View style={styles.infoRow}>
+            <View style={styles.infoTextWrap}>
+              <Text style={styles.trackTitle} numberOfLines={1}>
+                {currentTrack.title}
+              </Text>
+              <Text style={styles.trackArtist} numberOfLines={1}>
+                {currentTrack.artist}
+              </Text>
+            </View>
+
+            <TouchableOpacity
+              onPress={handleDownloadToggle}
+              style={[
+                styles.downloadCircle,
+                downloaded && styles.downloadCircleActive,
+              ]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={
+                downloaded ? 'Remove offline download' : 'Download for offline listening'
+              }
+            >
+              {downloading ? (
+                <ActivityIndicator size="small" color={Colors.mauve} />
+              ) : downloaded ? (
+                <Check size={20} color={Colors.green} strokeWidth={2.5} />
+              ) : (
+                <Download size={20} color={Colors.textSecondary} />
+              )}
+            </TouchableOpacity>
           </View>
 
-          {/* Scrubbable Mauve Progress Bar & Tabular Timestamps */}
+          {/* Interactive Scrubber */}
           <View style={styles.scrubberContainer}>
             <View
               style={styles.scrubberTrackHit}
@@ -435,123 +517,123 @@ export const NowPlayingSheet: React.FC = () => {
             </View>
           </View>
 
-          {/* Auxiliary Controls Row: Quick-Seeks on the Left, Loop & Download on the Right */}
-          <View style={styles.auxControlsRow}>
-            <View style={styles.quickSeekGroup}>
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  quickSeek('backward');
-                }}
-                style={styles.seekPill}
-              >
-                <RotateCcw size={15} color={Colors.textSecondary} />
-                <Text style={styles.seekPillText}>-{settings.seekStep}s</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  quickSeek('forward');
-                }}
-                style={styles.seekPill}
-              >
-                <RotateCw size={15} color={Colors.textSecondary} />
-                <Text style={styles.seekPillText}>+{settings.seekStep}s</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Loop button on the right side and Download button at the right */}
-            <View style={styles.rightActionsGroup}>
-              {/* Loop Toggle on Right Side */}
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                  toggleLoop();
-                }}
-                style={[
-                  styles.utilityButton,
-                  playbackState.loopMode && styles.utilityButtonActive,
-                ]}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityLabel="Toggle loop mode"
-              >
-                <Repeat
-                  size={20}
-                  color={playbackState.loopMode ? Colors.mauve : Colors.textMuted}
-                />
-              </TouchableOpacity>
-
-              {/* Download Offline Button at the Right */}
-              <TouchableOpacity
-                onPress={handleDownloadToggle}
-                style={[
-                  styles.utilityButton,
-                  downloaded && styles.downloadButtonActive,
-                ]}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                accessibilityLabel={
-                  downloaded ? 'Remove offline download' : 'Download for offline listening'
-                }
-              >
-                {downloading ? (
-                  <ActivityIndicator size="small" color={Colors.mauve} />
-                ) : downloaded ? (
-                  <Check size={20} color={Colors.mauve} />
-                ) : (
-                  <Download size={20} color={Colors.textMuted} />
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* Main Playback Transport Row (Skip Back, Big Play/Pause, Skip Next) */}
+          {/* Spotify-Inspired Primary Transport Controls */}
           <View style={styles.mainControlsRow}>
-            {/* Previous Track */}
             <TouchableOpacity
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                quickSeek('backward');
+              }}
+              style={styles.jumpBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel={`Rewind ${settings.seekStep} seconds`}
+            >
+              <RotateCcw size={20} color={Colors.textSecondary} />
+              <Text style={styles.jumpBtnText}>{settings.seekStep}</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 skipPrevious();
               }}
               style={styles.navButton}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               accessibilityLabel="Previous track"
             >
-              <SkipBack size={30} color={Colors.textPrimary} />
+              <SkipBack size={30} color={Colors.textPrimary} fill={Colors.textPrimary} />
             </TouchableOpacity>
 
-            {/* Play / Pause Main Button */}
             <TouchableOpacity
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                 togglePlayPause();
               }}
               style={styles.playPauseButton}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
               {playbackState.isPlaying ? (
-                <Pause size={34} color={Colors.canvas} />
+                <Pause size={32} color={Colors.canvas} fill={Colors.canvas} />
               ) : (
-                <Play size={34} color={Colors.canvas} style={{ marginLeft: 3 }} />
+                <Play size={32} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 3 }} />
               )}
             </TouchableOpacity>
 
-            {/* Next Track */}
             <TouchableOpacity
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 skipNext();
               }}
               style={styles.navButton}
               hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
               accessibilityLabel="Next track"
             >
-              <SkipForward size={30} color={Colors.textPrimary} />
+              <SkipForward size={30} color={Colors.textPrimary} fill={Colors.textPrimary} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                toggleLoop();
+              }}
+              style={styles.jumpBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Toggle repeat mode"
+            >
+              <Repeat
+                size={21}
+                color={playbackState.loopMode ? Colors.mauve : Colors.textSecondary}
+              />
+              {playbackState.loopMode && <View style={styles.activeDot} />}
+            </TouchableOpacity>
+          </View>
+
+          {/* Bottom Utility Pills: Lyrics | +Xs Forward | Queue */}
+          <View style={styles.utilityRow}>
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                setIsQueueVisible(false);
+                setIsLyricsVisible((prev) => !prev);
+              }}
+              style={[styles.utilityPill, isLyricsVisible && styles.utilityPillActive]}
+              activeOpacity={0.8}
+            >
+              <Mic2 size={15} color={isLyricsVisible ? Colors.mauve : Colors.textSecondary} />
+              <Text style={[styles.utilityPillText, isLyricsVisible && styles.utilityPillTextActive]}>
+                Lyrics
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                quickSeek('forward');
+              }}
+              style={styles.utilityPill}
+              activeOpacity={0.8}
+            >
+              <RotateCw size={15} color={Colors.textSecondary} />
+              <Text style={styles.utilityPillText}>+{settings.seekStep}s</Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                setIsLyricsVisible(false);
+                setIsQueueVisible((prev) => !prev);
+              }}
+              style={[styles.utilityPill, isQueueVisible && styles.utilityPillActive]}
+              activeOpacity={0.8}
+            >
+              <ListMusic size={15} color={isQueueVisible ? Colors.mauve : Colors.textSecondary} />
+              <Text style={[styles.utilityPillText, isQueueVisible && styles.utilityPillTextActive]}>
+                Queue ({upNextTracks.length})
+              </Text>
             </TouchableOpacity>
           </View>
         </Animated.View>
 
-        {/* Add to Playlist Modal */}
         <AddToPlaylistModal
           visible={isAddToPlaylistVisible}
           onClose={() => setIsAddToPlaylistVisible(false)}
@@ -570,36 +652,35 @@ const styles = StyleSheet.create({
   content: {
     flex: 1,
     paddingHorizontal: 24,
-    paddingTop: 16,
-    paddingBottom: 36,
     justifyContent: 'space-between',
   },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: 6,
   },
-  collapseButton: {
-    padding: 6,
-  },
-  dragPill: {
-    width: 36,
-    height: 4,
-    borderRadius: 2,
-    backgroundColor: Colors.border,
-  },
-  headerActions: {
-    flexDirection: 'row',
+  headerIconBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    justifyContent: 'center',
     alignItems: 'center',
-    gap: 8,
   },
-  headerActionBtn: {
-    padding: 6,
-    borderRadius: 16,
+  headerCenter: {
+    alignItems: 'center',
   },
-  headerActionBtnActive: {
-    backgroundColor: 'rgba(203, 166, 247, 0.18)',
+  headerOverline: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 1.4,
+    color: Colors.textSecondary,
+  },
+  headerSource: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.mauve,
+    marginTop: 1,
   },
   artworkContainer: {
     alignSelf: 'center',
@@ -608,34 +689,84 @@ const styles = StyleSheet.create({
   },
   ambientGlow: {
     position: 'absolute',
-    top: 10,
-    left: 10,
-    right: 10,
-    bottom: -10,
+    top: 14,
+    left: 16,
+    right: 16,
+    bottom: -12,
     borderRadius: 24,
     backgroundColor: Colors.mauveGlow,
     shadowColor: Colors.mauve,
-    shadowOffset: { width: 0, height: 16 },
+    shadowOffset: { width: 0, height: 18 },
     shadowOpacity: 0.45,
-    shadowRadius: 28,
+    shadowRadius: 32,
   },
-  lyricsContainer: {
+  panelBox: {
     width: ARTWORK_SIZE,
     height: ARTWORK_SIZE,
     alignSelf: 'center',
-    backgroundColor: 'rgba(30, 30, 46, 0.7)',
+    backgroundColor: 'rgba(24, 24, 37, 0.78)',
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 24,
+    borderRadius: 20,
     overflow: 'hidden',
     marginVertical: 8,
-    paddingHorizontal: 16,
+    padding: 14,
+  },
+  panelHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 10,
+  },
+  panelTitle: {
+    ...Typography.titleMedium,
+    fontSize: 15,
+  },
+  panelHeaderActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  panelChipBtn: {
+    paddingVertical: 4,
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: Colors.surfacePill,
+  },
+  panelChipText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: Colors.mauve,
+  },
+  panelCloseBtn: {
+    padding: 4,
+  },
+  queueRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+    gap: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.borderSubtle,
+  },
+  queueMeta: {
+    flex: 1,
+  },
+  queueTitle: {
+    color: Colors.textPrimary,
+    fontSize: 13.5,
+    fontWeight: '600',
+  },
+  queueArtist: {
+    color: Colors.textSecondary,
+    fontSize: 11.5,
+    marginTop: 1,
   },
   lyricsLoadingCenter: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 24,
+    padding: 20,
   },
   lyricsLoadingText: {
     ...Typography.caption,
@@ -643,14 +774,13 @@ const styles = StyleSheet.create({
     marginTop: 12,
   },
   lyricsListContent: {
-    paddingVertical: 48,
+    paddingVertical: 40,
   },
   lyricLineHit: {
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
     width: '100%',
     alignItems: 'center',
-    justifyContent: 'center',
   },
   lyricLineText: {
     ...Typography.body,
@@ -659,8 +789,6 @@ const styles = StyleSheet.create({
     color: '#6C7086',
     fontWeight: '500',
     textAlign: 'center',
-    flexShrink: 1,
-    flexWrap: 'wrap',
   },
   lyricLineActive: {
     color: Colors.mauve,
@@ -669,8 +797,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   plainLyricsContent: {
-    paddingVertical: 24,
-    paddingHorizontal: 12,
+    paddingVertical: 16,
+    paddingHorizontal: 8,
   },
   plainLyricsText: {
     ...Typography.body,
@@ -678,14 +806,12 @@ const styles = StyleSheet.create({
     fontSize: 15,
     lineHeight: 25,
     textAlign: 'center',
-    flexShrink: 1,
-    flexWrap: 'wrap',
   },
   noLyricsTitle: {
     ...Typography.titleMedium,
     color: Colors.textPrimary,
     marginTop: 12,
-    fontSize: 16,
+    fontSize: 15,
   },
   noLyricsSubtitle: {
     ...Typography.caption,
@@ -694,34 +820,52 @@ const styles = StyleSheet.create({
     marginTop: 6,
     lineHeight: 18,
   },
-  infoSection: {
+  infoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     marginTop: 6,
-    marginBottom: 10,
+    gap: 12,
+  },
+  infoTextWrap: {
+    flex: 1,
   },
   trackTitle: {
     ...Typography.titleLarge,
-    fontSize: 22,
-    lineHeight: 28,
+    fontSize: 21,
+    lineHeight: 26,
   },
   trackArtist: {
     ...Typography.body,
-    fontSize: 16,
+    fontSize: 15,
     color: Colors.textSecondary,
-    marginTop: 4,
+    marginTop: 3,
+  },
+  downloadCircle: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  downloadCircleActive: {
+    borderColor: 'rgba(166, 227, 161, 0.45)',
+    backgroundColor: 'rgba(166, 227, 161, 0.14)',
   },
   scrubberContainer: {
-    marginVertical: 4,
+    marginTop: 4,
   },
   scrubberTrackHit: {
-    paddingVertical: 14,
+    paddingVertical: 12,
     justifyContent: 'center',
   },
   scrubberTrack: {
-    height: 5,
+    height: 4.5,
     borderRadius: 2.5,
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.borderSubtle,
-    borderWidth: 1,
+    backgroundColor: 'rgba(205, 214, 244, 0.16)',
     position: 'relative',
     justifyContent: 'center',
   },
@@ -732,92 +876,92 @@ const styles = StyleSheet.create({
   },
   scrubberThumb: {
     position: 'absolute',
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: Colors.mauve,
-    marginLeft: -7,
-    borderColor: Colors.canvas,
-    borderWidth: 2,
+    width: 13,
+    height: 13,
+    borderRadius: 6.5,
+    backgroundColor: '#FFFFFF',
+    marginLeft: -6.5,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.4,
+    shadowRadius: 4,
   },
   timestampRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    marginTop: 4,
-  },
-  auxControlsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 4,
-    marginBottom: 4,
-  },
-  quickSeekGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  seekPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: 16,
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.border,
-    borderWidth: 1,
-  },
-  seekPillText: {
-    ...Typography.timestamp,
-    fontSize: 11,
-    color: Colors.textSecondary,
-  },
-  rightActionsGroup: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-  },
-  utilityButton: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  utilityButtonActive: {
-    borderColor: Colors.mauve,
-    backgroundColor: 'rgba(203, 166, 247, 0.15)',
-  },
-  downloadButtonActive: {
-    borderColor: Colors.mauve,
-    backgroundColor: 'rgba(203, 166, 247, 0.15)',
+    marginTop: 2,
   },
   mainControlsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 4,
+    marginVertical: 4,
+  },
+  jumpBtn: {
+    alignItems: 'center',
     justifyContent: 'center',
-    gap: 36,
-    marginTop: 8,
-    marginBottom: 8,
+    width: 38,
+    height: 38,
+  },
+  jumpBtnText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: Colors.textSecondary,
+    marginTop: -2,
+  },
+  activeDot: {
+    width: 4,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.mauve,
+    marginTop: 3,
   },
   navButton: {
-    padding: 10,
+    padding: 8,
   },
   playPauseButton: {
-    width: 70,
-    height: 70,
-    borderRadius: 35,
-    backgroundColor: Colors.mauve,
+    width: 68,
+    height: 68,
+    borderRadius: 34,
+    backgroundColor: '#CDD6F4',
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: Colors.mauve,
     shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 12,
+    shadowOpacity: 0.3,
+    shadowRadius: 14,
     elevation: 8,
+  },
+  utilityRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    marginTop: 2,
+  },
+  utilityPill: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 9,
+    borderRadius: 14,
+    backgroundColor: 'rgba(49, 50, 68, 0.65)',
+    borderColor: Colors.borderSubtle,
+    borderWidth: 1,
+  },
+  utilityPillActive: {
+    borderColor: Colors.borderAccent,
+    backgroundColor: 'rgba(203, 166, 247, 0.16)',
+  },
+  utilityPillText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: Colors.textSecondary,
+  },
+  utilityPillTextActive: {
+    color: Colors.mauve,
   },
 });

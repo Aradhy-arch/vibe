@@ -11,6 +11,7 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft,
   ChevronDown,
@@ -18,10 +19,10 @@ import {
   Download,
   Edit2,
   FileDown,
-  FileUp,
   ListMusic,
   MoreVertical,
   Play,
+  Plus,
   Share2,
   Shuffle,
   Trash2,
@@ -41,6 +42,7 @@ import {
   exportPlaylistAsVibe,
   pickAndParseVibePlaylist,
 } from '../services/vibePlaylistService';
+import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 interface PlaylistDetailScreenProps {
   playlist: Playlist;
@@ -53,7 +55,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 }) => {
   const insets = useSafeAreaInsets();
   const {
+    playbackState,
     playTrack,
+    addToQueue,
+    downloadTrack,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     deletePlaylist,
@@ -65,6 +70,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [trackMenuTarget, setTrackMenuTarget] = useState<{
+    track: PlaylistTrack;
+    index: number;
+  } | null>(null);
 
   const loadTracks = useCallback(async () => {
     try {
@@ -80,20 +89,20 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   }, [loadTracks]);
 
   const formatDuration = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = Math.floor(sec % 60);
+    const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+    const m = Math.floor(safeSec / 60);
+    const s = Math.floor(safeSec % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
-  const mapToTrackList = (playlistTracks: PlaylistTrack[]): Track[] => {
-    return playlistTracks.map((pt) => ({
+  const mapToTrackList = (playlistTracks: PlaylistTrack[]): Track[] =>
+    playlistTracks.map((pt) => ({
       videoId: pt.videoId,
       title: pt.title,
       artist: pt.artist,
       artworkUrl: pt.artworkUrl,
       durationSec: pt.durationSec,
     }));
-  };
 
   const handlePlayFromTrack = (index: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -104,21 +113,21 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
   const handlePlayAll = () => {
     if (tracks.length === 0) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const mapped = mapToTrackList(tracks);
     playTrack(mapped[0], mapped, 0);
   };
 
   const handleShufflePlay = () => {
     if (tracks.length === 0) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const mapped = mapToTrackList(tracks).sort(() => 0.5 - Math.random());
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const mapped = [...mapToTrackList(tracks)].sort(() => 0.5 - Math.random());
     playTrack(mapped[0], mapped, 0);
   };
 
   const handleMoveUp = async (index: number) => {
     if (index <= 0) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const newTracks = [...tracks];
     const temp = newTracks[index - 1];
     newTracks[index - 1] = newTracks[index];
@@ -129,7 +138,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
   const handleMoveDown = async (index: number) => {
     if (index >= tracks.length - 1) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     const newTracks = [...tracks];
     const temp = newTracks[index + 1];
     newTracks[index + 1] = newTracks[index];
@@ -139,7 +148,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   };
 
   const handleRemoveTrack = async (trackId: string, trackTitle: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     await removeTrackFromPlaylist(trackId);
     setTracks((prev) => prev.filter((t) => t.id !== trackId));
     showToast(`Removed "${trackTitle}"`);
@@ -148,16 +157,16 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const handleDeletePlaylist = () => {
     Alert.alert(
       'Delete Playlist',
-      `Are you sure you want to delete "${playlist.name}"?`,
+      `Are you sure you want to delete "${editedTitle}"?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Delete',
           style: 'destructive',
           onPress: async () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
             await deletePlaylist(playlist.id);
-            showToast(`Deleted "${playlist.name}"`);
+            showToast(`Deleted "${editedTitle}"`);
             onBack();
           },
         },
@@ -178,19 +187,19 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
   const handleExportVibe = async () => {
     setIsMenuOpen(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       await exportPlaylistAsVibe(editedTitle, tracks);
       showToast(`Exported "${editedTitle}.vibe"`);
     } catch (e: any) {
       console.warn('Failed to export .vibe playlist', e);
-      showToast(`Export failed: ${e.message || 'Unknown error'}`);
+      showToast(toFriendlyErrorMessage(e, 'Could not export playlist'));
     }
   };
 
   const handleImportVibe = async () => {
     setIsMenuOpen(false);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const parsed = await pickAndParseVibePlaylist();
       if (!parsed || parsed.tracks.length === 0) {
@@ -206,153 +215,300 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       showToast(`Imported ${parsed.tracks.length} tracks into "${editedTitle}"`);
     } catch (e: any) {
       console.warn('Failed to import .vibe playlist', e);
-      showToast(e.message || 'Import canceled');
+      showToast(toFriendlyErrorMessage(e, 'Import canceled'));
     }
   };
 
+  const heroArtworks = tracks
+    .map((t) => t.artworkUrl)
+    .filter((u) => typeof u === 'string' && u.trim().length > 0)
+    .slice(0, 4);
+
   return (
     <View style={styles.container}>
-      {/* Top Bar with Dynamic Safe-Area Inset */}
-      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
-        <TouchableOpacity
-          onPress={onBack}
-          style={styles.backBtn}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          accessibilityLabel="Back"
-        >
-          <ArrowLeft size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setIsMenuOpen(true);
-          }}
-          style={styles.menuBtn}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          accessibilityLabel="Playlist menu"
-        >
-          <MoreVertical size={22} color={Colors.textPrimary} />
-        </TouchableOpacity>
-      </View>
-
-      {/* Playlist Header */}
-      <View style={styles.header}>
-        {isEditingTitle ? (
-          <View style={styles.editTitleRow}>
-            <TextInput
-              style={styles.editTitleInput}
-              value={editedTitle}
-              onChangeText={setEditedTitle}
-              autoFocus
-              onBlur={handleSaveTitle}
-              onSubmitEditing={handleSaveTitle}
-            />
-          </View>
-        ) : (
-          <TouchableOpacity
-            onPress={() => setIsEditingTitle(true)}
-            style={styles.titleRow}
-            activeOpacity={0.7}
-          >
-            <Text style={styles.playlistTitle}>{editedTitle}</Text>
-            <Edit2 size={16} color={Colors.textSecondary} style={{ marginLeft: 8 }} />
-          </TouchableOpacity>
-        )}
-
-        <Text style={styles.playlistSubtitle}>
-          {tracks.length} tracks • Custom playlist
-        </Text>
-
-        {/* Action Controls */}
-        <View style={styles.actionRow}>
-          <TouchableOpacity
-            onPress={handlePlayAll}
-            style={[styles.primaryActionBtn, tracks.length === 0 && styles.btnDisabled]}
-            disabled={tracks.length === 0}
-            activeOpacity={0.8}
-          >
-            <Play size={18} color={Colors.canvas} />
-            <Text style={styles.primaryActionText}>Play All</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            onPress={handleShufflePlay}
-            style={[styles.secondaryActionBtn, tracks.length === 0 && styles.btnDisabled]}
-            disabled={tracks.length === 0}
-            activeOpacity={0.8}
-          >
-            <Shuffle size={18} color={Colors.mauve} />
-            <Text style={styles.secondaryActionText}>Shuffle</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Tracks List */}
       <FlatList
         data={tracks}
         keyExtractor={(item) => item.id}
-        contentContainerStyle={[
-          styles.listContent,
-          { paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40 },
-        ]}
-        renderItem={({ item, index }) => (
-          <View style={styles.trackRow}>
-            <TouchableOpacity
-              onPress={() => handlePlayFromTrack(index)}
-              style={styles.trackMain}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.indexNum}>{index + 1}</Text>
-              <SongArtwork uri={item.artworkUrl} size={42} borderRadius={6} />
-              <View style={styles.meta}>
-                <Text style={styles.trackTitle} numberOfLines={1}>
-                  {item.title}
-                </Text>
-                <Text style={styles.trackArtist} numberOfLines={1}>
-                  {item.artist}
-                </Text>
-              </View>
-              <Text style={styles.durationText}>{formatDuration(item.durationSec)}</Text>
-            </TouchableOpacity>
+        contentContainerStyle={{
+          paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40,
+        }}
+        ListHeaderComponent={
+          <LinearGradient
+            colors={['rgba(203, 166, 247, 0.25)', 'rgba(24, 24, 37, 0.9)', Colors.canvas]}
+            locations={[0, 0.65, 1]}
+            style={[styles.heroGradient, { paddingTop: Math.max(insets.top, 12) + 4 }]}
+          >
+            {/* Top Bar */}
+            <View style={styles.topBar}>
+              <TouchableOpacity
+                onPress={onBack}
+                style={styles.topIconBtn}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityLabel="Back"
+              >
+                <ArrowLeft size={22} color={Colors.textPrimary} />
+              </TouchableOpacity>
 
-            {/* Reorder Buttons & Remove */}
-            <View style={styles.trackActions}>
               <TouchableOpacity
-                onPress={() => handleMoveUp(index)}
-                disabled={index === 0}
-                style={[styles.orderBtn, index === 0 && styles.orderBtnDisabled]}
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  setIsMenuOpen(true);
+                }}
+                style={styles.topIconBtn}
+                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                accessibilityLabel="Playlist menu"
               >
-                <ChevronUp size={16} color={index === 0 ? Colors.borderSubtle : Colors.textSecondary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => handleMoveDown(index)}
-                disabled={index === tracks.length - 1}
-                style={[styles.orderBtn, index === tracks.length - 1 && styles.orderBtnDisabled]}
-              >
-                <ChevronDown size={16} color={index === tracks.length - 1 ? Colors.borderSubtle : Colors.textSecondary} />
-              </TouchableOpacity>
-              <TouchableOpacity
-                onPress={() => handleRemoveTrack(item.id, item.title)}
-                style={styles.removeTrackBtn}
-              >
-                <Trash2 size={16} color={Colors.red} />
+                <MoreVertical size={22} color={Colors.textPrimary} />
               </TouchableOpacity>
             </View>
-          </View>
-        )}
+
+            {/* Centered Hero Cover Mosaic */}
+            <View style={styles.heroArtContainer}>
+              {heroArtworks.length === 0 ? (
+                <View style={styles.heroPlaceholder}>
+                  <ListMusic size={54} color={Colors.textMuted} />
+                </View>
+              ) : heroArtworks.length < 4 ? (
+                <Image
+                  source={{ uri: heroArtworks[0] }}
+                  style={styles.heroSingleCover}
+                  resizeMode="cover"
+                />
+              ) : (
+                <View style={styles.heroMosaicGrid}>
+                  {heroArtworks.map((uri, i) => (
+                    <Image
+                      key={`${i}_${uri}`}
+                      source={{ uri }}
+                      style={styles.heroQuarter}
+                      resizeMode="cover"
+                    />
+                  ))}
+                </View>
+              )}
+            </View>
+
+            {/* Editable Playlist Title & Actions Row */}
+            <View style={styles.heroInfoRow}>
+              <View style={styles.heroTextCol}>
+                {isEditingTitle ? (
+                  <TextInput
+                    style={styles.editTitleInput}
+                    value={editedTitle}
+                    onChangeText={setEditedTitle}
+                    autoFocus
+                    onBlur={handleSaveTitle}
+                    onSubmitEditing={handleSaveTitle}
+                  />
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => setIsEditingTitle(true)}
+                    style={styles.titleRow}
+                    activeOpacity={0.75}
+                  >
+                    <Text style={styles.playlistTitle} numberOfLines={2}>
+                      {editedTitle}
+                    </Text>
+                    <Edit2 size={15} color={Colors.textSecondary} style={{ marginLeft: 8 }} />
+                  </TouchableOpacity>
+                )}
+
+                <Text style={styles.playlistSubtitle}>
+                  {tracks.length} {tracks.length === 1 ? 'song' : 'songs'} • Custom playlist
+                </Text>
+              </View>
+
+              <View style={styles.heroControls}>
+                <TouchableOpacity
+                  onPress={handleShufflePlay}
+                  style={[styles.shuffleBtn, tracks.length === 0 && styles.btnDisabled]}
+                  disabled={tracks.length === 0}
+                  activeOpacity={0.8}
+                >
+                  <Shuffle size={19} color={Colors.textPrimary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handlePlayAll}
+                  style={[styles.playHeroBtn, tracks.length === 0 && styles.btnDisabled]}
+                  disabled={tracks.length === 0}
+                  activeOpacity={0.85}
+                >
+                  <Play size={22} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
+                </TouchableOpacity>
+              </View>
+            </View>
+          </LinearGradient>
+        }
+        renderItem={({ item, index }) => {
+          const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
+          return (
+            <View style={styles.trackRow}>
+              <TouchableOpacity
+                onPress={() => handlePlayFromTrack(index)}
+                style={styles.trackMain}
+                activeOpacity={0.75}
+              >
+                <SongArtwork uri={item.artworkUrl} size={46} borderRadius={8} />
+                <View style={styles.meta}>
+                  <Text
+                    style={[styles.trackTitle, isCurrent && { color: Colors.mauve }]}
+                    numberOfLines={1}
+                  >
+                    {item.title}
+                  </Text>
+                  <Text style={styles.trackArtist} numberOfLines={1}>
+                    {item.artist} • {formatDuration(item.durationSec)}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  setTrackMenuTarget({ track: item, index });
+                }}
+                style={styles.trackMoreBtn}
+                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              >
+                <MoreVertical size={18} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            </View>
+          );
+        }}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <ListMusic size={48} color={Colors.textMuted} />
             <Text style={styles.emptyText}>This playlist has no songs yet.</Text>
             <Text style={styles.emptySubtext}>
-              Search for tracks or tap ... to load tracks from a .vibe file.
+              Search for tracks or tap the menu icon above to import a .vibe playlist.
             </Text>
           </View>
         }
       />
 
-      {/* 3-Dots Playlist Options Modal (Load -> Import / Export as .vibe) */}
+      {/* Per-Track Bottom Sheet Modal */}
+      {trackMenuTarget && (
+        <Modal
+          visible={!!trackMenuTarget}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setTrackMenuTarget(null)}
+        >
+          <TouchableWithoutFeedback onPress={() => setTrackMenuTarget(null)}>
+            <View style={styles.modalOverlay}>
+              <TouchableWithoutFeedback>
+                <View style={styles.menuCard}>
+                  <View style={styles.menuHeader}>
+                    <View style={{ flex: 1, marginRight: 12 }}>
+                      <Text style={styles.menuTitle} numberOfLines={1}>
+                        {trackMenuTarget.track.title}
+                      </Text>
+                      <Text style={styles.menuItemSubtitle} numberOfLines={1}>
+                        {trackMenuTarget.track.artist}
+                      </Text>
+                    </View>
+                    <TouchableOpacity onPress={() => setTrackMenuTarget(null)}>
+                      <X size={20} color={Colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+
+                  <TouchableOpacity
+                    style={styles.menuItem}
+                    onPress={() => {
+                      const t = trackMenuTarget.track;
+                      setTrackMenuTarget(null);
+                      addToQueue({
+                        videoId: t.videoId,
+                        title: t.title,
+                        artist: t.artist,
+                        artworkUrl: t.artworkUrl,
+                        durationSec: t.durationSec,
+                      });
+                      showToast(`Queued "${t.title}"`);
+                    }}
+                  >
+                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                      <Plus size={18} color={Colors.mauve} />
+                    </View>
+                    <Text style={styles.menuItemTitle}>Add to Up Next</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={styles.menuItem}
+                    onPress={() => {
+                      const t = trackMenuTarget.track;
+                      setTrackMenuTarget(null);
+                      downloadTrack({
+                        videoId: t.videoId,
+                        title: t.title,
+                        artist: t.artist,
+                        artworkUrl: t.artworkUrl,
+                        durationSec: t.durationSec,
+                      });
+                    }}
+                  >
+                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.14)' }]}>
+                      <Download size={18} color={Colors.green} />
+                    </View>
+                    <Text style={styles.menuItemTitle}>Download for Offline</Text>
+                  </TouchableOpacity>
+
+                  {trackMenuTarget.index > 0 && (
+                    <TouchableOpacity
+                      style={styles.menuItem}
+                      onPress={() => {
+                        const idx = trackMenuTarget.index;
+                        setTrackMenuTarget(null);
+                        handleMoveUp(idx);
+                      }}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated }]}>
+                        <ChevronUp size={18} color={Colors.textPrimary} />
+                      </View>
+                      <Text style={styles.menuItemTitle}>Move Up</Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {trackMenuTarget.index < tracks.length - 1 && (
+                    <TouchableOpacity
+                      style={styles.menuItem}
+                      onPress={() => {
+                        const idx = trackMenuTarget.index;
+                        setTrackMenuTarget(null);
+                        handleMoveDown(idx);
+                      }}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated }]}>
+                        <ChevronDown size={18} color={Colors.textPrimary} />
+                      </View>
+                      <Text style={styles.menuItemTitle}>Move Down</Text>
+                    </TouchableOpacity>
+                  )}
+
+                  <TouchableOpacity
+                    style={styles.menuItem}
+                    onPress={() => {
+                      const t = trackMenuTarget.track;
+                      setTrackMenuTarget(null);
+                      handleRemoveTrack(t.id, t.title);
+                    }}
+                  >
+                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
+                      <Trash2 size={18} color={Colors.red} />
+                    </View>
+                    <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
+                      Remove from Playlist
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </TouchableWithoutFeedback>
+            </View>
+          </TouchableWithoutFeedback>
+        </Modal>
+      )}
+
+      {/* Playlist Options Modal */}
       <Modal
         visible={isMenuOpen}
         transparent
@@ -373,38 +529,28 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                   </TouchableOpacity>
                 </View>
 
-                {/* LOAD & SHARE SECTION */}
                 <Text style={styles.menuSectionLabel}>LOAD & SHARE</Text>
 
-                <TouchableOpacity
-                  onPress={handleExportVibe}
-                  style={styles.menuItem}
-                  activeOpacity={0.7}
-                >
+                <TouchableOpacity onPress={handleExportVibe} style={styles.menuItem} activeOpacity={0.7}>
                   <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.15)' }]}>
                     <Share2 size={18} color={Colors.mauve} />
                   </View>
                   <View style={styles.menuItemTextGroup}>
                     <Text style={styles.menuItemTitle}>Export as .vibe</Text>
-                    <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe text format</Text>
+                    <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe text</Text>
                   </View>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={handleImportVibe}
-                  style={styles.menuItem}
-                  activeOpacity={0.7}
-                >
+                <TouchableOpacity onPress={handleImportVibe} style={styles.menuItem} activeOpacity={0.7}>
                   <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.15)' }]}>
                     <FileDown size={18} color={Colors.green} />
                   </View>
                   <View style={styles.menuItemTextGroup}>
                     <Text style={styles.menuItemTitle}>Import .vibe</Text>
-                    <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file into this playlist</Text>
+                    <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file</Text>
                   </View>
                 </TouchableOpacity>
 
-                {/* DANGER SECTION */}
                 <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
 
                 <TouchableOpacity
@@ -437,38 +583,75 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.canvas,
   },
+  heroGradient: {
+    paddingHorizontal: 18,
+    paddingBottom: 18,
+  },
   topBar: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingVertical: 12,
+    marginBottom: 12,
   },
-  backBtn: {
-    padding: 6,
+  topIconBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: 'rgba(17, 17, 27, 0.5)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  deleteBtn: {
-    padding: 6,
+  heroArtContainer: {
+    alignSelf: 'center',
+    width: 172,
+    height: 172,
+    borderRadius: 16,
+    overflow: 'hidden',
+    backgroundColor: Colors.surface,
+    marginBottom: 18,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 12 },
+    shadowOpacity: 0.45,
+    shadowRadius: 20,
+    elevation: 10,
   },
-  header: {
-    paddingHorizontal: 20,
-    paddingBottom: 16,
-    borderBottomWidth: 1,
-    borderBottomColor: Colors.borderSubtle,
+  heroPlaceholder: {
+    flex: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  heroSingleCover: {
+    width: '100%',
+    height: '100%',
+  },
+  heroMosaicGrid: {
+    flex: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+  },
+  heroQuarter: {
+    width: '50%',
+    height: '50%',
+  },
+  heroInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-end',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  heroTextCol: {
+    flex: 1,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   playlistTitle: {
-    ...Typography.titleLarge,
+    ...Typography.heroTitle,
     fontSize: 24,
   },
-  editTitleRow: {
-    marginBottom: 4,
-  },
   editTitleInput: {
-    ...Typography.titleLarge,
+    ...Typography.heroTitle,
     fontSize: 24,
     color: Colors.mauve,
     borderBottomColor: Colors.mauve,
@@ -479,121 +662,69 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     marginTop: 4,
   },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginTop: 16,
-  },
-  primaryActionBtn: {
+  heroControls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.mauve,
-    paddingVertical: 10,
-    paddingHorizontal: 20,
-    borderRadius: 20,
+    gap: 10,
   },
-  primaryActionText: {
-    color: Colors.canvas,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  secondaryActionBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.surfacePill,
+  shuffleBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: Colors.surfaceElevated,
     borderColor: Colors.border,
     borderWidth: 1,
-    paddingVertical: 10,
-    paddingHorizontal: 18,
-    borderRadius: 20,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
-  secondaryActionText: {
-    color: Colors.textPrimary,
-    fontWeight: '600',
-    fontSize: 14,
+  playHeroBtn: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    backgroundColor: Colors.mauve,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   btnDisabled: {
     opacity: 0.4,
   },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 160,
-  },
   trackRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surface,
-    borderColor: Colors.borderSubtle,
-    borderWidth: 1,
-    borderRadius: 14,
-    padding: 8,
-    marginBottom: 8,
+    paddingHorizontal: 18,
+    paddingVertical: 8,
   },
   trackMain: {
     flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
   },
-  indexNum: {
-    ...Typography.timestamp,
-    width: 24,
-    textAlign: 'center',
-    color: Colors.textMuted,
-  },
-  thumb: {
-    width: 44,
-    height: 44,
-    borderRadius: 10,
-    backgroundColor: Colors.surfacePill,
-    marginRight: 10,
-  },
-  fallbackThumb: {
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
   meta: {
     flex: 1,
+    marginLeft: 12,
     marginRight: 8,
   },
   trackTitle: {
     ...Typography.titleMedium,
-    fontSize: 14,
+    fontSize: 14.5,
   },
   trackArtist: {
     ...Typography.caption,
     marginTop: 2,
   },
-  durationText: {
-    ...Typography.timestamp,
-    marginRight: 8,
-  },
-  trackActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  orderBtn: {
-    padding: 4,
-  },
-  orderBtnDisabled: {
-    opacity: 0.3,
-  },
-  removeTrackBtn: {
-    padding: 6,
-    marginLeft: 4,
+  trackMoreBtn: {
+    padding: 8,
   },
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 60,
+    paddingTop: 48,
     paddingHorizontal: 32,
   },
   emptyText: {
     ...Typography.titleMedium,
     fontSize: 16,
+    marginTop: 12,
   },
   emptySubtext: {
     ...Typography.body,
@@ -601,37 +732,29 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: 6,
   },
-  menuBtn: {
-    padding: 6,
-  },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'flex-end',
     padding: 16,
   },
   menuCard: {
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
-    borderWidth: 1.5,
-    borderRadius: 24,
+    borderWidth: 1,
+    borderRadius: 22,
     padding: 20,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 18,
-    elevation: 10,
-    marginBottom: 16,
+    marginBottom: 14,
   },
   menuHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   menuTitle: {
     ...Typography.titleMedium,
-    fontSize: 18,
+    fontSize: 17,
   },
   menuSectionLabel: {
     ...Typography.caption,
@@ -648,9 +771,9 @@ const styles = StyleSheet.create({
     gap: 14,
   },
   menuIconWrap: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     justifyContent: 'center',
     alignItems: 'center',
   },

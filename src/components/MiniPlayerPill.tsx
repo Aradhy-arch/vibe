@@ -14,7 +14,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Music, Pause, Play, SkipForward } from 'lucide-react-native';
+import { Check, Pause, Play, SkipForward } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { Colors, Typography } from '../theme/catppuccin';
@@ -27,6 +27,7 @@ export const MiniPlayerPill: React.FC = () => {
     togglePlayPause,
     skipNext,
     setIsNowPlayingExpanded,
+    isDownloaded,
   } = usePlayer();
 
   const currentTrack = playbackState.currentTrack;
@@ -81,11 +82,13 @@ export const MiniPlayerPill: React.FC = () => {
     return null;
   }
 
-  const bottomPosition = (insets.bottom > 0 ? insets.bottom : 8) + 62;
+  const downloaded = isDownloaded(currentTrack.videoId);
+  const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
+  const bottomPosition = bottomInset + 64;
 
   return (
     <Animated.View
-      entering={FadeInDown.duration(260)}
+      entering={FadeInDown.duration(240)}
       style={[
         styles.container,
         { bottom: bottomPosition },
@@ -94,12 +97,62 @@ export const MiniPlayerPill: React.FC = () => {
     >
       <GestureDetector gesture={panGesture}>
         <TouchableOpacity
-          activeOpacity={0.9}
+          activeOpacity={0.92}
           onPress={expandNowPlaying}
-          style={styles.pill}
+          style={styles.bar}
           accessibilityLabel="Open now playing"
         >
-          {/* Thin Mauve Progress Bar Line across top */}
+          {/* Album Art */}
+          <SongArtwork
+            uri={currentTrack.artworkUrl}
+            size={44}
+            borderRadius={9}
+            iconSize={20}
+          />
+
+          {/* Track Meta */}
+          <View style={styles.infoWrapper}>
+            <Text style={styles.title} numberOfLines={1}>
+              {currentTrack.title}
+            </Text>
+            <View style={styles.subRow}>
+              {downloaded && (
+                <View style={styles.offlineDotWrap}>
+                  <Check size={10} color={Colors.green} strokeWidth={3} />
+                </View>
+              )}
+              <Text style={styles.artist} numberOfLines={1}>
+                {currentTrack.artist}
+              </Text>
+            </View>
+          </View>
+
+          {/* Controls */}
+          <View style={styles.controls}>
+            <TouchableOpacity
+              onPress={handlePlayPause}
+              style={styles.playBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
+            >
+              {playbackState.isPlaying ? (
+                <Pause size={18} color={Colors.canvas} fill={Colors.canvas} />
+              ) : (
+                <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 1.5 }} />
+              )}
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={handleSkipNext}
+              style={styles.nextBtn}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel="Skip to next track"
+            >
+              <SkipForward size={20} color={Colors.textPrimary} />
+            </TouchableOpacity>
+          </View>
+
+          {/* Crisp Mauve Progress Bar Along Bottom Edge */}
           <View style={styles.progressBarTrack}>
             <View
               style={[
@@ -107,54 +160,6 @@ export const MiniPlayerPill: React.FC = () => {
                 { width: `${Math.max(progressRatio * 100, 1)}%` },
               ]}
             />
-          </View>
-
-          {/* Left Thumbnail with Guaranteed Music Icon Base Layer */}
-          <View style={styles.thumbnailWrapper}>
-            <SongArtwork
-              uri={currentTrack.artworkUrl}
-              size={42}
-              borderRadius={10}
-              iconSize={20}
-            />
-          </View>
-
-          {/* Center Info with Mauve Music Icon Indicator */}
-          <View style={styles.infoWrapper}>
-            <View style={styles.titleRow}>
-              <Music size={13} color={Colors.mauve} style={styles.musicLeadingIcon} />
-              <Text style={styles.title} numberOfLines={1}>
-                {currentTrack.title}
-              </Text>
-            </View>
-            <Text style={styles.artist} numberOfLines={1}>
-              {currentTrack.artist}
-            </Text>
-          </View>
-
-          {/* Controls */}
-          <View style={styles.controls}>
-            <TouchableOpacity
-              onPress={handlePlayPause}
-              style={styles.iconButton}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
-            >
-              {playbackState.isPlaying ? (
-                <Pause size={20} color={Colors.mauve} />
-              ) : (
-                <Play size={20} color={Colors.mauve} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleSkipNext}
-              style={styles.iconButton}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Skip to next track"
-            >
-              <SkipForward size={20} color={Colors.textPrimary} />
-            </TouchableOpacity>
           </View>
         </TouchableOpacity>
       </GestureDetector>
@@ -165,75 +170,86 @@ export const MiniPlayerPill: React.FC = () => {
 const styles = StyleSheet.create({
   container: {
     position: 'absolute',
-    bottom: 84, // Sits comfortably above navigation switcher and safe insets
-    left: 14,
-    right: 14,
+    left: 10,
+    right: 10,
     zIndex: 1000,
   },
-  pill: {
+  bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.border,
+    backgroundColor: '#232136',
+    borderColor: Colors.borderAccent,
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 14,
     paddingVertical: 8,
-    paddingHorizontal: 12,
+    paddingHorizontal: 10,
+    paddingBottom: 10,
     position: 'relative',
     overflow: 'hidden',
     shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  progressBarTrack: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    height: 2.5,
-    backgroundColor: 'rgba(203, 166, 247, 0.15)',
-  },
-  progressBarFill: {
-    height: '100%',
-    backgroundColor: Colors.mauve,
-  },
-  thumbnailWrapper: {
-    position: 'relative',
+    shadowOffset: { width: 0, height: 8 },
+    shadowOpacity: 0.45,
+    shadowRadius: 14,
+    elevation: 10,
   },
   infoWrapper: {
     flex: 1,
-    marginLeft: 10,
+    marginLeft: 11,
     marginRight: 8,
     justifyContent: 'center',
   },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  musicLeadingIcon: {
-    marginRight: 4,
-  },
   title: {
     ...Typography.body,
-    fontSize: 13,
+    fontSize: 13.5,
     fontWeight: '700',
     color: Colors.textPrimary,
-    flex: 1,
+  },
+  subRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 2,
+    gap: 5,
+  },
+  offlineDotWrap: {
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: 'rgba(166, 227, 161, 0.18)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   artist: {
     ...Typography.caption,
-    fontSize: 11,
+    fontSize: 11.5,
     color: Colors.textSecondary,
-    marginTop: 2,
+    flex: 1,
   },
   controls: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 6,
   },
-  iconButton: {
+  playBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: Colors.mauve,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  nextBtn: {
     padding: 6,
+  },
+  progressBarTrack: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 2.5,
+    backgroundColor: 'rgba(205, 214, 244, 0.08)',
+  },
+  progressBarFill: {
+    height: '100%',
+    backgroundColor: Colors.mauve,
   },
 });

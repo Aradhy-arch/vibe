@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  BackHandler,
   Modal,
   PermissionsAndroid,
   Platform,
@@ -9,22 +10,32 @@ import {
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { LinearGradient } from 'expo-linear-gradient';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import { AlertTriangle, Home as HomeIcon, Library as LibraryIcon, RotateCcw } from 'lucide-react-native';
+import {
+  AlertTriangle,
+  Home as HomeIcon,
+  Library as LibraryIcon,
+  RotateCcw,
+  Search as SearchIcon,
+} from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 
 import { MiniPlayerPill } from './src/components/MiniPlayerPill';
 import { NowPlayingSheet } from './src/components/NowPlayingSheet';
 import { Toast } from './src/components/Toast';
-import { TopSearchBar } from './src/components/TopSearchBar';
 import { PlayerProvider, usePlayer } from './src/context/PlayerContext';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { PlaylistDetailScreen } from './src/screens/PlaylistDetailScreen';
+import { SearchScreen } from './src/screens/SearchScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { Colors } from './src/theme/catppuccin';
 import { Playlist } from './src/types';
+import { toFriendlyErrorMessage } from './src/utils/errorMessages';
+
+export type PrimaryTab = 'home' | 'search' | 'library';
 
 interface ErrorBoundaryState {
   hasError: boolean;
@@ -41,9 +52,13 @@ class VibeErrorBoundary extends React.Component<
   }
 
   static getDerivedStateFromError(error: unknown): ErrorBoundaryState {
-    const message =
-      error instanceof Error ? error.message : 'An unexpected rendering error occurred.';
-    return { hasError: true, errorMessage: message };
+    return {
+      hasError: true,
+      errorMessage: toFriendlyErrorMessage(
+        error,
+        'Something hiccuped while loading this view.'
+      ),
+    };
   }
 
   componentDidCatch(error: unknown, info: React.ErrorInfo) {
@@ -59,8 +74,8 @@ class VibeErrorBoundary extends React.Component<
               <AlertTriangle size={28} color={Colors.peach} />
             </View>
             <Text style={styles.errorTitle}>Something hiccuped</Text>
-            <Text style={styles.errorBody} numberOfLines={4}>
-              {this.state.errorMessage || 'A screen encountered an unexpected error.'}
+            <Text style={styles.errorBody} numberOfLines={3}>
+              {this.state.errorMessage || 'A screen encountered an unexpected hiccup.'}
             </Text>
             <TouchableOpacity
               onPress={() => this.setState({ hasError: false, errorMessage: '' })}
@@ -68,7 +83,7 @@ class VibeErrorBoundary extends React.Component<
               activeOpacity={0.8}
             >
               <RotateCcw size={16} color={Colors.canvas} />
-              <Text style={styles.recoverBtnText}>Recover App</Text>
+              <Text style={styles.recoverBtnText}>Reload View</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -77,8 +92,6 @@ class VibeErrorBoundary extends React.Component<
     return this.props.children;
   }
 }
-
-type PrimaryTab = 'home' | 'library';
 
 const AppToast: React.FC = () => {
   const { activeToast, hideToast } = usePlayer();
@@ -94,12 +107,58 @@ const AppToast: React.FC = () => {
 };
 
 const MainNavigator: React.FC = () => {
+  const {
+    isNowPlayingExpanded,
+    setIsNowPlayingExpanded,
+    showToast,
+  } = usePlayer();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
-  const [searchQuery, setSearchQuery] = useState<string>('');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
+  const lastBackPressRef = useRef<number>(0);
 
   const insets = useSafeAreaInsets();
+  const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
+
+  useEffect(() => {
+    if (Platform.OS !== 'android') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isNowPlayingExpanded) {
+        setIsNowPlayingExpanded(false);
+        return true;
+      }
+      if (isSettingsOpen) {
+        setIsSettingsOpen(false);
+        return true;
+      }
+      if (selectedPlaylist) {
+        setSelectedPlaylist(null);
+        return true;
+      }
+      if (activeTab !== 'home') {
+        setActiveTab('home');
+        return true;
+      }
+
+      const now = Date.now();
+      if (now - lastBackPressRef.current < 2000) {
+        BackHandler.exitApp();
+        return true;
+      }
+      lastBackPressRef.current = now;
+      showToast('Press back again to exit');
+      return true;
+    });
+
+    return () => sub.remove();
+  }, [
+    activeTab,
+    isNowPlayingExpanded,
+    isSettingsOpen,
+    selectedPlaylist,
+    setIsNowPlayingExpanded,
+    showToast,
+  ]);
 
   useEffect(() => {
     if (Platform.OS === 'android' && Platform.Version >= 33) {
@@ -128,81 +187,91 @@ const MainNavigator: React.FC = () => {
       <StatusBar style="light" />
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
-        {/* Shared Top Bar: Pill Search strictly "Search..." + Gear Settings Icon */}
-        <TopSearchBar
-          onSearchChange={setSearchQuery}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          isSearching={searchQuery.length > 0}
-        />
-
-        {/* Primary View (Home or Library) */}
         <View style={styles.contentView}>
           {activeTab === 'home' ? (
-            <HomeScreen searchQuery={searchQuery} />
+            <HomeScreen
+              onOpenSettings={() => setIsSettingsOpen(true)}
+              onOpenSearch={() => handleTabSwitch('search')}
+            />
+          ) : activeTab === 'search' ? (
+            <SearchScreen />
           ) : (
-            <LibraryScreen onOpenPlaylist={(pl) => setSelectedPlaylist(pl)} />
+            <LibraryScreen
+              onOpenPlaylist={(pl) => setSelectedPlaylist(pl)}
+              onOpenSettings={() => setIsSettingsOpen(true)}
+            />
           )}
         </View>
       </SafeAreaView>
 
-      {/* Floating Bottom Navigation Switcher */}
-      {searchQuery.length === 0 && (
-        <View style={[styles.bottomSwitcherContainer, { bottom: insets.bottom > 0 ? insets.bottom : 8 }]}>
-          <View style={styles.bottomSwitcherPill}>
-            <TouchableOpacity
-              onPress={() => handleTabSwitch('home')}
-              style={[
-                styles.tabButton,
-                activeTab === 'home' && styles.tabButtonActive,
-              ]}
-              activeOpacity={0.8}
-            >
-              <HomeIcon
-                size={18}
-                color={activeTab === 'home' ? Colors.mauve : Colors.textMuted}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  activeTab === 'home' && styles.tabLabelActive,
-                ]}
-              >
-                Home
-              </Text>
-            </TouchableOpacity>
+      {/* Atmospheric Bottom Gradient Backdrop */}
+      <LinearGradient
+        colors={['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', Colors.canvas]}
+        style={[styles.bottomFadeGradient, { height: bottomInset + 110 }]}
+        pointerEvents="none"
+      />
 
-            <TouchableOpacity
-              onPress={() => handleTabSwitch('library')}
-              style={[
-                styles.tabButton,
-                activeTab === 'library' && styles.tabButtonActive,
-              ]}
-              activeOpacity={0.8}
-            >
-              <LibraryIcon
-                size={18}
-                color={activeTab === 'library' ? Colors.mauve : Colors.textMuted}
-              />
-              <Text
-                style={[
-                  styles.tabLabel,
-                  activeTab === 'library' && styles.tabLabelActive,
-                ]}
-              >
-                Library
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
-
-      {/* Persistent Mini-Player Pill */}
+      {/* Persistent Docked Mini-Player */}
       <MiniPlayerPill />
 
-      {/* Expandable Now Playing Bottom Sheet */}
+      {/* Spotify-Style Sleek 3-Tab Bottom Navigation Bar */}
+      <View style={[styles.bottomBar, { paddingBottom: bottomInset }]}>
+        <TouchableOpacity
+          onPress={() => handleTabSwitch('home')}
+          style={styles.tabItem}
+          activeOpacity={0.75}
+        >
+          <View style={[styles.tabIconWrap, activeTab === 'home' && styles.tabIconWrapActive]}>
+            <HomeIcon
+              size={21}
+              color={activeTab === 'home' ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'home' ? 2.4 : 1.9}
+            />
+          </View>
+          <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]}>
+            Home
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => handleTabSwitch('search')}
+          style={styles.tabItem}
+          activeOpacity={0.75}
+        >
+          <View style={[styles.tabIconWrap, activeTab === 'search' && styles.tabIconWrapActive]}>
+            <SearchIcon
+              size={21}
+              color={activeTab === 'search' ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'search' ? 2.4 : 1.9}
+            />
+          </View>
+          <Text style={[styles.tabLabel, activeTab === 'search' && styles.tabLabelActive]}>
+            Search
+          </Text>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={() => handleTabSwitch('library')}
+          style={styles.tabItem}
+          activeOpacity={0.75}
+        >
+          <View style={[styles.tabIconWrap, activeTab === 'library' && styles.tabIconWrapActive]}>
+            <LibraryIcon
+              size={21}
+              color={activeTab === 'library' ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'library' ? 2.4 : 1.9}
+            />
+          </View>
+          <Text style={[styles.tabLabel, activeTab === 'library' && styles.tabLabelActive]}>
+            Library
+          </Text>
+        </TouchableOpacity>
+      </View>
+
+      {/* Expandable Now Playing Fullscreen Sheet */}
       <NowPlayingSheet />
 
-      {/* Tactile Mauve/Peach Toast */}
+      {/* Tactile Toast */}
       <AppToast />
 
       {/* Settings Modal */}
@@ -214,7 +283,7 @@ const MainNavigator: React.FC = () => {
         <SettingsScreen onBack={() => setIsSettingsOpen(false)} />
       </Modal>
 
-      {/* Playlist Detail Screen Modal */}
+      {/* Playlist Detail Modal */}
       {selectedPlaylist && (
         <Modal
           visible={!!selectedPlaylist}
@@ -258,7 +327,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 20,
+    borderRadius: 24,
     padding: 24,
     alignItems: 'center',
   },
@@ -308,41 +377,46 @@ const styles = StyleSheet.create({
   contentView: {
     flex: 1,
   },
-  bottomSwitcherContainer: {
+  bottomFadeGradient: {
     position: 'absolute',
     left: 0,
     right: 0,
-    alignItems: 'center',
+    bottom: 0,
+    zIndex: 850,
+  },
+  bottomBar: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
     zIndex: 900,
-  },
-  bottomSwitcherPill: {
     flexDirection: 'row',
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 30,
-    padding: 4,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.35,
-    shadowRadius: 10,
-    elevation: 8,
-  },
-  tabButton: {
-    flexDirection: 'row',
+    justifyContent: 'space-around',
     alignItems: 'center',
-    gap: 6,
-    paddingVertical: 8,
-    paddingHorizontal: 20,
-    borderRadius: 24,
+    paddingTop: 8,
+    backgroundColor: Colors.surfaceGlass,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
   },
-  tabButtonActive: {
-    backgroundColor: 'rgba(203, 166, 247, 0.15)',
+  tabItem: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 2,
+  },
+  tabIconWrap: {
+    paddingHorizontal: 16,
+    paddingVertical: 4,
+    borderRadius: 16,
+  },
+  tabIconWrapActive: {
+    backgroundColor: 'rgba(203, 166, 247, 0.14)',
   },
   tabLabel: {
-    color: Colors.textMuted,
-    fontSize: 13,
-    fontWeight: '600',
+    color: Colors.textSecondary,
+    fontSize: 11,
+    fontWeight: '500',
+    marginTop: 2,
   },
   tabLabelActive: {
     color: Colors.mauve,

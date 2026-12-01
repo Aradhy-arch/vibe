@@ -10,13 +10,17 @@ import {
   TouchableWithoutFeedback,
   View,
 } from 'react-native';
+import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowDownToLine,
   Check,
   FileDown,
   FolderPlus,
   ListMusic,
+  Play,
   Plus,
+  Settings as SettingsIcon,
+  Shuffle,
   Trash2,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
@@ -25,15 +29,21 @@ import { usePlayer } from '../context/PlayerContext';
 import { Colors, Typography } from '../theme/catppuccin';
 import { DownloadedTrack, Playlist, Track } from '../types';
 import { pickAndParseVibePlaylist } from '../services/vibePlaylistService';
+import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 interface LibraryScreenProps {
   onOpenPlaylist: (playlist: Playlist) => void;
+  onOpenSettings?: () => void;
 }
 
-export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) => {
+export const LibraryScreen: React.FC<LibraryScreenProps> = ({
+  onOpenPlaylist,
+  onOpenSettings,
+}) => {
   const {
     playlists,
     downloadedTracks,
+    playbackState,
     createPlaylist,
     addTrackToPlaylist,
     playTrack,
@@ -46,7 +56,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
   const [newPlaylistName, setNewPlaylistName] = useState('');
 
   const handleImportVibeToLibrary = async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const parsed = await pickAndParseVibePlaylist();
       if (!parsed || parsed.tracks.length === 0) {
@@ -58,10 +68,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
       for (const track of parsed.tracks) {
         await addTrackToPlaylist(pl.id, track);
       }
-      showToast(`Imported playlist "${pl.name}" (${parsed.tracks.length} tracks)`);
+      showToast(`Imported "${pl.name}" (${parsed.tracks.length} tracks)`);
     } catch (e: any) {
       console.warn('Import vibe error', e);
-      showToast(e.message || 'Import canceled');
+      showToast(toFriendlyErrorMessage(e, 'Import canceled'));
     }
   };
 
@@ -74,24 +84,27 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
   };
 
   const formatTrackDuration = (sec: number) => {
-    const m = Math.floor(sec / 60);
-    const s = sec % 60;
+    const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
+    const m = Math.floor(safeSec / 60);
+    const s = Math.floor(safeSec % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
   };
 
   const handleCreate = async () => {
     if (!newPlaylistName.trim()) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    const pl = await createPlaylist(newPlaylistName.trim());
-    setNewPlaylistName('');
-    setIsCreateModalOpen(false);
-    showToast(`Created playlist "${pl.name}"`);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    try {
+      const pl = await createPlaylist(newPlaylistName.trim());
+      setNewPlaylistName('');
+      setIsCreateModalOpen(false);
+      showToast(`Created playlist "${pl.name}"`);
+    } catch (e) {
+      showToast(toFriendlyErrorMessage(e, 'Could not create playlist'));
+    }
   };
 
-  const handlePlayDownloaded = (track: DownloadedTrack, index: number) => {
-    if (!track) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    const asTracks: Track[] = (downloadedTracks || [])
+  const mapDownloadedToTracks = (): Track[] =>
+    (downloadedTracks || [])
       .filter((d) => Boolean(d && d.videoId))
       .map((d) => ({
         videoId: d.videoId,
@@ -103,13 +116,24 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
         localUri: d.localUri,
       }));
 
+  const handlePlayDownloaded = (index: number) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    const asTracks = mapDownloadedToTracks();
     if (asTracks.length === 0) return;
     const safeIndex = Math.max(0, Math.min(index, asTracks.length - 1));
     playTrack(asTracks[safeIndex], asTracks, safeIndex);
   };
 
+  const handleShuffleDownloaded = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    const asTracks = mapDownloadedToTracks();
+    if (asTracks.length === 0) return;
+    const shuffled = [...asTracks].sort(() => 0.5 - Math.random());
+    playTrack(shuffled[0], shuffled, 0);
+  };
+
   const handleDeleteDownloaded = async (track: DownloadedTrack) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     await removeDownload(track.videoId);
   };
 
@@ -121,7 +145,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
     if (validPreviews.length === 0) {
       return (
         <View style={styles.mosaicPlaceholder}>
-          <ListMusic size={32} color={Colors.textMuted} />
+          <ListMusic size={34} color={Colors.textMuted} />
         </View>
       );
     }
@@ -132,7 +156,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
       );
     }
 
-    // 2x2 cover mosaic
     return (
       <View style={styles.mosaicGrid}>
         {validPreviews.slice(0, 4).map((url, i) => (
@@ -144,73 +167,90 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
 
   return (
     <View style={styles.container}>
-      {/* Header with Title and Playlist Actions */}
-      <View style={styles.headerRow}>
-        <Text style={styles.headerTitle}>Your Library</Text>
-        {activeTab === 'playlists' && (
-          <View style={{ flexDirection: 'row', gap: 8, alignItems: 'center' }}>
+      {/* Top Gradient Header */}
+      <LinearGradient
+        colors={['rgba(137, 180, 250, 0.16)', Colors.canvas]}
+        style={styles.topGradient}
+      >
+        <View style={styles.headerRow}>
+          <Text style={styles.headerTitle}>Your Library</Text>
+          <View style={styles.headerActions}>
             <TouchableOpacity
               onPress={handleImportVibeToLibrary}
-              style={styles.newPlaylistPill}
+              style={styles.pillBtn}
               activeOpacity={0.8}
               accessibilityLabel="Import .vibe playlist"
             >
               <FileDown size={15} color={Colors.mauve} />
-              <Text style={styles.newPlaylistText}>Import .vibe</Text>
+              <Text style={styles.pillBtnText}>Import</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 setIsCreateModalOpen(true);
               }}
-              style={styles.newPlaylistPill}
+              style={styles.iconCircle}
               activeOpacity={0.8}
               accessibilityLabel="Create new playlist"
             >
-              <Plus size={16} color={Colors.mauve} />
-              <Text style={styles.newPlaylistText}>New</Text>
+              <Plus size={19} color={Colors.textPrimary} />
             </TouchableOpacity>
+
+            {onOpenSettings && (
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onOpenSettings();
+                }}
+                style={styles.iconCircle}
+                activeOpacity={0.8}
+                accessibilityLabel="Settings"
+              >
+                <SettingsIcon size={18} color={Colors.textPrimary} />
+              </TouchableOpacity>
+            )}
           </View>
-        )}
-      </View>
+        </View>
 
-      {/* Tabs: Playlists | Downloaded */}
-      <View style={styles.tabBar}>
-        <TouchableOpacity
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setActiveTab('playlists');
-          }}
-          style={[styles.tabButton, activeTab === 'playlists' && styles.tabButtonActive]}
-          activeOpacity={0.8}
-        >
-          <Text
-            style={[styles.tabButtonText, activeTab === 'playlists' && styles.tabButtonTextActive]}
+        {/* Tabs: Playlists | Offline */}
+        <View style={styles.tabBar}>
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setActiveTab('playlists');
+            }}
+            style={[styles.tabButton, activeTab === 'playlists' && styles.tabButtonActive]}
+            activeOpacity={0.8}
           >
-            Playlists ({playlists.length})
-          </Text>
-        </TouchableOpacity>
+            <Text
+              style={[styles.tabButtonText, activeTab === 'playlists' && styles.tabButtonTextActive]}
+            >
+              Playlists ({playlists.length})
+            </Text>
+          </TouchableOpacity>
 
-        <TouchableOpacity
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            setActiveTab('downloaded');
-          }}
-          style={[styles.tabButton, activeTab === 'downloaded' && styles.tabButtonActive]}
-          activeOpacity={0.8}
-        >
-          <Text
-            style={[styles.tabButtonText, activeTab === 'downloaded' && styles.tabButtonTextActive]}
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setActiveTab('downloaded');
+            }}
+            style={[styles.tabButton, activeTab === 'downloaded' && styles.tabButtonActive]}
+            activeOpacity={0.8}
           >
-            Downloaded ({downloadedTracks.length})
-          </Text>
-        </TouchableOpacity>
-      </View>
+            <Text
+              style={[styles.tabButtonText, activeTab === 'downloaded' && styles.tabButtonTextActive]}
+            >
+              Downloaded ({downloadedTracks.length})
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </LinearGradient>
 
+      {/* IMPORTANT: Distinct key props prevent React Native FlatList numColumns invariant crash */}
       {activeTab === 'playlists' ? (
-        /* Playlists Grid */
         <FlatList
+          key="library-playlists-grid"
           data={playlists}
           keyExtractor={(item) => item.id}
           numColumns={2}
@@ -219,18 +259,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
           renderItem={({ item }) => (
             <TouchableOpacity
               onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenPlaylist(item);
               }}
               style={styles.card}
-              activeOpacity={0.8}
+              activeOpacity={0.82}
             >
               <View style={styles.coverWrapper}>{renderCoverMosaic(item.artworkPreviews)}</View>
               <Text style={styles.playlistName} numberOfLines={1}>
                 {item.name}
               </Text>
               <Text style={styles.playlistMeta}>
-                {item.trackCount || 0} tracks • {formatTotalDuration(item.totalDurationSec || 0)}
+                {item.trackCount || 0} songs • {formatTotalDuration(item.totalDurationSec || 0)}
               </Text>
             </TouchableOpacity>
           )}
@@ -252,37 +292,71 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
           }
         />
       ) : (
-        /* Downloaded Tracks List (Internal Offline Storage) */
         <FlatList
+          key="library-downloaded-list"
           data={downloadedTracks || []}
           keyExtractor={(item, index) => item?.videoId || `dl_${index}`}
           contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            downloadedTracks.length > 0 ? (
+              <LinearGradient
+                colors={['rgba(166, 227, 161, 0.16)', 'rgba(203, 166, 247, 0.10)']}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.offlineHero}
+              >
+                <View>
+                  <Text style={styles.offlineHeroTitle}>Offline Library</Text>
+                  <Text style={styles.offlineHeroSub}>
+                    {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'} ready without internet
+                  </Text>
+                </View>
+
+                <View style={styles.offlineHeroActions}>
+                  <TouchableOpacity
+                    onPress={handleShuffleDownloaded}
+                    style={styles.offlineShuffleBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Shuffle size={17} color={Colors.textPrimary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => handlePlayDownloaded(0)}
+                    style={styles.offlinePlayBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
+                  </TouchableOpacity>
+                </View>
+              </LinearGradient>
+            ) : undefined
+          }
           renderItem={({ item, index }) => {
             if (!item) return null;
             const title = item.title ?? 'Unknown Track';
             const artist = item.artist ?? 'Unknown Artist';
             const durationSec = item.durationSec ?? 0;
             const artworkUri = item.localArtworkUri || item.artworkUrl || '';
+            const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
 
             return (
-              <View style={styles.downloadRow}>
+              <View style={[styles.downloadRow, isCurrent && styles.downloadRowActive]}>
                 <TouchableOpacity
                   style={styles.downloadRowMain}
-                  onPress={() => handlePlayDownloaded(item, index)}
-                  activeOpacity={0.7}
+                  onPress={() => handlePlayDownloaded(index)}
+                  activeOpacity={0.75}
                 >
-                  <SongArtwork
-                    uri={artworkUri}
-                    size={48}
-                    borderRadius={8}
-                  />
+                  <SongArtwork uri={artworkUri} size={48} borderRadius={8} />
                   <View style={styles.downloadRowMeta}>
-                    <Text style={styles.downloadRowTitle} numberOfLines={1}>
+                    <Text
+                      style={[styles.downloadRowTitle, isCurrent && { color: Colors.mauve }]}
+                      numberOfLines={1}
+                    >
                       {title}
                     </Text>
                     <View style={styles.downloadRowSub}>
                       <View style={styles.offlineBadge}>
-                        <Check size={11} color={Colors.mauve} />
+                        <Check size={10} color={Colors.green} strokeWidth={3} />
                         <Text style={styles.offlineBadgeText}>Offline</Text>
                       </View>
                       <Text style={styles.downloadRowArtist} numberOfLines={1}>
@@ -293,16 +367,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
                 </TouchableOpacity>
 
                 <View style={styles.downloadRowRight}>
-                  <Text style={styles.durationText}>
-                    {formatTrackDuration(durationSec)}
-                  </Text>
+                  <Text style={styles.durationText}>{formatTrackDuration(durationSec)}</Text>
                   <TouchableOpacity
                     onPress={() => handleDeleteDownloaded(item)}
                     style={styles.deleteDownloadBtn}
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityLabel="Remove offline download"
                   >
-                    <Trash2 size={18} color={Colors.textMuted} />
+                    <Trash2 size={17} color={Colors.textMuted} />
                   </TouchableOpacity>
                 </View>
               </View>
@@ -313,7 +385,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
               <ArrowDownToLine size={48} color={Colors.textMuted} />
               <Text style={styles.emptyTitle}>No Offline Music Yet</Text>
               <Text style={styles.emptySubtitle}>
-                Tap the download button on any song in Now Playing to listen internally without internet (Spotify-style).
+                Tap the download button on any track in Now Playing to save it locally for offline listening.
               </Text>
             </View>
           }
@@ -349,10 +421,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({ onOpenPlaylist }) 
                   </TouchableOpacity>
                   <TouchableOpacity
                     onPress={handleCreate}
-                    style={[
-                      styles.confirmBtn,
-                      !newPlaylistName.trim() && styles.buttonDisabled,
-                    ]}
+                    style={[styles.confirmBtn, !newPlaylistName.trim() && styles.buttonDisabled]}
                     disabled={!newPlaylistName.trim()}
                   >
                     <Text style={styles.confirmText}>Create</Text>
@@ -372,45 +441,61 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: Colors.canvas,
   },
+  topGradient: {
+    paddingHorizontal: 18,
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 8,
   },
   headerTitle: {
-    ...Typography.titleLarge,
+    ...Typography.heroTitle,
   },
-  newPlaylistPill: {
+  headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.surfacePill,
+    gap: 8,
+  },
+  pillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 20,
-    paddingVertical: 6,
+    borderRadius: 999,
+    paddingVertical: 8,
     paddingHorizontal: 12,
   },
-  newPlaylistText: {
+  pillBtnText: {
     color: Colors.mauve,
-    fontSize: 13,
-    fontWeight: '600',
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  iconCircle: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   tabBar: {
     flexDirection: 'row',
-    paddingHorizontal: 20,
-    paddingVertical: 10,
-    gap: 10,
+    marginTop: 14,
+    gap: 8,
   },
   tabButton: {
-    paddingVertical: 6,
-    paddingHorizontal: 14,
-    borderRadius: 18,
-    backgroundColor: Colors.surfacePill,
-    borderColor: Colors.border,
+    paddingVertical: 7,
+    paddingHorizontal: 16,
+    borderRadius: 999,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.borderSubtle,
     borderWidth: 1,
   },
   tabButtonActive: {
@@ -424,30 +509,31 @@ const styles = StyleSheet.create({
   },
   tabButtonTextActive: {
     color: Colors.canvas,
+    fontWeight: '700',
   },
   listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 160,
-    paddingTop: 6,
+    paddingHorizontal: 18,
+    paddingBottom: 190,
+    paddingTop: 8,
   },
   columnWrapper: {
     justifyContent: 'space-between',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   card: {
-    width: '48%',
+    width: '48.2%',
     backgroundColor: Colors.surface,
-    borderColor: Colors.border,
+    borderColor: Colors.borderSubtle,
     borderWidth: 1,
-    borderRadius: 16,
-    padding: 12,
+    borderRadius: 14,
+    padding: 10,
   },
   coverWrapper: {
     width: '100%',
     aspectRatio: 1,
-    borderRadius: 12,
+    borderRadius: 10,
     overflow: 'hidden',
-    backgroundColor: Colors.surfacePill,
+    backgroundColor: Colors.surfaceElevated,
     marginBottom: 10,
   },
   mosaicPlaceholder: {
@@ -470,21 +556,69 @@ const styles = StyleSheet.create({
   },
   playlistName: {
     ...Typography.titleMedium,
-    fontSize: 15,
+    fontSize: 14.5,
   },
   playlistMeta: {
     ...Typography.caption,
-    marginTop: 4,
+    marginTop: 3,
+    fontSize: 11.5,
+  },
+  offlineHero: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderRadius: 16,
+    padding: 16,
+    marginBottom: 14,
+    borderWidth: 1,
+    borderColor: 'rgba(166, 227, 161, 0.28)',
+  },
+  offlineHeroTitle: {
+    color: Colors.textPrimary,
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  offlineHeroSub: {
+    color: Colors.textSecondary,
+    fontSize: 12,
+    marginTop: 3,
+  },
+  offlineHeroActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  offlineShuffleBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  offlinePlayBtn: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.green,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   downloadRow: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.surface,
-    borderColor: Colors.border,
+    borderColor: Colors.borderSubtle,
     borderWidth: 1,
-    borderRadius: 14,
-    padding: 10,
+    borderRadius: 12,
+    padding: 9,
     marginBottom: 8,
+  },
+  downloadRowActive: {
+    borderColor: Colors.borderAccent,
+    backgroundColor: 'rgba(203, 166, 247, 0.08)',
   },
   downloadRowMain: {
     flex: 1,
@@ -506,32 +640,32 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    marginTop: 2,
+    marginTop: 3,
   },
   offlineBadge: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 3,
-    backgroundColor: 'rgba(203, 166, 247, 0.15)',
+    backgroundColor: 'rgba(166, 227, 161, 0.14)',
     paddingVertical: 1,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     borderRadius: 6,
   },
   offlineBadgeText: {
     fontSize: 10,
     fontWeight: '700',
-    color: Colors.mauve,
+    color: Colors.green,
   },
   downloadRowArtist: {
     ...Typography.caption,
-    fontSize: 11,
+    fontSize: 11.5,
     color: Colors.textSecondary,
     flex: 1,
   },
   downloadRowRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 12,
+    gap: 10,
   },
   durationText: {
     ...Typography.timestamp,
@@ -544,7 +678,7 @@ const styles = StyleSheet.create({
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
-    paddingTop: 60,
+    paddingTop: 64,
     paddingHorizontal: 32,
   },
   emptyTitle: {
@@ -561,7 +695,7 @@ const styles = StyleSheet.create({
   emptyActionBtn: {
     marginTop: 20,
     backgroundColor: Colors.mauve,
-    paddingVertical: 10,
+    paddingVertical: 11,
     paddingHorizontal: 22,
     borderRadius: 22,
   },
@@ -572,7 +706,7 @@ const styles = StyleSheet.create({
   },
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
@@ -590,7 +724,7 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   nameInput: {
-    backgroundColor: Colors.surfacePill,
+    backgroundColor: Colors.surfaceElevated,
     borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 12,

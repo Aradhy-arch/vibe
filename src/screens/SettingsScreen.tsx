@@ -31,6 +31,7 @@ import { usePlayer } from '../context/PlayerContext';
 import { clearAllDismissed } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { SeekStep } from '../types';
+import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 type UpdateStatusState =
   | 'idle'
@@ -97,7 +98,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     } catch (e: any) {
       console.warn('OTA update check failed:', e);
       setUpdateStatus('error');
-      setUpdateMessage(e?.message || 'Unable to reach update server.');
+      setUpdateMessage(toFriendlyErrorMessage(e, 'Unable to reach update server right now.'));
       showToast('Update check failed');
     }
   };
@@ -108,7 +109,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       await Updates.reloadAsync();
     } catch (e: any) {
       console.warn('Update reload failed:', e);
-      showToast(e?.message || 'Could not reload app');
+      showToast(toFriendlyErrorMessage(e, 'Could not reload app'));
     }
   };
 

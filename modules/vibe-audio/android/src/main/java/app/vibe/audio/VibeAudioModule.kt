@@ -31,14 +31,17 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         return service ?: VibePlaybackService.instance
     }
 
-    private fun withService(action: (VibePlaybackService) -> Unit) {
+    private fun withService(startForPlayback: Boolean = false, action: (VibePlaybackService) -> Unit) {
         try {
+            if (startForPlayback) {
+                ensureServiceBound(startService = true)
+            }
             val s = getPlaybackService()
             if (s != null) {
                 action(s)
             } else {
                 pendingActions.add(action)
-                ensureServiceBound()
+                ensureServiceBound(startService = startForPlayback)
             }
         } catch (t: Throwable) {
             Log.e("VibeAudioModule", "withService failed", t)
@@ -76,21 +79,27 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         }
     }
 
-    private fun ensureServiceBound() {
+    private fun ensureServiceBound(startService: Boolean = false) {
         try {
             val context = appContext.reactContext?.applicationContext ?: return
+            val intent = Intent(context, VibePlaybackService::class.java)
+            if (startService) {
+                try {
+                    context.startService(intent)
+                } catch (t: Throwable) {
+                    Log.w("VibeAudioModule", "startService skipped", t)
+                }
+            }
             val existing = VibePlaybackService.instance
             if (existing != null) {
                 service = existing
                 existing.setPlaybackListener(this@VibeAudioModule)
                 if (!isBound) {
-                    val intent = Intent(context, VibePlaybackService::class.java)
                     context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
                 }
                 return
             }
             if (service == null && !isBound) {
-                val intent = Intent(context, VibePlaybackService::class.java)
                 context.bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
             }
         } catch (t: Throwable) {
@@ -142,6 +151,12 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             }
         }
 
+        AsyncFunction("downloadAudio") Coroutine { videoId: String, query: String, destPath: String ->
+            withContext(Dispatchers.IO) {
+                NewPipeService.downloadAudioToFile(videoId, query.ifBlank { null }, destPath)
+            }
+        }
+
         Function("getStreamHeaders") { url: String ->
             NewPipeService.getPlaybackHeaders(url)
         }
@@ -149,20 +164,20 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         Function("playTrack") { trackMap: Map<String, Any?> ->
             val track = TrackData.fromMap(trackMap)
             moduleScope.launch(Dispatchers.Main) {
-                withService { it.playTrack(track) }
+                withService(startForPlayback = true) { it.playTrack(track) }
             }
         }
 
         Function("setQueue") { tracksList: List<Map<String, Any?>>, startIndex: Int ->
             val tracks = tracksList.map { TrackData.fromMap(it) }
             moduleScope.launch(Dispatchers.Main) {
-                withService { it.setQueue(tracks, startIndex) }
+                withService(startForPlayback = true) { it.setQueue(tracks, startIndex) }
             }
         }
 
         Function("play") {
             moduleScope.launch(Dispatchers.Main) {
-                withService { it.play() }
+                withService(startForPlayback = true) { it.play() }
             }
         }
 

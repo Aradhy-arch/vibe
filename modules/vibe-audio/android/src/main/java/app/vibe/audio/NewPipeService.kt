@@ -16,6 +16,8 @@ import org.schabi.newpipe.extractor.services.youtube.YoutubeParsingHelper
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
+import java.io.File
+import java.io.FileOutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -31,6 +33,13 @@ object NewPipeService {
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(10, TimeUnit.SECONDS)
         .followRedirects(true)
+        .build()
+
+    private val downloadHttpClient = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .followRedirects(true)
+        .followSslRedirects(true)
         .build()
 
     @Synchronized
@@ -358,6 +367,93 @@ object NewPipeService {
             Log.w(TAG, "getRelatedTracks failed for $videoId: ${t.message}")
             emptyList()
         }
+    }
+
+    /**
+     * Downloads the resolved audio stream directly via OkHttp with client-matched headers
+     * and automatic fallback retry, writing atomically to destFilePath.
+     */
+    suspend fun downloadAudioToFile(
+        videoId: String,
+        fallbackQuery: String? = null,
+        destFilePath: String
+    ): Boolean = withContext(Dispatchers.IO) {
+        ensureInitialized()
+        val cleanPath = destFilePath.removePrefix("file://")
+        val destFile = File(cleanPath)
+        destFile.parentFile?.mkdirs()
+        val tempFile = File("$cleanPath.tmp")
+
+        try {
+            var targetId = videoId.trim()
+            if (!youtubeIdRegex.matches(targetId)) {
+                val cleanQuery = if (!fallbackQuery.isNullOrBlank()) {
+                    fallbackQuery.trim()
+                } else {
+                    targetId.removePrefix("itunes_").removePrefix("apple_").replace("_", " ").trim()
+                }
+                if (cleanQuery.isNotBlank()) {
+                    val searchResults = searchTracks(cleanQuery, smartAudioMatch = false)
+                    if (searchResults.isNotEmpty()) {
+                        targetId = searchResults[0].videoId
+                    } else {
+                        return@withContext false
+                    }
+                } else {
+                    return@withContext false
+                }
+            }
+
+            val candidateUrls = mutableListOf<String>()
+            resolveAudioStream(targetId, fallbackQuery)?.let { candidateUrls.add(it) }
+            resolveFallback(targetId)?.let { fb ->
+                if (!candidateUrls.contains(fb)) candidateUrls.add(fb)
+            }
+
+            for (url in candidateUrls) {
+                try {
+                    if (tempFile.exists()) tempFile.delete()
+                    val headers = getPlaybackHeaders(url)
+                    val reqBuilder = Request.Builder().url(url)
+                    for ((k, v) in headers) {
+                        reqBuilder.header(k, v)
+                    }
+                    downloadHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                        if (res.isSuccessful) {
+                            val body = res.body ?: return@use
+                            body.byteStream().use { input ->
+                                FileOutputStream(tempFile).use { output ->
+                                    val buffer = ByteArray(16 * 1024)
+                                    while (true) {
+                                        val read = input.read(buffer)
+                                        if (read == -1) break
+                                        output.write(buffer, 0, read)
+                                    }
+                                    output.flush()
+                                }
+                            }
+                            if (tempFile.exists() && tempFile.length() > 16 * 1024) {
+                                if (destFile.exists()) destFile.delete()
+                                if (tempFile.renameTo(destFile)) {
+                                    return@withContext true
+                                }
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    Log.w(TAG, "Download attempt failed for $targetId: ${t.message}")
+                }
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "downloadAudioToFile failed for $videoId: ${t.message}")
+        } finally {
+            if (tempFile.exists()) {
+                try {
+                    tempFile.delete()
+                } catch (_: Throwable) {}
+            }
+        }
+        false
     }
 
     private fun extractVideoId(url: String): String {

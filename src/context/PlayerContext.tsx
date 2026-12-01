@@ -26,6 +26,7 @@ import {
 } from '../db/database';
 import { getRecommendations, resolveStream } from '../services/audioService';
 import { AppSettings, DownloadedTrack, PlaybackState, Playlist, RecentTrack, Track } from '../types';
+import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 interface ToastData {
   message: string;
@@ -251,7 +252,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     const subError = VibeAudio.addPlaybackErrorListener((data) => {
-      showToast(data?.message || 'Playback error occurred');
+      showToast(toFriendlyErrorMessage(data?.message, 'Something went wrong playing this track'));
     });
 
     return () => {
@@ -337,7 +338,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await refreshRecents();
       } catch (e: any) {
         console.warn('playTrack failed:', e);
-        showToast(e?.message || 'Unable to play track');
+        showToast(toFriendlyErrorMessage(e, 'Something went wrong playing this track'));
       }
     },
     [refreshRecents, showToast]
@@ -554,34 +555,49 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         await ensureDownloadDirectories();
 
-        // 2. Resolve fresh audio stream URL via VibeAudio.resolveAudioStream(videoId, query)
-        const queryTerm = `${track.artist} - ${track.title}`;
-        const freshStreamUrl = await VibeAudio.resolveAudioStream(track.videoId, queryTerm);
-        if (!freshStreamUrl || freshStreamUrl.includes('localhost') || freshStreamUrl.includes('127.0.0.1')) {
-          throw new Error('Unable to resolve audio stream for offline download');
+        const queryTerm = `${track.artist || ''} - ${track.title || ''}`;
+        const safeFileId = String(track.videoId).replace(/[^a-zA-Z0-9_-]/g, '_');
+        const localAudioPath = `${AUDIO_DIR}${safeFileId}.m4a`;
+
+        // Prefer native OkHttp downloader when available in the native module
+        let audioSaved = false;
+        if (VibeAudio.hasNativeDownloader()) {
+          audioSaved = await VibeAudio.downloadAudio(track.videoId, queryTerm, localAudioPath);
         }
 
-        // 3. Download the audio stream via FileSystem.createDownloadResumable to audio/${videoId}.m4a
-        const headers = await VibeAudio.getStreamHeaders(freshStreamUrl);
-        const localAudioPath = `${AUDIO_DIR}${track.videoId}.m4a`;
-        const audioResumable = FileSystem.createDownloadResumable(
-          freshStreamUrl,
-          localAudioPath,
-          Object.keys(headers).length > 0 ? { headers } : undefined
-        );
-        const audioResult = await audioResumable.downloadAsync();
-        if (!audioResult || !audioResult.uri) {
-          throw new Error('Audio download failed');
+        // Fallback JS downloader via expo-file-system with HTTP status & file size verification
+        if (!audioSaved) {
+          const freshStreamUrl = await VibeAudio.resolveAudioStream(track.videoId, queryTerm);
+          if (!freshStreamUrl || freshStreamUrl.includes('localhost') || freshStreamUrl.includes('127.0.0.1')) {
+            throw new Error('Offline download unavailable right now');
+          }
+
+          const headers = await VibeAudio.getStreamHeaders(freshStreamUrl);
+          const audioResumable = FileSystem.createDownloadResumable(
+            freshStreamUrl,
+            localAudioPath,
+            Object.keys(headers).length > 0 ? { headers } : undefined
+          );
+          const audioResult = await audioResumable.downloadAsync();
+          if (!audioResult || !audioResult.uri || (audioResult.status && audioResult.status >= 400)) {
+            await FileSystem.deleteAsync(localAudioPath, { idempotent: true }).catch(() => {});
+            throw new Error('Download rejected by audio source');
+          }
+          const savedInfo = await FileSystem.getInfoAsync(localAudioPath);
+          if (!savedInfo.exists || (typeof (savedInfo as any).size === 'number' && (savedInfo as any).size < 16384)) {
+            await FileSystem.deleteAsync(localAudioPath, { idempotent: true }).catch(() => {});
+            throw new Error('Downloaded file was incomplete');
+          }
         }
 
-        // Download thumbnail image to covers/${videoId}.jpg (ignoring cover failure gracefully)
+        // Download thumbnail image to covers/${safeFileId}.jpg (ignoring cover failure gracefully)
         let localArtworkPath: string | undefined = undefined;
         if (track.artworkUrl && (track.artworkUrl.startsWith('http://') || track.artworkUrl.startsWith('https://'))) {
           try {
-            const coverPath = `${COVERS_DIR}${track.videoId}.jpg`;
+            const coverPath = `${COVERS_DIR}${safeFileId}.jpg`;
             const coverResumable = FileSystem.createDownloadResumable(track.artworkUrl, coverPath);
             const coverResult = await coverResumable.downloadAsync();
-            if (coverResult && coverResult.uri) {
+            if (coverResult && coverResult.uri && (!coverResult.status || coverResult.status < 400)) {
               localArtworkPath = coverResult.uri;
             }
           } catch (artErr) {
@@ -607,7 +623,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         showToast(`Saved "${track.title}" for offline listening`);
       } catch (err: any) {
         console.error('Download error:', err);
-        showToast(`Download failed: ${err.message || 'Unknown error'}`);
+        showToast(toFriendlyErrorMessage(err, 'Couldn\'t download this track right now'));
       } finally {
         setDownloadingIds((prev) => {
           const next = new Set(prev);
