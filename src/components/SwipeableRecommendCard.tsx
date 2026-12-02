@@ -152,8 +152,8 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
           onPress={() => onTap(track)}
           style={styles.innerCard}
         >
-          <View style={styles.imageWrapper}>
-            <View style={[StyleSheet.absoluteFill, styles.artworkFallback]}>
+          <View style={styles.imageWrapper} pointerEvents="none">
+            <View style={[StyleSheet.absoluteFill, styles.artworkFallback]} pointerEvents="none">
               <Music size={62} color={Colors.mauve} />
             </View>
 

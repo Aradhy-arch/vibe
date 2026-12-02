@@ -265,7 +265,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               style={styles.card}
               activeOpacity={0.82}
             >
-              <View style={styles.coverWrapper}>{renderCoverMosaic(item.artworkPreviews)}</View>
+              <View style={styles.coverWrapper} pointerEvents="none">
+                {renderCoverMosaic(item.artworkPreviews)}
+              </View>
               <Text style={styles.playlistName} numberOfLines={1}>
                 {item.name}
               </Text>

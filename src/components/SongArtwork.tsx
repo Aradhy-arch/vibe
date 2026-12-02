@@ -30,6 +30,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
 
   return (
     <View
+      pointerEvents="none"
       style={[
         styles.container,
         {
@@ -40,7 +41,10 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
       ]}
     >
       {/* 1. Base Layer: Always 100% visible glowing Mauve vinyl icon */}
-      <View style={[StyleSheet.absoluteFill, styles.fallbackBase, { borderRadius }]}>
+      <View
+        pointerEvents="none"
+        style={[StyleSheet.absoluteFill, styles.fallbackBase, { borderRadius }]}
+      >
         <Music size={iconSize || Math.round(size * 0.46)} color={Colors.mauve} />
       </View>
 

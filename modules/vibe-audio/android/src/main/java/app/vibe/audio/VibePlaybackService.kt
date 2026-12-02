@@ -62,7 +62,7 @@ class VibePlaybackService : MediaSessionService() {
     private val queue = mutableListOf<TrackData>()
     private var currentIndex = 0
     private var isLooping = false
-    private var keepPlayingOnClose = true
+    private var keepPlayingOnClose = false
 
     private val artworkOkHttpClient = OkHttpClient.Builder()
         .connectTimeout(4, TimeUnit.SECONDS)
@@ -114,7 +114,7 @@ class VibePlaybackService : MediaSessionService() {
         instance = this
 
         val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
-        keepPlayingOnClose = prefs.getBoolean("keep_playing_on_close", true)
+        keepPlayingOnClose = prefs.getBoolean("keep_playing_on_close", false)
 
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(streamOkHttpClient)
         val dataSourceFactory = DefaultDataSource.Factory(this, okHttpDataSourceFactory)
@@ -289,10 +289,13 @@ class VibePlaybackService : MediaSessionService() {
                         if (isLooping) {
                             exoPlayer.seekTo(0)
                             exoPlayer.play()
-                        } else if (currentIndex + 1 < queue.size) {
-                            skipNext()
-                        } else {
-                            preparePersistentRecommendation()
+                        } else if (listener == null) {
+                            // Only self-advance in native when UI listener is detached (backgrounded)
+                            if (currentIndex + 1 < queue.size) {
+                                skipNext()
+                            } else {
+                                preparePersistentRecommendation()
+                            }
                         }
                     }
                     Player.STATE_READY, Player.STATE_BUFFERING, Player.STATE_IDLE -> emitState()
@@ -354,7 +357,7 @@ class VibePlaybackService : MediaSessionService() {
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         val prefs = getSharedPreferences("vibe_prefs", Context.MODE_PRIVATE)
-        val keepPlaying = prefs.getBoolean("keep_playing_on_close", true)
+        val keepPlaying = prefs.getBoolean("keep_playing_on_close", false)
 
         if (player?.isPlaying == true && keepPlaying) {
             // Keep foreground playback & media notification alive

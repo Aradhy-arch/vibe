@@ -435,6 +435,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 {recommendations.slice(0, 3).map((track, index) => (
                   <View
                     key={track.videoId}
+                    pointerEvents={index === 0 ? 'auto' : 'none'}
                     style={[
                       styles.cardWrapper,
                       {

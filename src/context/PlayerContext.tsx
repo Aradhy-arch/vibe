@@ -10,6 +10,7 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as VibeAudio from '../../modules/vibe-audio';
 import {
   addTrackToPlaylist as dbAddTrackToPlaylist,
+  clearCachedStreamUrl,
   clearRecentTracks as dbClearRecentTracks,
   createPlaylist as dbCreatePlaylist,
   deleteDownloadedTrack as dbDeleteDownloadedTrack,
@@ -75,7 +76,7 @@ interface PlayerContextType {
 }
 
 const defaultSettings: AppSettings = {
-  keepPlayingOnClose: true,
+  keepPlayingOnClose: false,
   seekStep: 5,
   smartAudioMatch: true,
   loopEnabled: false,
@@ -129,7 +130,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   playbackStateRef.current = playbackState;
   const downloadedMapRef = useRef<Map<string, DownloadedTrack>>(new Map());
   const playRequestIdRef = useRef<number>(0);
-  const skipNextRef = useRef<() => Promise<void>>(async () => {});
+  const expectedQueueIndexRef = useRef<number>(0);
+  const loadingUntilRef = useRef<number>(0);
+  const userPausedRef = useRef<boolean>(false);
+  const lastEndedRef = useRef<{ videoId: string; at: number }>({ videoId: '', at: 0 });
+  const retriedVideoIdRef = useRef<string>('');
+  const skipNextRef = useRef<(endedVideoId?: string) => Promise<void>>(async () => {});
+  const playTrackRef = useRef<(track: Track, newQueue?: Track[], index?: number) => Promise<void>>(
+    async () => {}
+  );
 
   const showToast = useCallback((message: string, actionLabel?: string, onAction?: () => void) => {
     if (toastTimerRef.current) {
@@ -234,10 +243,20 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     const subState = VibeAudio.addPlaybackStateListener((newState) => {
       if (!newState || typeof newState !== 'object') return;
+      const inStartupGrace = Date.now() < loadingUntilRef.current && !userPausedRef.current;
+
       setPlaybackState((prev) => ({
         ...prev,
         ...newState,
+        // Keep optimistic playing indicator during initial stream buffering unless user paused
+        isPlaying: inStartupGrace ? true : Boolean(newState.isPlaying),
         currentTrack: newState.currentTrack ?? prev.currentTrack,
+        queueIndex:
+          inStartupGrace
+            ? expectedQueueIndexRef.current
+            : Number.isFinite(newState.queueIndex)
+              ? newState.queueIndex
+              : prev.queueIndex,
         positionMs: Number.isFinite(newState.positionMs) ? newState.positionMs : prev.positionMs,
         durationMs:
           Number.isFinite(newState.durationMs) && newState.durationMs > 0
@@ -246,12 +265,28 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
     });
 
-    const subEnded = VibeAudio.addTrackEndedListener(() => {
+    const subEnded = VibeAudio.addTrackEndedListener((data) => {
       if (playbackStateRef.current.loopMode) return;
-      skipNextRef.current().catch((e) => console.warn('Auto skipNext error', e));
+      const endedId = data?.videoId || '';
+      const now = Date.now();
+      if (endedId && lastEndedRef.current.videoId === endedId && now - lastEndedRef.current.at < 2500) {
+        return;
+      }
+      lastEndedRef.current = { videoId: endedId, at: now };
+      skipNextRef.current(endedId).catch((e) => console.warn('Auto skipNext error', e));
     });
 
-    const subError = VibeAudio.addPlaybackErrorListener((data) => {
+    const subError = VibeAudio.addPlaybackErrorListener(async (data) => {
+      const curTrack = playbackStateRef.current.currentTrack;
+      if (curTrack && curTrack.videoId && retriedVideoIdRef.current !== curTrack.videoId) {
+        retriedVideoIdRef.current = curTrack.videoId;
+        await clearCachedStreamUrl(curTrack.videoId).catch(() => {});
+        const cleanRetryTrack: Track = { ...curTrack, streamUrl: undefined };
+        const curQueue = queueRef.current;
+        const curIdx = expectedQueueIndexRef.current;
+        playTrackRef.current(cleanRetryTrack, curQueue.length > 0 ? curQueue : [cleanRetryTrack], curIdx).catch(() => {});
+        return;
+      }
       showToast(toFriendlyErrorMessage(data?.message, 'Something went wrong playing this track'));
     });
 
@@ -266,6 +301,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (track: Track, newQueue?: Track[], index: number = 0) => {
       if (!track || !track.videoId) return;
       const reqId = ++playRequestIdRef.current;
+      userPausedRef.current = false;
+      loadingUntilRef.current = Date.now() + 3500;
+      if (retriedVideoIdRef.current !== track.videoId) {
+        retriedVideoIdRef.current = '';
+      }
 
       try {
         const filteredQueue =
@@ -277,7 +317,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           ? Math.max(0, Math.min(index, tracksToSet.length - 1))
           : 0;
 
+        expectedQueueIndexRef.current = targetIndex;
         setQueue(tracksToSet);
+
+        // Reflect tapped track immediately in UI before async stream resolution
+        setPlaybackState((prev) => ({
+          ...prev,
+          isPlaying: true,
+          currentTrack: track,
+          queueIndex: targetIndex,
+          positionMs: 0,
+          durationMs: (track.durationSec || 180) * 1000,
+        }));
 
         // Check if this track is downloaded locally for instant offline playback
         const downloaded = downloadedMapRef.current.get(track.videoId);
@@ -324,6 +375,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           await VibeAudio.playTrack(preparedTrack);
         }
 
+        loadingUntilRef.current = Date.now() + 2500;
         setPlaybackState((prev) => ({
           ...prev,
           isPlaying: true,
@@ -332,6 +384,29 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           positionMs: 0,
           durationMs: (preparedTrack.durationSec || 180) * 1000,
         }));
+
+        // Ensure ExoPlayer starts playing automatically without requiring manual Play tap
+        setTimeout(() => {
+          if (reqId !== playRequestIdRef.current || userPausedRef.current) return;
+          VibeAudio.getPlaybackState()
+            .then((st) => {
+              if (reqId === playRequestIdRef.current && !userPausedRef.current && !st.isPlaying) {
+                VibeAudio.play().catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }, 450);
+
+        setTimeout(() => {
+          if (reqId !== playRequestIdRef.current || userPausedRef.current) return;
+          VibeAudio.getPlaybackState()
+            .then((st) => {
+              if (reqId === playRequestIdRef.current && !userPausedRef.current && !st.isPlaying) {
+                VibeAudio.play().catch(() => {});
+              }
+            })
+            .catch(() => {});
+        }, 1400);
 
         // Record in recent tracks SQLite table
         await dbRecordRecentTrack(track);
@@ -344,12 +419,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [refreshRecents, showToast]
   );
 
+  playTrackRef.current = playTrack;
+
   const togglePlayPause = useCallback(async () => {
     try {
       if (playbackState.isPlaying) {
+        userPausedRef.current = true;
+        loadingUntilRef.current = 0;
         await VibeAudio.pause();
         setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
       } else {
+        userPausedRef.current = false;
         await VibeAudio.play();
         setPlaybackState((prev) => ({ ...prev, isPlaying: true }));
       }
@@ -388,16 +468,24 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const isAdvancingRef = useRef(false);
 
-  const skipNext = useCallback(async () => {
+  const skipNext = useCallback(async (endedVideoId?: string) => {
     if (isAdvancingRef.current) return;
     isAdvancingRef.current = true;
     try {
       const curQueue = queueRef.current;
       const curState = playbackStateRef.current;
+      // Prefer deterministic JS index or match endedVideoId so native queueIndex races cannot stall/skip
+      let activeIdx = expectedQueueIndexRef.current;
+      if (endedVideoId && curQueue[activeIdx]?.videoId !== endedVideoId) {
+        const matchedIdx = curQueue.findIndex((t) => t.videoId === endedVideoId);
+        if (matchedIdx !== -1) {
+          activeIdx = matchedIdx;
+        }
+      }
 
       // 1. Advance to next queued song if available
-      if (curState.queueIndex + 1 < curQueue.length) {
-        const nextIdx = curState.queueIndex + 1;
+      if (activeIdx + 1 < curQueue.length) {
+        const nextIdx = activeIdx + 1;
         const nextTrack = curQueue[nextIdx];
         if (nextTrack) {
           await playTrack(nextTrack, curQueue, nextIdx);

@@ -97,7 +97,7 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
   const settingsMap = new Map(existingSettings.map((s) => [s.key, s.value]));
 
   const defaults: Record<string, string> = {
-    keep_playing_on_close: 'true',
+    keep_playing_on_close: 'false',
     seek_step: '5',
     smart_audio_match: 'true',
     loop_enabled: 'false',
@@ -105,6 +105,18 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
 
   for (const [key, val] of Object.entries(defaults)) {
     await database.runAsync('INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)', [key, val]);
+  }
+
+  // One-time migration: default Keep Playing When Closed to OFF for existing installs
+  if (!settingsMap.has('migrated_keep_playing_off_v1')) {
+    await database.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+      'keep_playing_on_close',
+      'false',
+    ]);
+    await database.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+      'migrated_keep_playing_off_v1',
+      'true',
+    ]);
   }
 
   // Purge any stale 404 mock URLs from earlier test sessions
@@ -406,6 +418,12 @@ export async function setCachedStreamUrl(
   );
 }
 
+export async function clearCachedStreamUrl(videoId: string): Promise<void> {
+  if (!videoId) return;
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM stream_cache WHERE video_id = ?', [videoId]);
+}
+
 // ==========================================
 // Settings Key-Value Store
 // ==========================================
@@ -415,7 +433,7 @@ export async function getSettings(): Promise<AppSettings> {
   const rows = await db.getAllAsync<{ key: string; value: string }>('SELECT key, value FROM settings');
   const map = new Map(rows.map((r) => [r.key, r.value]));
 
-  const keepPlaying = map.get('keep_playing_on_close') !== 'false';
+  const keepPlaying = map.get('keep_playing_on_close') === 'true';
   const seekStepVal = parseInt(map.get('seek_step') || '5', 10);
   const seekStep: SeekStep = (seekStepVal === 10 || seekStepVal === 15 ? seekStepVal : 5) as SeekStep;
   const smartAudioMatch = map.get('smart_audio_match') !== 'false';
