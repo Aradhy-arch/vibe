@@ -2,7 +2,34 @@ const {
   withAndroidManifest,
   withProjectBuildGradle,
   withAppBuildGradle,
+  withGradleProperties,
 } = require('@expo/config-plugins');
+
+function withApkSizeOptimizations(config) {
+  return withGradleProperties(config, (config) => {
+    const props = {
+      reactNativeArchitectures: 'arm64-v8a,armeabi-v7a',
+      'expo.useLegacyPackaging': 'true',
+      'android.enableShrinkResourcesInReleaseBuilds': 'true',
+      'android.enableBundleCompression': 'true',
+      'expo.gif.enabled': 'false',
+      'expo.webp.enabled': 'false',
+      'expo.webp.animated': 'false',
+    };
+
+    for (const [key, value] of Object.entries(props)) {
+      const existing = config.modResults.find(
+        (item) => item.type === 'property' && item.key === key
+      );
+      if (existing) {
+        existing.value = value;
+      } else {
+        config.modResults.push({ type: 'property', key, value });
+      }
+    }
+    return config;
+  });
+}
 
 function withJitpackRepository(config) {
   return withProjectBuildGradle(config, (config) => {
@@ -51,6 +78,7 @@ function withCoreLibraryDesugaring(config) {
  * Injects required permissions, JitPack repo, core library desugaring, and VibePlaybackService declaration.
  */
 module.exports = function withVibeAudio(config) {
+  config = withApkSizeOptimizations(config);
   config = withJitpackRepository(config);
   config = withCoreLibraryDesugaring(config);
   return withAndroidManifest(config, (config) => {
