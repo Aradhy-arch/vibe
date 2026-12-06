@@ -1,6 +1,6 @@
 # vibe
 
-A pure, native Android music player built with **Expo (React Native + TypeScript)** and a custom local **Kotlin Native Module (`modules/vibe-audio`)** powered by **Media3 ExoPlayer** and **NewPipeExtractor**.
+A pure, native Android music player built with **Expo (React Native + TypeScript)** and a custom local **Kotlin Native Module**!
 
 ---
 
