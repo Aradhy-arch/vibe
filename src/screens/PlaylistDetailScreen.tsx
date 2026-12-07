@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   FlatList,
   Image,
@@ -19,6 +20,7 @@ import {
   Download,
   Edit2,
   FileDown,
+  Link2,
   ListMusic,
   MoreVertical,
   Play,
@@ -40,6 +42,7 @@ import { Playlist, PlaylistTrack, Track } from '../types';
 import { SongArtwork } from '../components/SongArtwork';
 import {
   exportPlaylistAsVibe,
+  importPlaylistFromUrl,
   pickAndParseVibePlaylist,
 } from '../services/vibePlaylistService';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
@@ -70,6 +73,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
+  const [importLink, setImportLink] = useState('');
+  const [isImportingLink, setIsImportingLink] = useState(false);
   const [trackMenuTarget, setTrackMenuTarget] = useState<{
     track: PlaylistTrack;
     index: number;
@@ -216,6 +222,27 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     } catch (e: any) {
       console.warn('Failed to import .vibe playlist', e);
       showToast(toFriendlyErrorMessage(e, 'Import canceled'));
+    }
+  };
+
+  const handleImportFromLink = async () => {
+    if (!importLink.trim() || isImportingLink) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setIsImportingLink(true);
+    try {
+      const parsed = await importPlaylistFromUrl(importLink.trim());
+      for (const track of parsed.tracks) {
+        await addTrackToPlaylist(playlist.id, track);
+      }
+      await loadTracks();
+      setImportLink('');
+      setIsLinkModalOpen(false);
+      showToast(`Added ${parsed.tracks.length} tracks to "${editedTitle}"`);
+    } catch (e: any) {
+      console.warn('Failed to import from link', e);
+      showToast(toFriendlyErrorMessage(e, 'Could not import playlist from this link'));
+    } finally {
+      setIsImportingLink(false);
     }
   };
 
@@ -551,6 +578,23 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                   </View>
                 </TouchableOpacity>
 
+                <TouchableOpacity
+                  onPress={() => {
+                    setIsMenuOpen(false);
+                    setIsLinkModalOpen(true);
+                  }}
+                  style={styles.menuItem}
+                  activeOpacity={0.7}
+                >
+                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(137, 180, 250, 0.15)' }]}>
+                    <Link2 size={18} color={Colors.sapphire} />
+                  </View>
+                  <View style={styles.menuItemTextGroup}>
+                    <Text style={styles.menuItemTitle}>Import from Link</Text>
+                    <Text style={styles.menuItemSubtitle}>Append tracks from a public playlist link</Text>
+                  </View>
+                </TouchableOpacity>
+
                 <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
 
                 <TouchableOpacity
@@ -568,6 +612,63 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     <Text style={[styles.menuItemTitle, { color: Colors.red }]}>Delete Playlist</Text>
                     <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
                   </View>
+                </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+
+      {/* Import from Link Modal */}
+      <Modal
+        visible={isLinkModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!isImportingLink) setIsLinkModalOpen(false); }}
+      >
+        <TouchableWithoutFeedback onPress={() => !isImportingLink && setIsLinkModalOpen(false)}>
+          <View style={styles.linkModalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={styles.linkModalBox}>
+                <View style={styles.menuHeader}>
+                  <Text style={styles.menuTitle}>Import from Link</Text>
+                  <TouchableOpacity
+                    onPress={() => !isImportingLink && setIsLinkModalOpen(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <X size={20} color={Colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <TextInput
+                  style={styles.linkInput}
+                  placeholder="Paste public playlist link..."
+                  placeholderTextColor={Colors.textMuted}
+                  value={importLink}
+                  onChangeText={setImportLink}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  autoFocus
+                  editable={!isImportingLink}
+                />
+
+                <TouchableOpacity
+                  onPress={handleImportFromLink}
+                  style={[
+                    styles.linkImportBtn,
+                    (!importLink.trim() || isImportingLink) && styles.btnDisabled,
+                  ]}
+                  disabled={!importLink.trim() || isImportingLink}
+                  activeOpacity={0.85}
+                >
+                  {isImportingLink ? (
+                    <ActivityIndicator size="small" color={Colors.canvas} />
+                  ) : (
+                    <>
+                      <Link2 size={16} color={Colors.canvas} />
+                      <Text style={styles.linkImportBtnText}>Append Tracks</Text>
+                    </>
+                  )}
                 </TouchableOpacity>
               </View>
             </TouchableWithoutFeedback>
@@ -790,5 +891,45 @@ const styles = StyleSheet.create({
     color: Colors.textMuted,
     fontSize: 12,
     marginTop: 2,
+  },
+  linkModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  linkModalBox: {
+    width: '100%',
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 20,
+  },
+  linkInput: {
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: Colors.textPrimary,
+    fontSize: 15,
+  },
+  linkImportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.mauve,
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginTop: 14,
+  },
+  linkImportBtnText: {
+    color: Colors.canvas,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

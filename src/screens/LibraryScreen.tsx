@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Image,
   Modal,
@@ -16,19 +17,21 @@ import {
   Check,
   FileDown,
   FolderPlus,
+  Link2,
   ListMusic,
   Play,
   Plus,
   Settings as SettingsIcon,
   Shuffle,
   Trash2,
+  X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
 import { Colors, Typography } from '../theme/catppuccin';
 import { DownloadedTrack, Playlist, Track } from '../types';
-import { pickAndParseVibePlaylist } from '../services/vibePlaylistService';
+import { importPlaylistFromUrl, pickAndParseVibePlaylist } from '../services/vibePlaylistService';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 interface LibraryScreenProps {
@@ -54,8 +57,12 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const [activeTab, setActiveTab] = useState<'playlists' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
+  const [isImportModalOpen, setIsImportModalOpen] = useState(false);
+  const [importLink, setImportLink] = useState('');
+  const [isImportingLink, setIsImportingLink] = useState(false);
 
   const handleImportVibeToLibrary = async () => {
+    setIsImportModalOpen(false);
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const parsed = await pickAndParseVibePlaylist();
@@ -72,6 +79,28 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     } catch (e: any) {
       console.warn('Import vibe error', e);
       showToast(toFriendlyErrorMessage(e, 'Import canceled'));
+    }
+  };
+
+  const handleImportFromLink = async () => {
+    if (!importLink.trim() || isImportingLink) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    setIsImportingLink(true);
+    try {
+      const parsed = await importPlaylistFromUrl(importLink.trim());
+      const title = parsed.title || 'Imported Playlist';
+      const pl = await createPlaylist(title);
+      for (const track of parsed.tracks) {
+        await addTrackToPlaylist(pl.id, track);
+      }
+      setImportLink('');
+      setIsImportModalOpen(false);
+      showToast(`Imported "${pl.name}" (${parsed.tracks.length} tracks)`);
+    } catch (e: any) {
+      console.warn('Import link error', e);
+      showToast(toFriendlyErrorMessage(e, 'Could not import playlist from this link'));
+    } finally {
+      setIsImportingLink(false);
     }
   };
 
@@ -176,10 +205,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <Text style={styles.headerTitle}>Your Library</Text>
           <View style={styles.headerActions}>
             <TouchableOpacity
-              onPress={handleImportVibeToLibrary}
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                setIsImportModalOpen(true);
+              }}
               style={styles.pillBtn}
               activeOpacity={0.8}
-              accessibilityLabel="Import .vibe playlist"
+              accessibilityLabel="Import playlist"
             >
               <FileDown size={15} color={Colors.mauve} />
               <Text style={styles.pillBtnText}>Import</Text>
@@ -393,6 +425,79 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           }
         />
       )}
+
+      {/* Import Playlist Modal (Link or .vibe File) */}
+      <Modal
+        visible={isImportModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => { if (!isImportingLink) setIsImportModalOpen(false); }}
+      >
+        <TouchableWithoutFeedback onPress={() => !isImportingLink && setIsImportModalOpen(false)}>
+          <View style={styles.backdrop}>
+            <TouchableWithoutFeedback>
+              <View style={styles.modalBox}>
+                <View style={styles.modalHeaderRow}>
+                  <Text style={styles.modalTitle}>Import Playlist</Text>
+                  <TouchableOpacity
+                    onPress={() => !isImportingLink && setIsImportModalOpen(false)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <X size={20} color={Colors.textMuted} />
+                  </TouchableOpacity>
+                </View>
+
+                <Text style={styles.importLabel}>From Public Link</Text>
+                <TextInput
+                  style={styles.nameInput}
+                  placeholder="Paste public playlist link..."
+                  placeholderTextColor={Colors.textMuted}
+                  value={importLink}
+                  onChangeText={setImportLink}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                  editable={!isImportingLink}
+                />
+
+                <TouchableOpacity
+                  onPress={handleImportFromLink}
+                  style={[
+                    styles.importPrimaryBtn,
+                    (!importLink.trim() || isImportingLink) && styles.buttonDisabled,
+                  ]}
+                  disabled={!importLink.trim() || isImportingLink}
+                  activeOpacity={0.85}
+                >
+                  {isImportingLink ? (
+                    <ActivityIndicator size="small" color={Colors.canvas} />
+                  ) : (
+                    <>
+                      <Link2 size={16} color={Colors.canvas} />
+                      <Text style={styles.confirmText}>Import from Link</Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+
+                <View style={styles.importDividerRow}>
+                  <View style={styles.importDividerLine} />
+                  <Text style={styles.importDividerText}>OR</Text>
+                  <View style={styles.importDividerLine} />
+                </View>
+
+                <TouchableOpacity
+                  onPress={handleImportVibeToLibrary}
+                  style={styles.importFileBtn}
+                  disabled={isImportingLink}
+                  activeOpacity={0.8}
+                >
+                  <FileDown size={17} color={Colors.mauve} />
+                  <Text style={styles.importFileBtnText}>Choose .vibe File</Text>
+                </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
 
       {/* Create Playlist Modal */}
       <Modal
@@ -762,5 +867,60 @@ const styles = StyleSheet.create({
   },
   buttonDisabled: {
     opacity: 0.5,
+  },
+  modalHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  importLabel: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    fontWeight: '600',
+    marginBottom: 8,
+  },
+  importPrimaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.mauve,
+    paddingVertical: 11,
+    borderRadius: 12,
+    marginTop: 12,
+  },
+  importDividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginVertical: 14,
+  },
+  importDividerLine: {
+    flex: 1,
+    height: 1,
+    backgroundColor: Colors.borderSubtle,
+  },
+  importDividerText: {
+    ...Typography.caption,
+    fontSize: 11,
+    color: Colors.textMuted,
+    fontWeight: '700',
+  },
+  importFileBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    paddingVertical: 11,
+    borderRadius: 12,
+  },
+  importFileBtnText: {
+    color: Colors.mauve,
+    fontSize: 14,
+    fontWeight: '600',
   },
 });
