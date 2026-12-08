@@ -63,6 +63,21 @@ function sanitizeForLyrics(text: string): string {
     .trim();
 }
 
+async function fetchWithTimeout(url: string, timeoutMs: number = 8000): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'VibeMusic/1.0 (https://github.com/Aradhy-arch/vibe)',
+      },
+    });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Fetches synced and plain lyrics using LRCLIB API with smart fallback.
  */
@@ -86,18 +101,15 @@ export async function getTrackLyrics(
       url += `&duration=${Math.round(durationSec)}`;
     }
 
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'VibeMusic/1.0 (https://github.com/vibe-music)',
-      },
-    });
+    const res = await fetchWithTimeout(url, 8000);
 
     if (res.ok) {
       const data = await res.json();
-      const synced = data.syncedLyrics ? parseLrcLyrics(data.syncedLyrics) : null;
+      const parsedSynced = data.syncedLyrics ? parseLrcLyrics(data.syncedLyrics) : null;
+      const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
       const plain = data.plainLyrics || null;
 
-      if ((synced && synced.length > 0) || plain) {
+      if (synced || plain) {
         const result: TrackLyrics = { synced, plain };
         lyricsCache.set(cacheKey, result);
         return result;
@@ -110,11 +122,7 @@ export async function getTrackLyrics(
   // 2. Fallback to Fuzzy Search via /api/search
   try {
     const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`)}`;
-    const res = await fetch(searchUrl, {
-      headers: {
-        'User-Agent': 'VibeMusic/1.0 (https://github.com/vibe-music)',
-      },
-    });
+    const res = await fetchWithTimeout(searchUrl, 8000);
 
     if (res.ok) {
       const results: any = await res.json();
@@ -126,10 +134,11 @@ export async function getTrackLyrics(
           results[0];
 
         if (best) {
-          const synced = best.syncedLyrics ? parseLrcLyrics(best.syncedLyrics) : null;
+          const parsedSynced = best.syncedLyrics ? parseLrcLyrics(best.syncedLyrics) : null;
+          const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
           const plain = best.plainLyrics || null;
 
-          if ((synced && synced.length > 0) || plain) {
+          if (synced || plain) {
             const result: TrackLyrics = { synced, plain };
             lyricsCache.set(cacheKey, result);
             return result;

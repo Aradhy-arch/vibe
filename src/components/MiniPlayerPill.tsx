@@ -97,76 +97,78 @@ export const MiniPlayerPill: React.FC = () => {
         animatedStyle,
       ]}
     >
-      <GestureDetector gesture={panGesture}>
-        <TouchableOpacity
-          activeOpacity={0.92}
-          onPress={expandNowPlaying}
-          style={styles.bar}
-          accessibilityLabel="Open now playing"
-        >
-          {/* Album Art */}
-          <SongArtwork
-            uri={currentTrack.artworkUrl}
-            size={44}
-            borderRadius={9}
-            iconSize={20}
-          />
-
-          {/* Track Meta */}
-          <View style={styles.infoWrapper}>
-            <Text style={styles.title} numberOfLines={1}>
-              {currentTrack.title}
-            </Text>
-            <View style={styles.subRow}>
-              {downloaded && (
-                <View style={styles.offlineDotWrap}>
-                  <Check size={10} color={Colors.green} strokeWidth={3} />
-                </View>
-              )}
-              <Text style={styles.artist} numberOfLines={1}>
-                {isTrackLoading ? 'Loading audio...' : currentTrack.artist}
-              </Text>
-            </View>
-          </View>
-
-          {/* Controls */}
-          <View style={styles.controls}>
-            <TouchableOpacity
-              onPress={handlePlayPause}
-              style={styles.playBtn}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
-            >
-              {isTrackLoading ? (
-                <ActivityIndicator size="small" color={Colors.canvas} />
-              ) : playbackState.isPlaying ? (
-                <Pause size={18} color={Colors.canvas} fill={Colors.canvas} />
-              ) : (
-                <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 1.5 }} />
-              )}
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              onPress={handleSkipNext}
-              style={styles.nextBtn}
-              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              accessibilityLabel="Skip to next track"
-            >
-              <SkipForward size={20} color={Colors.textPrimary} />
-            </TouchableOpacity>
-          </View>
-
-          {/* Crisp Mauve Progress Bar Along Bottom Edge */}
-          <View style={styles.progressBarTrack}>
-            <View
-              style={[
-                styles.progressBarFill,
-                { width: `${Math.max(progressRatio * 100, 1)}%` },
-              ]}
+      <View style={styles.bar}>
+        <GestureDetector gesture={panGesture}>
+          <TouchableOpacity
+            activeOpacity={0.92}
+            onPress={expandNowPlaying}
+            style={styles.barMainTap}
+            accessibilityLabel="Open now playing"
+          >
+            {/* Album Art */}
+            <SongArtwork
+              uri={currentTrack.artworkUrl}
+              size={44}
+              borderRadius={9}
+              iconSize={20}
             />
-          </View>
-        </TouchableOpacity>
-      </GestureDetector>
+
+            {/* Track Meta */}
+            <View style={styles.infoWrapper}>
+              <Text style={styles.title} numberOfLines={1}>
+                {currentTrack.title}
+              </Text>
+              <View style={styles.subRow}>
+                {downloaded && (
+                  <View style={styles.offlineDotWrap}>
+                    <Check size={10} color={Colors.green} strokeWidth={3} />
+                  </View>
+                )}
+                <Text style={styles.artist} numberOfLines={1}>
+                  {isTrackLoading ? 'Loading audio...' : currentTrack.artist}
+                </Text>
+              </View>
+            </View>
+          </TouchableOpacity>
+        </GestureDetector>
+
+        {/* Controls kept outside GestureDetector so Play/Pause & Next taps never conflict with drag */}
+        <View style={styles.controls}>
+          <TouchableOpacity
+            onPress={handlePlayPause}
+            style={styles.playBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
+          >
+            {isTrackLoading ? (
+              <ActivityIndicator size="small" color={Colors.canvas} />
+            ) : playbackState.isPlaying ? (
+              <Pause size={18} color={Colors.canvas} fill={Colors.canvas} />
+            ) : (
+              <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 1.5 }} />
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={handleSkipNext}
+            style={styles.nextBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel="Skip to next track"
+          >
+            <SkipForward size={20} color={Colors.textPrimary} />
+          </TouchableOpacity>
+        </View>
+
+        {/* Crisp Mauve Progress Bar Along Bottom Edge */}
+        <View style={styles.progressBarTrack} pointerEvents="none">
+          <View
+            style={[
+              styles.progressBarFill,
+              { width: `${Math.max(progressRatio * 100, 1)}%` },
+            ]}
+          />
+        </View>
+      </View>
     </Animated.View>
   );
 };
@@ -195,6 +197,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.45,
     shadowRadius: 14,
     elevation: 10,
+  },
+  barMainTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
   },
   infoWrapper: {
     flex: 1,

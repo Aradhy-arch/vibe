@@ -324,7 +324,6 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         initialNumToRender={12}
         maxToRenderPerBatch={12}
         windowSize={7}
-        removeClippedSubviews
         contentContainerStyle={{
           paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 150,
         }}

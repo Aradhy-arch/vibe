@@ -1,7 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BackHandler,
-  Modal,
   PermissionsAndroid,
   Platform,
   StyleSheet,
@@ -457,17 +456,15 @@ const MainNavigator: React.FC = () => {
       {/* Expandable Now Playing Fullscreen Sheet */}
       <NowPlayingSheet />
 
-      {/* Tactile Toast */}
-      <AppToast />
+      {/* Settings In-Tree Overlay (avoids nested Modals & keeps Toast visible) */}
+      {isSettingsOpen && (
+        <View style={styles.settingsOverlay}>
+          <SettingsScreen onBack={() => setIsSettingsOpen(false)} />
+        </View>
+      )}
 
-      {/* Settings Modal */}
-      <Modal
-        visible={isSettingsOpen}
-        animationType="slide"
-        onRequestClose={() => setIsSettingsOpen(false)}
-      >
-        <SettingsScreen onBack={() => setIsSettingsOpen(false)} />
-      </Modal>
+      {/* Tactile Toast (rendered last so it floats above sheets & overlays) */}
+      <AppToast />
     </View>
   );
 };
@@ -541,6 +538,11 @@ const styles = StyleSheet.create({
   },
   container: {
     flex: 1,
+    backgroundColor: Colors.canvas,
+  },
+  settingsOverlay: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 1800,
     backgroundColor: Colors.canvas,
   },
   safeArea: {

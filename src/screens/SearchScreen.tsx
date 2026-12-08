@@ -206,7 +206,6 @@ export const SearchScreen: React.FC = () => {
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
-          removeClippedSubviews
           contentContainerStyle={styles.resultsList}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"

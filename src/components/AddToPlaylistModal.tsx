@@ -2,11 +2,11 @@ import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   Modal,
+  Pressable,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { Check, Plus, X } from 'lucide-react-native';
@@ -20,12 +20,14 @@ interface AddToPlaylistModalProps {
   visible: boolean;
   onClose: () => void;
   track: Track | null;
+  asOverlay?: boolean;
 }
 
 export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   visible,
   onClose,
   track,
+  asOverlay = false,
 }) => {
   const { playlists, createPlaylist, addTrackToPlaylist, showToast } = usePlayer();
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -49,10 +51,10 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
     };
   }, [visible, track?.videoId]);
 
-  if (!track) return null;
+  if (!track || !visible) return null;
 
   const handleSelectPlaylist = async (playlistId: string, playlistName: string) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     if (addedIds.has(playlistId)) {
       showToast(`Already in ${playlistName}`);
       return;
@@ -71,7 +73,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 
   const handleCreateAndAdd = async () => {
     if (!newPlaylistName.trim()) return;
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     const newPl = await createPlaylist(newPlaylistName.trim());
     await addTrackToPlaylist(newPl.id, track);
     setNewPlaylistName('');
@@ -80,112 +82,122 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
     onClose();
   };
 
+  const modalContent = (
+    <View style={styles.backdrop}>
+      <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
+      <View style={styles.modalContent}>
+        <View style={styles.header}>
+          <Text style={styles.headerTitle}>Add to Playlist</Text>
+          <TouchableOpacity
+            onPress={onClose}
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          >
+            <X size={20} color={Colors.textSecondary} />
+          </TouchableOpacity>
+        </View>
+
+        <Text style={styles.trackInfo} numberOfLines={1}>
+          {track.title} • {track.artist}
+        </Text>
+
+        {isCreatingNew ? (
+          <View style={styles.createBox}>
+            <TextInput
+              style={styles.newPlaylistInput}
+              placeholder="Playlist name..."
+              placeholderTextColor={Colors.textMuted}
+              value={newPlaylistName}
+              onChangeText={setNewPlaylistName}
+              autoFocus
+            />
+            <View style={styles.createActions}>
+              <TouchableOpacity
+                onPress={() => setIsCreatingNew(false)}
+                style={styles.cancelButton}
+              >
+                <Text style={styles.cancelText}>Cancel</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={handleCreateAndAdd}
+                style={[
+                  styles.createButton,
+                  !newPlaylistName.trim() && styles.buttonDisabled,
+                ]}
+                disabled={!newPlaylistName.trim()}
+              >
+                <Text style={styles.createText}>Create & Add</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        ) : (
+          <TouchableOpacity
+            onPress={() => setIsCreatingNew(true)}
+            style={styles.newPlaylistRow}
+            activeOpacity={0.7}
+          >
+            <View style={styles.newIconBox}>
+              <Plus size={18} color={Colors.mauve} />
+            </View>
+            <Text style={styles.newPlaylistLabel}>New Playlist</Text>
+          </TouchableOpacity>
+        )}
+
+        <FlatList
+          data={playlists}
+          keyExtractor={(item) => item.id}
+          style={styles.list}
+          contentContainerStyle={{ paddingVertical: 8 }}
+          keyboardShouldPersistTaps="handled"
+          renderItem={({ item }) => {
+            const isAdded = addedIds.has(item.id);
+            return (
+              <TouchableOpacity
+                onPress={() => handleSelectPlaylist(item.id, item.name)}
+                style={styles.playlistRow}
+                activeOpacity={0.7}
+              >
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.playlistName} numberOfLines={1}>
+                    {item.name}
+                  </Text>
+                  <Text style={styles.playlistMeta}>
+                    {item.trackCount || 0} tracks
+                  </Text>
+                </View>
+                {isAdded && (
+                  <View style={styles.checkBadge}>
+                    <Check size={16} color={Colors.mauve} />
+                  </View>
+                )}
+              </TouchableOpacity>
+            );
+          }}
+          ListEmptyComponent={
+            !isCreatingNew ? (
+              <Text style={styles.emptyText}>No playlists yet. Create one!</Text>
+            ) : undefined
+          }
+        />
+      </View>
+    </View>
+  );
+
+  if (asOverlay) {
+    return <View style={styles.overlayRoot}>{modalContent}</View>;
+  }
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
-      <TouchableWithoutFeedback onPress={onClose}>
-        <View style={styles.backdrop}>
-          <TouchableWithoutFeedback>
-            <View style={styles.modalContent}>
-              <View style={styles.header}>
-                <Text style={styles.headerTitle}>Add to Playlist</Text>
-                <TouchableOpacity
-                  onPress={onClose}
-                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-                >
-                  <X size={20} color={Colors.textSecondary} />
-                </TouchableOpacity>
-              </View>
-
-              <Text style={styles.trackInfo} numberOfLines={1}>
-                {track.title} • {track.artist}
-              </Text>
-
-              {isCreatingNew ? (
-                <View style={styles.createBox}>
-                  <TextInput
-                    style={styles.newPlaylistInput}
-                    placeholder="Playlist name..."
-                    placeholderTextColor={Colors.textMuted}
-                    value={newPlaylistName}
-                    onChangeText={setNewPlaylistName}
-                    autoFocus
-                  />
-                  <View style={styles.createActions}>
-                    <TouchableOpacity
-                      onPress={() => setIsCreatingNew(false)}
-                      style={styles.cancelButton}
-                    >
-                      <Text style={styles.cancelText}>Cancel</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      onPress={handleCreateAndAdd}
-                      style={[
-                        styles.createButton,
-                        !newPlaylistName.trim() && styles.buttonDisabled,
-                      ]}
-                      disabled={!newPlaylistName.trim()}
-                    >
-                      <Text style={styles.createText}>Create & Add</Text>
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ) : (
-                <TouchableOpacity
-                  onPress={() => setIsCreatingNew(true)}
-                  style={styles.newPlaylistRow}
-                  activeOpacity={0.7}
-                >
-                  <View style={styles.newIconBox}>
-                    <Plus size={18} color={Colors.mauve} />
-                  </View>
-                  <Text style={styles.newPlaylistLabel}>New Playlist</Text>
-                </TouchableOpacity>
-              )}
-
-              <FlatList
-                data={playlists}
-                keyExtractor={(item) => item.id}
-                style={styles.list}
-                contentContainerStyle={{ paddingVertical: 8 }}
-                renderItem={({ item }) => {
-                  const isAdded = addedIds.has(item.id);
-                  return (
-                    <TouchableOpacity
-                      onPress={() => handleSelectPlaylist(item.id, item.name)}
-                      style={styles.playlistRow}
-                      activeOpacity={0.7}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.playlistName} numberOfLines={1}>
-                          {item.name}
-                        </Text>
-                        <Text style={styles.playlistMeta}>
-                          {item.trackCount || 0} tracks
-                        </Text>
-                      </View>
-                      {isAdded && (
-                        <View style={styles.checkBadge}>
-                          <Check size={16} color={Colors.mauve} />
-                        </View>
-                      )}
-                    </TouchableOpacity>
-                  );
-                }}
-                ListEmptyComponent={
-                  !isCreatingNew ? (
-                    <Text style={styles.emptyText}>No playlists yet. Create one!</Text>
-                  ) : undefined
-                }
-              />
-            </View>
-          </TouchableWithoutFeedback>
-        </View>
-      </TouchableWithoutFeedback>
+      {modalContent}
     </Modal>
   );
 };
 
 const styles = StyleSheet.create({
+  overlayRoot: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 80,
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0, 0, 0, 0.7)',

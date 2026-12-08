@@ -297,7 +297,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           initialNumToRender={8}
           maxToRenderPerBatch={8}
           windowSize={7}
-          removeClippedSubviews
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
@@ -345,7 +344,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           initialNumToRender={12}
           maxToRenderPerBatch={12}
           windowSize={7}
-          removeClippedSubviews
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
             downloadedTracks.length > 0 ? (
