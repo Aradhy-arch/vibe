@@ -44,7 +44,7 @@
     "@types/react": "~19.3.0",
     "typescript": "~5.8.0"
   },
-  "license": "MIT",
+  "license": "GPL-3.0-or-later",
   "repository": {
     "type": "git",
     "url": "https://github.com/Aradhy-arch/vibe.git"
