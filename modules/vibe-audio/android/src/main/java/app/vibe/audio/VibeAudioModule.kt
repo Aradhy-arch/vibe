@@ -129,9 +129,9 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         }
 
         OnNewIntent { intent: Intent ->
-            if (intent.action == Intent.ACTION_SEND) {
+            if (intent.action == Intent.ACTION_SEND || intent.action == Intent.ACTION_VIEW) {
                 moduleScope.launch(Dispatchers.IO) {
-                    val payload = resolveSendIntentPayload(intent)
+                    val payload = resolveIncomingIntentPayload(intent)
                     if (payload != null) {
                         withContext(Dispatchers.Main) {
                             try {
@@ -374,6 +374,21 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         )
     }
 
+    private fun resolveIncomingIntentPayload(intent: Intent): Map<String, Any?>? {
+        if (intent.action == Intent.ACTION_VIEW) {
+            val viewUri = intent.data ?: return null
+            val scheme = viewUri.scheme?.lowercase() ?: ""
+            if (scheme != "content" && scheme != "file") {
+                return null
+            }
+            val payload = resolveUriPayload(viewUri.toString())
+            intent.action = null
+            intent.data = null
+            return payload
+        }
+        return resolveSendIntentPayload(intent)
+    }
+
     private fun resolveSendIntentPayload(intent: Intent): Map<String, Any?>? {
         if (intent.action != Intent.ACTION_SEND) return null
         val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -404,7 +419,7 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         return try {
             val activity = appContext.activityProvider?.currentActivity ?: return null
             val intent = activity.intent ?: return null
-            resolveSendIntentPayload(intent)
+            resolveIncomingIntentPayload(intent)
         } catch (t: Throwable) {
             Log.w("VibeAudioModule", "extractPendingSendIntentFromActivity failed", t)
             null

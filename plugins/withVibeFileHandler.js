@@ -51,6 +51,7 @@ module.exports = function withVibeFileHandler(config) {
       mainActivity['intent-filter'] = [];
     }
 
+    // 1. Path-based VIEW filter (with */* MIME) for File Managers, Browsers, Telegram
     const hasViewWithMime = mainActivity['intent-filter'].some(
       (f) =>
         f.action?.some((a) => a.$?.['android:name'] === 'android.intent.action.VIEW') &&
@@ -70,6 +71,7 @@ module.exports = function withVibeFileHandler(config) {
       });
     }
 
+    // 2. Path-based VIEW filter (without MIME) when Android file managers omit MIME type
     const hasViewWithoutMime = mainActivity['intent-filter'].some(
       (f) =>
         f.action?.some((a) => a.$?.['android:name'] === 'android.intent.action.VIEW') &&
@@ -89,6 +91,37 @@ module.exports = function withVibeFileHandler(config) {
       });
     }
 
+    // 3. Path-free VIEW filter for WhatsApp/Telegram/cloud providers whose content:// URIs use opaque IDs without ".vibe" in the URI path
+    const hasOpaqueContentView = mainActivity['intent-filter'].some(
+      (f) =>
+        f.action?.some((a) => a.$?.['android:name'] === 'android.intent.action.VIEW') &&
+        f.data?.some(
+          (d) =>
+            d.$?.['android:scheme'] === 'content' &&
+            d.$?.['android:mimeType'] === 'application/octet-stream' &&
+            !d.$?.['android:pathPattern']
+        )
+    );
+
+    if (!hasOpaqueContentView) {
+      mainActivity['intent-filter'].push({
+        action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
+        category: [
+          { $: { 'android:name': 'android.intent.category.DEFAULT' } },
+          { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
+        ],
+        data: [
+          { $: { 'android:scheme': 'content', 'android:mimeType': 'application/octet-stream' } },
+          { $: { 'android:scheme': 'content', 'android:mimeType': 'text/plain' } },
+          { $: { 'android:scheme': 'content', 'android:mimeType': 'application/vibe' } },
+          { $: { 'android:scheme': 'content', 'android:mimeType': 'application/x-vibe' } },
+          { $: { 'android:scheme': 'file', 'android:mimeType': 'application/octet-stream' } },
+          { $: { 'android:scheme': 'file', 'android:mimeType': 'text/plain' } },
+        ],
+      });
+    }
+
+    // 4. SEND filter for "Share -> Vibe" fallback
     const hasSendFilter = mainActivity['intent-filter'].some(
       (f) =>
         f.action?.some((a) => a.$?.['android:name'] === 'android.intent.action.SEND') &&

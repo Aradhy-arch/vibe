@@ -160,11 +160,28 @@ const MainNavigator: React.FC = () => {
   }, []);
 
   // Handle cold & warm incoming .vibe files from WhatsApp / Files / Share Sheet
+  const lastHandledIncomingRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
   useEffect(() => {
+    const isDuplicateIncoming = (key: string): boolean => {
+      if (!key) return false;
+      const now = Date.now();
+      if (lastHandledIncomingRef.current.key === key && now - lastHandledIncomingRef.current.at < 3500) {
+        return true;
+      }
+      lastHandledIncomingRef.current = { key, at: now };
+      return false;
+    };
+
     const applyImportedResult = async (
-      res: { playlist: Playlist; addedCount: number } | null | undefined
+      res: { playlist: Playlist; addedCount: number } | null | undefined,
+      wasExplicitShareOrFile?: boolean
     ) => {
-      if (!res) return;
+      if (!res) {
+        if (wasExplicitShareOrFile) {
+          showToast('This file is not a valid .vibe playlist');
+        }
+        return;
+      }
       await refreshPlaylists();
       setActiveTab('library');
       setSelectedPlaylist(res.playlist);
@@ -173,9 +190,12 @@ const MainNavigator: React.FC = () => {
 
     const handleIncomingUrl = async (url: string | null | undefined) => {
       if (!url) return;
+      const lower = url.toLowerCase();
+      if (!lower.startsWith('content://') && !lower.startsWith('file://')) return;
+      if (isDuplicateIncoming(url)) return;
       try {
         const res = await importVibeFromIncomingUri(url);
-        await applyImportedResult(res);
+        await applyImportedResult(res, true);
       } catch (e) {
         console.warn('Incoming .vibe import failed', e);
       }
@@ -183,17 +203,27 @@ const MainNavigator: React.FC = () => {
 
     Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
     VibeAudio.consumePendingShareIntent()
-      .then((payload) => importResolvedVibePayload(payload))
-      .then(applyImportedResult)
+      .then(async (payload) => {
+        if (!payload) return;
+        const key = payload.uri || payload.fileName || 'pending';
+        if (isDuplicateIncoming(key)) return;
+        const res = await importResolvedVibePayload(payload);
+        await applyImportedResult(res, true);
+      })
       .catch(() => {});
 
     const urlSub = Linking.addEventListener('url', (event) => {
       handleIncomingUrl(event.url);
     });
-    const shareSub = VibeAudio.addIncomingShareListener((payload) => {
-      importResolvedVibePayload(payload)
-        .then(applyImportedResult)
-        .catch((e) => console.warn('Incoming share .vibe import failed', e));
+    const shareSub = VibeAudio.addIncomingShareListener(async (payload) => {
+      const key = payload.uri || payload.fileName || 'share';
+      if (isDuplicateIncoming(key)) return;
+      try {
+        const res = await importResolvedVibePayload(payload);
+        await applyImportedResult(res, true);
+      } catch (e) {
+        console.warn('Incoming share .vibe import failed', e);
+      }
     });
     return () => {
       urlSub.remove();
