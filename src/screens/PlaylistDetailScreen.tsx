@@ -54,6 +54,51 @@ interface PlaylistDetailScreenProps {
   onBack: () => void;
 }
 
+interface PlaylistTrackRowProps {
+  item: PlaylistTrack;
+  index: number;
+  isCurrent: boolean;
+  durationLabel: string;
+  onPlay: (index: number) => void;
+  onMore: (track: PlaylistTrack, index: number) => void;
+}
+
+const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
+  ({ item, index, isCurrent, durationLabel, onPlay, onMore }) => (
+    <View style={[styles.trackRow, isCurrent && styles.trackRowActive]}>
+      <TouchableOpacity
+        onPress={() => onPlay(index)}
+        style={styles.trackMain}
+        activeOpacity={0.75}
+      >
+        <SongArtwork uri={item.artworkUrl} size={46} borderRadius={8} />
+        <View style={styles.meta}>
+          <Text
+            style={[styles.trackTitle, isCurrent && { color: Colors.mauve }]}
+            numberOfLines={1}
+          >
+            {item.title}
+          </Text>
+          <Text style={styles.trackArtist} numberOfLines={1}>
+            {item.artist} • {durationLabel}
+          </Text>
+        </View>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          onMore(item, index);
+        }}
+        style={styles.trackMoreBtn}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+      >
+        <MoreVertical size={18} color={Colors.textSecondary} />
+      </TouchableOpacity>
+    </View>
+  )
+);
+
 export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   playlist,
   onBack,
@@ -273,6 +318,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       <FlatList
         data={tracks}
         keyExtractor={(item) => item.id}
+        initialNumToRender={12}
+        maxToRenderPerBatch={12}
+        windowSize={7}
+        removeClippedSubviews
         contentContainerStyle={{
           paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 150,
         }}
@@ -384,42 +433,16 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
             </View>
           </LinearGradient>
         }
-        renderItem={({ item, index }) => {
-          const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
-          return (
-            <View style={styles.trackRow}>
-              <TouchableOpacity
-                onPress={() => handlePlayFromTrack(index)}
-                style={styles.trackMain}
-                activeOpacity={0.75}
-              >
-                <SongArtwork uri={item.artworkUrl} size={46} borderRadius={8} />
-                <View style={styles.meta}>
-                  <Text
-                    style={[styles.trackTitle, isCurrent && { color: Colors.mauve }]}
-                    numberOfLines={1}
-                  >
-                    {item.title}
-                  </Text>
-                  <Text style={styles.trackArtist} numberOfLines={1}>
-                    {item.artist} • {formatDuration(item.durationSec)}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setTrackMenuTarget({ track: item, index });
-                }}
-                style={styles.trackMoreBtn}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <MoreVertical size={18} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            </View>
-          );
-        }}
+        renderItem={({ item, index }) => (
+          <PlaylistTrackRow
+            item={item}
+            index={index}
+            isCurrent={playbackState.currentTrack?.videoId === item.videoId}
+            durationLabel={formatDuration(item.durationSec)}
+            onPlay={handlePlayFromTrack}
+            onMore={(t, idx) => setTrackMenuTarget({ track: t, index: idx })}
+          />
+        )}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             <ListMusic size={48} color={Colors.textMuted} />
@@ -863,6 +886,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     paddingHorizontal: 18,
     paddingVertical: 8,
+  },
+  trackRowActive: {
+    backgroundColor: 'rgba(203, 166, 247, 0.08)',
   },
   trackMain: {
     flex: 1,

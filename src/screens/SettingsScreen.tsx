@@ -31,6 +31,7 @@ import * as Haptics from 'expo-haptics';
 import * as Updates from 'expo-updates';
 import { usePlayer } from '../context/PlayerContext';
 import { CloudConflictModal } from '../components/CloudConflictModal';
+import { VibeLogo } from '../components/VibeLogo';
 import { getAppProfile } from '../db/database';
 import { clearAllDismissed } from '../services/audioService';
 import {
@@ -553,10 +554,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         </View>
 
         <View style={styles.settingCard}>
-          <Text style={styles.brandTitle}>vibe</Text>
-          <Text style={styles.brandSubtitle}>Version 1.0.0 (Production Native)</Text>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <VibeLogo size={28} />
+            <View>
+              <Text style={styles.brandTitle}>vibe</Text>
+              <Text style={styles.brandSubtitle}>Version 1.0.0</Text>
+            </View>
+          </View>
           <Text style={styles.brandPhilosophy}>
-            Built strictly by the people, for the people. Zero ads, zero accounts or sign-in, zero telemetry or data collection, and zero monetization.
+            Built strictly by the people, for the people. Zero ads, optional Cloud Save, zero telemetry, and 100% offline-first.
           </Text>
         </View>
 

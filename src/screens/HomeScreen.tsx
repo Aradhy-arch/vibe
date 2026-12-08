@@ -28,6 +28,7 @@ import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
+import { VibeLogo } from '../components/VibeLogo';
 import { usePlayer } from '../context/PlayerContext';
 import { getAppProfile, removeLikedTrack, saveLikedTrack } from '../db/database';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
@@ -280,6 +281,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.headerRow}>
           <View style={{ flex: 1, marginRight: 12 }}>
             <View style={styles.brandBadge}>
+              <VibeLogo size={13} />
               <Text style={styles.brandBadgeText}>vibe</Text>
             </View>
             <Text style={styles.greetingText} numberOfLines={2}>
@@ -714,13 +716,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   brandBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
     alignSelf: 'flex-start',
     backgroundColor: 'rgba(203, 166, 247, 0.14)',
     borderColor: Colors.borderAccent,
     borderWidth: 1,
     borderRadius: 999,
     paddingHorizontal: 9,
-    paddingVertical: 2,
+    paddingVertical: 3,
     marginBottom: 4,
   },
   brandBadgeText: {

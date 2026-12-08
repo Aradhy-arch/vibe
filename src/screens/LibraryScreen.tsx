@@ -286,6 +286,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           data={playlists}
           keyExtractor={(item) => item.id}
           numColumns={2}
+          initialNumToRender={8}
+          maxToRenderPerBatch={8}
+          windowSize={7}
+          removeClippedSubviews
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={styles.listContent}
           renderItem={({ item }) => (
@@ -330,6 +334,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           key="library-downloaded-list"
           data={downloadedTracks || []}
           keyExtractor={(item, index) => item?.videoId || `dl_${index}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={styles.listContent}
           ListHeaderComponent={
             downloadedTracks.length > 0 ? (

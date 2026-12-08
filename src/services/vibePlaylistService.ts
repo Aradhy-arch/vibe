@@ -449,6 +449,89 @@ async function importViaWebPageFallback(
   return hydrated.length > 0 ? { title: cleanTitle, tracks: hydrated } : null;
 }
 
+function withTimeout<T>(promise: Promise<T>, ms: number, fallback: T): Promise<T> {
+  return Promise.race([
+    promise,
+    new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms)),
+  ]);
+}
+
+/**
+ * Resolves each imported track against YouTube Music (via VibeAudio.searchTracks)
+ * in concurrent batches to fetch original per-song cover art and instant playback IDs.
+ */
+async function enrichTracksWithYouTubeArtwork(tracks: Track[]): Promise<Track[]> {
+  if (tracks.length === 0) return tracks;
+
+  const BATCH_SIZE = 6;
+  const enriched = [...tracks];
+  const seenVideoIds = new Set<string>();
+
+  const resolveOne = async (track: Track): Promise<Track> => {
+    const query =
+      track.artist && track.artist !== 'Unknown Artist'
+        ? `${track.title} ${track.artist}`
+        : track.title;
+
+    try {
+      const results = await withTimeout(
+        VibeAudio.searchTracks(query, true),
+        4500,
+        [] as Track[]
+      );
+      const best = results.find(
+        (r) =>
+          Boolean(r?.videoId) &&
+          Boolean(r?.artworkUrl && r.artworkUrl.trim().length > 0)
+      ) || results[0];
+
+      if (best && best.videoId) {
+        const resolvedId = seenVideoIds.has(best.videoId)
+          ? track.videoId
+          : best.videoId;
+        seenVideoIds.add(resolvedId);
+        return {
+          ...track,
+          videoId: resolvedId,
+          artworkUrl: best.artworkUrl?.trim() || track.artworkUrl,
+          durationSec:
+            best.durationSec && best.durationSec > 0
+              ? best.durationSec
+              : track.durationSec,
+        };
+      }
+    } catch {
+      // Fallback below
+    }
+
+    if (track.videoId.startsWith('sp_')) {
+      const spId = track.videoId.slice(3);
+      if (/^[a-zA-Z0-9]{15,30}$/.test(spId)) {
+        const single = await withTimeout(
+          fetchSingleTrackViaEmbedOrOembed(spId, track.artworkUrl),
+          3500,
+          null
+        );
+        if (single?.artworkUrl) {
+          return { ...track, artworkUrl: single.artworkUrl };
+        }
+      }
+    }
+
+    return track;
+  };
+
+  for (let i = 0; i < enriched.length; i += BATCH_SIZE) {
+    const batch = enriched.slice(i, i + BATCH_SIZE);
+    const resolvedBatch = await Promise.all(batch.map(resolveOne));
+    for (let j = 0; j < resolvedBatch.length; j++) {
+      enriched[i + j] = resolvedBatch[j];
+    }
+  }
+
+  return enriched;
+}
+
 /**
  * Imports tracks and metadata from a public playlist or album link without requiring login or API keys.
  */
@@ -490,6 +573,8 @@ export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibeP
     throw new Error('Unsupported or invalid playlist link');
   }
 
+  let basePlaylist: ParsedVibePlaylist | null = null;
+
   // Strategy 1: Embed endpoint (__NEXT_DATA__)
   try {
     const embedUrl = `https://open.spotify.com/embed/${target.type}/${target.id}`;
@@ -510,7 +595,7 @@ export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibeP
         const parsedJson = JSON.parse(scriptMatch[1]);
         const mapped = mapEmbedEntityToPlaylist(parsedJson, target);
         if (mapped && mapped.tracks.length > 0) {
-          return mapped;
+          basePlaylist = mapped;
         }
       }
     }
@@ -519,12 +604,19 @@ export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibeP
   }
 
   // Strategy 2: Web Page SSR rows + OpenGraph music:song hydration
-  const fallbackResult = await importViaWebPageFallback(target).catch(() => null);
-  if (fallbackResult && fallbackResult.tracks.length > 0) {
-    return fallbackResult;
+  if (!basePlaylist) {
+    basePlaylist = await importViaWebPageFallback(target).catch(() => null);
   }
 
-  throw new Error('Could not find public tracks at this link (it may be private).');
+  if (!basePlaylist || basePlaylist.tracks.length === 0) {
+    throw new Error('Could not find public tracks at this link (it may be private).');
+  }
+
+  const enrichedTracks = await enrichTracksWithYouTubeArtwork(basePlaylist.tracks);
+  return {
+    ...basePlaylist,
+    tracks: enrichedTracks,
+  };
 }
 
 /**

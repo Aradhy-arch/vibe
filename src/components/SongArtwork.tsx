@@ -10,7 +10,7 @@ interface SongArtworkProps {
   iconSize?: number;
 }
 
-export const SongArtwork: React.FC<SongArtworkProps> = ({
+export const SongArtwork: React.FC<SongArtworkProps> = React.memo(({
   uri,
   size,
   borderRadius = 10,
@@ -62,6 +62,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
             },
           ]}
           resizeMode="cover"
+          fadeDuration={120}
           onLoad={() => {
             setIsLoaded(true);
             setHasError(false);
@@ -74,7 +75,7 @@ export const SongArtwork: React.FC<SongArtworkProps> = ({
       )}
     </View>
   );
-};
+});
 
 const styles = StyleSheet.create({
   container: {

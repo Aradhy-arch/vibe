@@ -203,8 +203,13 @@ export const SearchScreen: React.FC = () => {
         <FlatList
           data={searchResults}
           keyExtractor={(item, idx) => `${item.videoId}_${idx}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          removeClippedSubviews
           contentContainerStyle={styles.resultsList}
           keyboardShouldPersistTaps="handled"
+          keyboardDismissMode="on-drag"
           renderItem={({ item }) => {
             const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
             return (

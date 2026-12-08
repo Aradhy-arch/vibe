@@ -19,9 +19,10 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Check, Rocket, Search, Sparkles } from 'lucide-react-native';
+import { Check, Rocket, Search } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
+import { VibeLogo } from '../components/VibeLogo';
 import { seedPreferenceWeights, updateAppProfile } from '../db/database';
 import { Colors, Typography } from '../theme/catppuccin';
 
@@ -230,7 +231,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
           >
             <View style={styles.topContent}>
               <View style={styles.badge}>
-                <Sparkles size={13} color={Colors.mauve} />
+                <VibeLogo size={15} />
                 <Text style={styles.badgeText}>WELCOME TO VIBE</Text>
               </View>
               <Text style={styles.headline}>What should we call you?</Text>
