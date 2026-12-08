@@ -7,6 +7,7 @@ import android.content.ServiceConnection
 import android.net.Uri
 import android.os.Build
 import android.os.IBinder
+import android.provider.OpenableColumns
 import android.util.Log
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
@@ -18,6 +19,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 
 class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
 
@@ -112,10 +115,34 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
     override fun definition() = ModuleDefinition {
         Name("VibeAudio")
 
-        Events("onPlaybackStateChanged", "onTrackEnded", "onError", "onPlaybackError")
+        Events(
+            "onPlaybackStateChanged",
+            "onTrackEnded",
+            "onTrackTransition",
+            "onIncomingVibeShare",
+            "onError",
+            "onPlaybackError"
+        )
 
         OnCreate {
             ensureServiceBound()
+        }
+
+        OnNewIntent { intent: Intent ->
+            if (intent.action == Intent.ACTION_SEND) {
+                moduleScope.launch(Dispatchers.IO) {
+                    val payload = resolveSendIntentPayload(intent)
+                    if (payload != null) {
+                        withContext(Dispatchers.Main) {
+                            try {
+                                sendEvent("onIncomingVibeShare", payload)
+                            } catch (t: Throwable) {
+                                Log.w("VibeAudioModule", "sendEvent onIncomingVibeShare failed", t)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         OnDestroy {
@@ -174,6 +201,20 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             val tracks = tracksList.map { TrackData.fromMap(it) }
             moduleScope.launch(Dispatchers.Main) {
                 withService(startForPlayback = true) { it.setQueue(tracks, startIndex) }
+            }
+        }
+
+        Function("setNextTrack") { trackMap: Map<String, Any?> ->
+            val track = TrackData.fromMap(trackMap)
+            moduleScope.launch(Dispatchers.Main) {
+                withService { it.setNextTrack(track) }
+            }
+        }
+
+        Function("updateUpcomingQueue") { tracksList: List<Map<String, Any?>> ->
+            val tracks = tracksList.map { TrackData.fromMap(it) }
+            moduleScope.launch(Dispatchers.Main) {
+                withService { it.updateUpcomingQueue(tracks) }
             }
         }
 
@@ -245,8 +286,128 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             }
         }
 
+        AsyncFunction("resolveIncomingUri") Coroutine { uriString: String ->
+            withContext(Dispatchers.IO) {
+                resolveUriPayload(uriString)
+            }
+        }
+
+        AsyncFunction("consumePendingShareIntent") {
+            extractPendingSendIntentFromActivity()
+        }
+
         AsyncFunction("getPendingSharedVibeContent") {
             extractSharedVibeContentFromActivity()
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String {
+        val context = appContext.reactContext ?: return uri.lastPathSegment ?: ""
+        return try {
+            context.contentResolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) cursor.getString(idx) else null
+                } else {
+                    null
+                }
+            } ?: uri.lastPathSegment ?: ""
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "queryDisplayName failed for $uri", t)
+            uri.lastPathSegment ?: ""
+        }
+    }
+
+    private fun isValidVibePayload(fileName: String, content: String?): Boolean {
+        if (fileName.trim().endsWith(".vibe", ignoreCase = true)) {
+            return true
+        }
+        val trimmed = content?.trim() ?: return false
+        if (trimmed.isEmpty()) return false
+        if (trimmed.startsWith("#VIBE", ignoreCase = true)) {
+            return true
+        }
+        if (trimmed.startsWith("{")) {
+            return try {
+                val obj = JSONObject(trimmed)
+                obj.has("tracks") && obj.get("tracks") is JSONArray
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        if (trimmed.startsWith("[")) {
+            return try {
+                val arr = JSONArray(trimmed)
+                arr.length() > 0
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        return false
+    }
+
+    private fun resolveUriPayload(uriString: String): Map<String, Any?> {
+        val uri = try {
+            Uri.parse(uriString)
+        } catch (_: Throwable) {
+            return mapOf(
+                "fileName" to "",
+                "content" to null,
+                "isValidVibeFile" to false,
+                "uri" to uriString
+            )
+        }
+        val fileName = queryDisplayName(uri)
+        val content = readTextFromUri(uriString)
+        val isValid = isValidVibePayload(fileName, content)
+        return mapOf(
+            "fileName" to fileName,
+            "content" to content,
+            "isValidVibeFile" to isValid,
+            "uri" to uriString
+        )
+    }
+
+    private fun resolveSendIntentPayload(intent: Intent): Map<String, Any?>? {
+        if (intent.action != Intent.ACTION_SEND) return null
+        val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+        } else {
+            @Suppress("DEPRECATION")
+            intent.getParcelableExtra(Intent.EXTRA_STREAM)
+        }
+
+        if (streamUri != null) {
+            val payload = resolveUriPayload(streamUri.toString())
+            intent.action = null
+            return payload
+        }
+
+        val text = intent.getStringExtra(Intent.EXTRA_TEXT) ?: return null
+        val isValid = isValidVibePayload("", text)
+        intent.action = null
+        return mapOf(
+            "fileName" to "shared.vibe",
+            "content" to text,
+            "isValidVibeFile" to isValid,
+            "uri" to ""
+        )
+    }
+
+    private fun extractPendingSendIntentFromActivity(): Map<String, Any?>? {
+        return try {
+            val activity = appContext.activityProvider?.currentActivity ?: return null
+            val intent = activity.intent ?: return null
+            resolveSendIntentPayload(intent)
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "extractPendingSendIntentFromActivity failed", t)
+            null
         }
     }
 
@@ -302,6 +463,20 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             sendEvent("onTrackEnded", mapOf("videoId" to videoId))
         } catch (t: Throwable) {
             Log.w("VibeAudioModule", "sendEvent onTrackEnded failed", t)
+        }
+    }
+
+    override fun onTrackTransition(track: TrackData, queueIndex: Int) {
+        try {
+            sendEvent(
+                "onTrackTransition",
+                mapOf(
+                    "track" to track.toMap(),
+                    "queueIndex" to queueIndex
+                )
+            )
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "sendEvent onTrackTransition failed", t)
         }
     }
 

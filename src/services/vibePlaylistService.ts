@@ -62,9 +62,49 @@ function extractVideoId(str: string): string | null {
 }
 
 /**
- * Parses raw .vibe file contents into structured title and track list.
+ * Parses raw .vibe file contents (either #VIBE text format or JSON schema) into structured title and track list.
  */
 export function parseVibePlaylist(content: string): ParsedVibePlaylist {
+  const trimmed = (content || '').trim();
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try {
+      const parsedJson = JSON.parse(trimmed);
+      const rawTracks = Array.isArray(parsedJson)
+        ? parsedJson
+        : Array.isArray(parsedJson?.tracks)
+          ? parsedJson.tracks
+          : null;
+      if (rawTracks) {
+        const tracks: Track[] = [];
+        for (const item of rawTracks) {
+          const vid = String(item?.videoId || item?.video_id || item?.id || '').trim();
+          const title = String(item?.title || '').trim();
+          if (!vid && !title) continue;
+          tracks.push({
+            videoId: vid || `vibe_${tracks.length}`,
+            title: title || 'Unknown Track',
+            artist: String(item?.artist || 'Unknown Artist').trim(),
+            durationSec: Number(item?.durationSec ?? item?.duration_sec) || 180,
+            artworkUrl: sanitizeTrackArtwork(
+              String(item?.artworkUrl ?? item?.artwork_url ?? ''),
+              vid
+            ),
+          });
+        }
+        return {
+          title: typeof parsedJson?.title === 'string'
+            ? parsedJson.title
+            : typeof parsedJson?.name === 'string'
+              ? parsedJson.name
+              : undefined,
+          tracks,
+        };
+      }
+    } catch {
+      // Fall through to line-based #VIBE parser
+    }
+  }
+
   const lines = content.split(/\r?\n/);
   let title: string | undefined = undefined;
   let createdAt: string | undefined = undefined;
@@ -657,8 +697,35 @@ export async function importVibeTextContent(
   return { playlist, addedCount };
 }
 
+export async function importResolvedVibePayload(
+  payload: VibeAudio.IncomingVibeResolution | null | undefined
+): Promise<{ playlist: Playlist; addedCount: number } | null> {
+  if (!payload || !payload.isValidVibeFile || !payload.content) {
+    return null;
+  }
+
+  const parsed = parseVibePlaylist(payload.content);
+  if (!parsed.tracks || parsed.tracks.length === 0) {
+    return null;
+  }
+
+  const fallbackName = payload.fileName
+    ? payload.fileName.replace(/\.vibe$/i, '').trim()
+    : '';
+  const playlistName = parsed.title?.trim() || fallbackName || 'Imported .vibe Playlist';
+  const playlist = await createPlaylist(playlistName);
+
+  let addedCount = 0;
+  for (const track of parsed.tracks) {
+    const inserted = await addTrackToPlaylist(playlist.id, track);
+    if (inserted) addedCount++;
+  }
+
+  return { playlist, addedCount };
+}
+
 /**
- * Handles cold/warm incoming content:// or file:// URIs from Android "Open with Vibe".
+ * Handles cold/warm incoming content:// or file:// URIs from Android "Open with Vibe" / Share Sheet.
  * Explicitly ignores OAuth (vibe://auth-callback) and Expo Go (exp://) URLs.
  */
 export async function importVibeFromIncomingUri(
@@ -681,9 +748,6 @@ export async function importVibeFromIncomingUri(
     return null;
   }
 
-  const text = await VibeAudio.readContentUriText(rawUrl);
-  if (!text) return null;
-
-  const hasVibeExt = lower.split('?')[0].endsWith('.vibe');
-  return importVibeTextContent(text, !hasVibeExt);
+  const resolved = await VibeAudio.resolveIncomingUri(rawUrl);
+  return importResolvedVibePayload(resolved);
 }

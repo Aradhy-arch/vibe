@@ -46,6 +46,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     './plugins/withVibeAudio.js',
+    './plugins/withVibeFileHandler.js',
   ],
   updates: {
     url: 'https://u.expo.dev/4c079f9a-d7f4-43cc-9117-44c64f16f454',

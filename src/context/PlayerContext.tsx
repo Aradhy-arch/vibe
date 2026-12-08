@@ -303,6 +303,55 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       skipNextRef.current(endedId).catch((e) => console.warn('Auto skipNext error', e));
     });
 
+    const subTransition = VibeAudio.addTrackTransitionListener((data) => {
+      if (sleepTimerModeRef.current === 'end_of_track') {
+        setSleepTimerMode('off');
+        setSleepTimerRemainingSec(0);
+        userPausedRef.current = true;
+        loadingUntilRef.current = 0;
+        VibeAudio.pause().catch(() => {});
+        setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
+        showToast('Sleep timer ended — playback paused');
+        return;
+      }
+
+      const curQueue = queueRef.current;
+      let nextIdx = expectedQueueIndexRef.current + 1;
+      if (curQueue[nextIdx]?.videoId !== data.track.videoId) {
+        const foundIdx = curQueue.findIndex(
+          (t, idx) => idx >= expectedQueueIndexRef.current && t.videoId === data.track.videoId
+        );
+        if (foundIdx !== -1) nextIdx = foundIdx;
+      }
+      const resolvedTrack = curQueue[nextIdx] || data.track;
+      expectedQueueIndexRef.current = nextIdx;
+      loadingUntilRef.current = 0;
+      setIsTrackLoading(false);
+      setPlaybackState((prev) => ({
+        ...prev,
+        isPlaying: true,
+        currentTrack: resolvedTrack,
+        queueIndex: nextIdx,
+        positionMs: 0,
+        durationMs: (resolvedTrack.durationSec || prev.durationMs / 1000 || 180) * 1000,
+      }));
+
+      dbRecordRecentTrack(resolvedTrack)
+        .then(() => refreshRecents())
+        .catch(() => {});
+
+      const upcomingNext = curQueue[nextIdx + 1];
+      if (
+        upcomingNext &&
+        upcomingNext.videoId &&
+        !upcomingNext.streamUrl &&
+        !downloadedMapRef.current.has(upcomingNext.videoId)
+      ) {
+        const nextQuery = `${upcomingNext.artist || ''} - ${upcomingNext.title || ''}`;
+        resolveStream(upcomingNext.videoId, nextQuery).catch(() => {});
+      }
+    });
+
     const subError = VibeAudio.addPlaybackErrorListener(async (data) => {
       const curTrack = playbackStateRef.current.currentTrack;
       if (curTrack && curTrack.videoId && retriedVideoIdRef.current !== curTrack.videoId) {
@@ -321,9 +370,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     return () => {
       subState.remove();
       subEnded.remove();
+      subTransition.remove();
       subError.remove();
     };
-  }, [showToast]);
+  }, [showToast, refreshRecents]);
 
   const playTrack = useCallback(
     async (track: Track, newQueue?: Track[], index: number = 0) => {
@@ -629,7 +679,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       // Insert right after the currently playing song so it plays next!
       setQueue((prev) => {
         const idx = Math.max(0, Math.min(curIdx, prev.length - 1));
-        return [...prev.slice(0, idx + 1), track, ...prev.slice(idx + 1)];
+        const nextQueue = [...prev.slice(0, idx + 1), track, ...prev.slice(idx + 1)];
+        VibeAudio.updateUpcomingQueue(nextQueue.slice(idx + 1)).catch(() => {});
+        return nextQueue;
       });
     },
     [playTrack]
@@ -651,14 +703,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const existing = new Set(prev.map((t) => t.videoId));
         const unique = valid.filter((t) => !existing.has(t.videoId));
         if (unique.length === 0) return prev;
-        return [...prev, ...unique];
+        const nextQueue = [...prev, ...unique];
+        const idx = Math.max(0, expectedQueueIndexRef.current);
+        VibeAudio.updateUpcomingQueue(nextQueue.slice(idx + 1)).catch(() => {});
+        return nextQueue;
       });
     },
     [playTrack]
   );
 
   const removeFromQueue = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, i) => i !== index));
+    setQueue((prev) => {
+      const nextQueue = prev.filter((_, i) => i !== index);
+      const idx = Math.max(0, expectedQueueIndexRef.current);
+      VibeAudio.updateUpcomingQueue(nextQueue.slice(idx + 1)).catch(() => {});
+      return nextQueue;
+    });
   }, []);
 
   const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
@@ -669,18 +729,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const updated = [...prev];
       const [moved] = updated.splice(fromIndex, 1);
       updated.splice(toIndex, 0, moved);
+      const idx = Math.max(0, expectedQueueIndexRef.current);
+      VibeAudio.updateUpcomingQueue(updated.slice(idx + 1)).catch(() => {});
       return updated;
     });
   }, []);
 
   const clearQueue = useCallback(() => {
-    const curIdx = playbackStateRef.current.queueIndex;
     const curTrack = playbackStateRef.current.currentTrack;
     if (curTrack) {
       setQueue([curTrack]);
       setPlaybackState((prev) => ({ ...prev, queueIndex: 0 }));
+      expectedQueueIndexRef.current = 0;
+      VibeAudio.updateUpcomingQueue([]).catch(() => {});
     } else {
       setQueue([]);
+      VibeAudio.updateUpcomingQueue([]).catch(() => {});
     }
   }, []);
 
@@ -914,12 +978,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setSleepTimerEndOfTrack = useCallback(() => {
     setSleepTimerMode('end_of_track');
     setSleepTimerRemainingSec(0);
+    VibeAudio.updateUpcomingQueue([]).catch(() => {});
     showToast('Playback will pause after this track');
   }, [showToast]);
 
   const cancelSleepTimer = useCallback(() => {
     setSleepTimerMode('off');
     setSleepTimerRemainingSec(0);
+    const idx = Math.max(0, expectedQueueIndexRef.current);
+    VibeAudio.updateUpcomingQueue(queueRef.current.slice(idx + 1)).catch(() => {});
     showToast('Sleep timer cancelled');
   }, [showToast]);
 

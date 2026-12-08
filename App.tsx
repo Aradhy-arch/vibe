@@ -46,8 +46,8 @@ import {
   signOutFromCloud,
 } from './src/services/cloudSyncService';
 import {
+  importResolvedVibePayload,
   importVibeFromIncomingUri,
-  importVibeTextContent,
 } from './src/services/vibePlaylistService';
 import { Colors } from './src/theme/catppuccin';
 import { Playlist } from './src/types';
@@ -161,39 +161,44 @@ const MainNavigator: React.FC = () => {
 
   // Handle cold & warm incoming .vibe files from WhatsApp / Files / Share Sheet
   useEffect(() => {
+    const applyImportedResult = async (
+      res: { playlist: Playlist; addedCount: number } | null | undefined
+    ) => {
+      if (!res) return;
+      await refreshPlaylists();
+      setActiveTab('library');
+      setSelectedPlaylist(res.playlist);
+      showToast(`Imported "${res.playlist.name}" (${res.addedCount} tracks)`);
+    };
+
     const handleIncomingUrl = async (url: string | null | undefined) => {
       if (!url) return;
       try {
         const res = await importVibeFromIncomingUri(url);
-        if (res) {
-          await refreshPlaylists();
-          setActiveTab('library');
-          setSelectedPlaylist(res.playlist);
-          showToast(`Imported "${res.playlist.name}" (${res.addedCount} tracks)`);
-        }
+        await applyImportedResult(res);
       } catch (e) {
         console.warn('Incoming .vibe import failed', e);
       }
     };
 
     Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
-    VibeAudio.getPendingSharedVibeContent()
-      .then(async (sharedText) => {
-        if (!sharedText) return;
-        const res = await importVibeTextContent(sharedText, true);
-        if (res) {
-          await refreshPlaylists();
-          setActiveTab('library');
-          setSelectedPlaylist(res.playlist);
-          showToast(`Imported "${res.playlist.name}" (${res.addedCount} tracks)`);
-        }
-      })
+    VibeAudio.consumePendingShareIntent()
+      .then((payload) => importResolvedVibePayload(payload))
+      .then(applyImportedResult)
       .catch(() => {});
 
-    const sub = Linking.addEventListener('url', (event) => {
+    const urlSub = Linking.addEventListener('url', (event) => {
       handleIncomingUrl(event.url);
     });
-    return () => sub.remove();
+    const shareSub = VibeAudio.addIncomingShareListener((payload) => {
+      importResolvedVibePayload(payload)
+        .then(applyImportedResult)
+        .catch((e) => console.warn('Incoming share .vibe import failed', e));
+    });
+    return () => {
+      urlSub.remove();
+      shareSub.remove();
+    };
   }, [refreshPlaylists, showToast]);
 
   const handleOnboardingGoogleSignIn = async () => {

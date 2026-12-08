@@ -456,6 +456,28 @@ export async function setLoopMode(enabled: boolean): Promise<void> {
   }
 }
 
+export async function setNextTrack(track: Track): Promise<void> {
+  if (!track || !track.videoId) return;
+  if (VibeAudioNative?.setNextTrack) {
+    try {
+      VibeAudioNative.setNextTrack(sanitizeTrack(track));
+    } catch (e) {
+      console.warn('Native setNextTrack error', e);
+    }
+  }
+}
+
+export async function updateUpcomingQueue(upcomingTracks: Track[]): Promise<void> {
+  const sanitized = (upcomingTracks || []).filter((t) => Boolean(t && t.videoId)).map(sanitizeTrack);
+  if (VibeAudioNative?.updateUpcomingQueue) {
+    try {
+      VibeAudioNative.updateUpcomingQueue(sanitized);
+    } catch (e) {
+      console.warn('Native updateUpcomingQueue error', e);
+    }
+  }
+}
+
 export async function setKeepPlayingOnClose(enabled: boolean): Promise<void> {
   if (VibeAudioNative?.setKeepPlayingOnClose) {
     try {
@@ -540,6 +562,102 @@ export async function readContentUriText(uri: string): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export interface IncomingVibeResolution {
+  fileName: string;
+  content: string | null;
+  isValidVibeFile: boolean;
+  uri?: string;
+}
+
+export function addTrackTransitionListener(
+  listener: (data: { track: Track; queueIndex: number }) => void
+): Subscription {
+  if (nativeEventEmitter) {
+    return nativeEventEmitter.addListener('onTrackTransition', (raw: any) => {
+      if (raw?.track && raw.track.videoId) {
+        listener({
+          track: sanitizeTrack(raw.track),
+          queueIndex: Number.isFinite(Number(raw.queueIndex)) ? Number(raw.queueIndex) : 0,
+        });
+      }
+    });
+  }
+  return {
+    remove: () => {},
+  };
+}
+
+export function addIncomingShareListener(
+  listener: (data: IncomingVibeResolution) => void
+): Subscription {
+  if (nativeEventEmitter) {
+    return nativeEventEmitter.addListener('onIncomingVibeShare', (raw: any) => {
+      if (raw && typeof raw === 'object') {
+        listener({
+          fileName: String(raw.fileName || ''),
+          content: typeof raw.content === 'string' ? raw.content : null,
+          isValidVibeFile: Boolean(raw.isValidVibeFile),
+          uri: typeof raw.uri === 'string' ? raw.uri : undefined,
+        });
+      }
+    });
+  }
+  return {
+    remove: () => {},
+  };
+}
+
+export async function resolveIncomingUri(uri: string): Promise<IncomingVibeResolution | null> {
+  if (!uri) return null;
+  if (VibeAudioNative?.resolveIncomingUri) {
+    try {
+      const raw = await VibeAudioNative.resolveIncomingUri(uri);
+      if (raw && typeof raw === 'object') {
+        return {
+          fileName: String(raw.fileName || ''),
+          content: typeof raw.content === 'string' ? raw.content : null,
+          isValidVibeFile: Boolean(raw.isValidVibeFile),
+          uri: typeof raw.uri === 'string' ? raw.uri : uri,
+        };
+      }
+    } catch (e) {
+      console.warn('Native resolveIncomingUri error', e);
+    }
+  }
+  const content = await readContentUriText(uri);
+  const cleanName = uri.split('?')[0].split('/').pop() || '';
+  const trimmed = (content || '').trim();
+  const isValidVibeFile =
+    cleanName.toLowerCase().endsWith('.vibe') ||
+    trimmed.toUpperCase().startsWith('#VIBE') ||
+    (trimmed.startsWith('{') && trimmed.includes('"tracks"'));
+  return {
+    fileName: cleanName,
+    content,
+    isValidVibeFile,
+    uri,
+  };
+}
+
+export async function consumePendingShareIntent(): Promise<IncomingVibeResolution | null> {
+  if (VibeAudioNative?.consumePendingShareIntent) {
+    try {
+      const raw = await VibeAudioNative.consumePendingShareIntent();
+      if (raw && typeof raw === 'object') {
+        return {
+          fileName: String(raw.fileName || ''),
+          content: typeof raw.content === 'string' ? raw.content : null,
+          isValidVibeFile: Boolean(raw.isValidVibeFile),
+          uri: typeof raw.uri === 'string' ? raw.uri : undefined,
+        };
+      }
+    } catch (e) {
+      console.warn('Native consumePendingShareIntent error', e);
+    }
+  }
+  return null;
 }
 
 export async function getPendingSharedVibeContent(): Promise<string | null> {

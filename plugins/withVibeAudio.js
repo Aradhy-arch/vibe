@@ -141,46 +141,6 @@ module.exports = function withVibeAudio(config) {
       });
     }
 
-    // Add .vibe file association intent-filters on MainActivity
-    if (Array.isArray(app.activity)) {
-      const mainActivity = app.activity.find(
-        (a) => a.$ && (a.$['android:name'] === '.MainActivity' || a.$['android:name'] === 'MainActivity')
-      );
-      if (mainActivity) {
-        if (!Array.isArray(mainActivity['intent-filter'])) {
-          mainActivity['intent-filter'] = [];
-        }
-        const hasVibeFilter = mainActivity['intent-filter'].some(
-          (f) =>
-            Array.isArray(f.data) &&
-            f.data.some((d) => d.$ && d.$['android:pathPattern'] === '.*\\.vibe')
-        );
-        if (!hasVibeFilter) {
-          mainActivity['intent-filter'].push({
-            action: [{ $: { 'android:name': 'android.intent.action.VIEW' } }],
-            category: [
-              { $: { 'android:name': 'android.intent.category.DEFAULT' } },
-              { $: { 'android:name': 'android.intent.category.BROWSABLE' } },
-            ],
-            data: [
-              { $: { 'android:scheme': 'content', 'android:host': '*', 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.vibe' } },
-              { $: { 'android:scheme': 'content', 'android:host': '*', 'android:mimeType': '*/*', 'android:pathPattern': '.*\\..*\\.vibe' } },
-              { $: { 'android:scheme': 'file', 'android:host': '*', 'android:mimeType': '*/*', 'android:pathPattern': '.*\\.vibe' } },
-              { $: { 'android:scheme': 'file', 'android:host': '*', 'android:mimeType': '*/*', 'android:pathPattern': '.*\\..*\\.vibe' } },
-            ],
-          });
-          mainActivity['intent-filter'].push({
-            action: [{ $: { 'android:name': 'android.intent.action.SEND' } }],
-            category: [{ $: { 'android:name': 'android.intent.category.DEFAULT' } }],
-            data: [
-              { $: { 'android:mimeType': 'text/plain' } },
-              { $: { 'android:mimeType': 'application/octet-stream' } },
-            ],
-          });
-        }
-      }
-    }
-
     return config;
   });
 };
