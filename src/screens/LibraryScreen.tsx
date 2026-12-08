@@ -167,11 +167,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   };
 
   const renderCoverMosaic = (previews: string[] = []) => {
-    const validPreviews = (Array.isArray(previews) ? previews : []).filter(
-      (url) => typeof url === 'string' && url.trim().length > 0
+    const distinctPreviews = Array.from(
+      new Set(
+        (Array.isArray(previews) ? previews : [])
+          .map((url) => (typeof url === 'string' ? url.trim() : ''))
+          .filter((url) => url.length > 0)
+      )
     );
 
-    if (validPreviews.length === 0) {
+    if (distinctPreviews.length === 0) {
       return (
         <View style={styles.mosaicPlaceholder}>
           <ListMusic size={34} color={Colors.textMuted} />
@@ -179,15 +183,19 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       );
     }
 
-    if (validPreviews.length < 4) {
+    const hasMosaicUrl = distinctPreviews.some((url) =>
+      url.toLowerCase().includes('mosaic.scdn.co')
+    );
+
+    if (hasMosaicUrl || distinctPreviews.length < 4) {
       return (
-        <Image source={{ uri: validPreviews[0] }} style={styles.singleCover} resizeMode="cover" />
+        <Image source={{ uri: distinctPreviews[0] }} style={styles.singleCover} resizeMode="cover" />
       );
     }
 
     return (
       <View style={styles.mosaicGrid}>
-        {validPreviews.slice(0, 4).map((url, i) => (
+        {distinctPreviews.slice(0, 4).map((url, i) => (
           <Image key={`${i}_${url}`} source={{ uri: url }} style={styles.mosaicQuarter} resizeMode="cover" />
         ))}
       </View>

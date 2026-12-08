@@ -224,6 +224,21 @@ function findTrackListDeep(obj: unknown, depth: number = 0): any[] | null {
   return null;
 }
 
+function isMosaicUrl(url: string | null | undefined): boolean {
+  return typeof url === 'string' && url.toLowerCase().includes('mosaic.scdn.co');
+}
+
+function sanitizeTrackArtwork(url: string | null | undefined, videoId?: string): string {
+  const clean = typeof url === 'string' ? url.trim() : '';
+  if (clean && !isMosaicUrl(clean)) {
+    return clean;
+  }
+  if (videoId && /^[a-zA-Z0-9_-]{11}$/.test(videoId)) {
+    return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  }
+  return '';
+}
+
 function mapEmbedEntityToPlaylist(
   parsedJson: any,
   target: { type: 'playlist' | 'album'; id: string }
@@ -235,14 +250,6 @@ function mapEmbedEntityToPlaylist(
       : findTrackListDeep(parsedJson)) || [];
 
   if (rawTrackList.length === 0) return null;
-
-  const coverSources: any[] = Array.isArray(entity?.coverArt?.sources)
-    ? entity.coverArt.sources
-    : [];
-  const bestCover =
-    coverSources
-      .filter((s) => typeof s?.url === 'string' && s.url.startsWith('http'))
-      .sort((a, b) => (Number(b?.width) || 0) - (Number(a?.width) || 0))[0]?.url || '';
 
   const title =
     typeof entity?.title === 'string' && entity.title.trim()
@@ -283,9 +290,9 @@ function mapEmbedEntityToPlaylist(
       (typeof item?.id === 'string' ? item.id : '');
     const videoId = rawId ? `sp_${rawId}` : `sp_${target.id}_${i}`;
 
-    const itemArt =
-      (typeof item?.album?.images?.[0]?.url === 'string' && item.album.images[0].url) ||
-      bestCover;
+    const itemArt = sanitizeTrackArtwork(
+      typeof item?.album?.images?.[0]?.url === 'string' ? item.album.images[0].url : ''
+    );
 
     tracks.push({
       videoId,
@@ -379,10 +386,7 @@ async function importViaWebPageFallback(
   const rawTitle = titleMatch?.[1] ? decodeHtmlEntities(titleMatch[1]) : 'Imported Playlist';
   const cleanTitle = rawTitle.replace(/^Listen to\s+/i, '').replace(/\s*\|\s*Spotify$/i, '').trim() || 'Imported Playlist';
 
-  const imgMatch =
-    html.match(/property=["']og:image["'][^>]*content=["']([^"']+)["']/i) ||
-    html.match(/content=["']([^"']+)["'][^>]*property=["']og:image["']/i);
-  const fallbackCover = imgMatch?.[1] || '';
+  const fallbackCover = '';
 
   // 1. Parse SSR track rows if present (data-encore-id="listRow")
   const tracks: Track[] = [];
@@ -493,7 +497,7 @@ async function enrichTracksWithYouTubeArtwork(tracks: Track[]): Promise<Track[]>
         return {
           ...track,
           videoId: resolvedId,
-          artworkUrl: best.artworkUrl?.trim() || track.artworkUrl,
+          artworkUrl: sanitizeTrackArtwork(best.artworkUrl, resolvedId) || track.artworkUrl,
           durationSec:
             best.durationSec && best.durationSec > 0
               ? best.durationSec
@@ -508,17 +512,21 @@ async function enrichTracksWithYouTubeArtwork(tracks: Track[]): Promise<Track[]>
       const spId = track.videoId.slice(3);
       if (/^[a-zA-Z0-9]{15,30}$/.test(spId)) {
         const single = await withTimeout(
-          fetchSingleTrackViaEmbedOrOembed(spId, track.artworkUrl),
+          fetchSingleTrackViaEmbedOrOembed(spId, ''),
           3500,
           null
         );
-        if (single?.artworkUrl) {
-          return { ...track, artworkUrl: single.artworkUrl };
+        const safeSingleArt = sanitizeTrackArtwork(single?.artworkUrl);
+        if (safeSingleArt) {
+          return { ...track, artworkUrl: safeSingleArt };
         }
       }
     }
 
-    return track;
+    return {
+      ...track,
+      artworkUrl: sanitizeTrackArtwork(track.artworkUrl, track.videoId),
+    };
   };
 
   for (let i = 0; i < enriched.length; i += BATCH_SIZE) {

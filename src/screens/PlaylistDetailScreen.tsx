@@ -308,10 +308,13 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     }
   };
 
-  const heroArtworks = tracks
-    .map((t) => t.artworkUrl)
-    .filter((u) => typeof u === 'string' && u.trim().length > 0)
-    .slice(0, 4);
+  const heroArtworks = Array.from(
+    new Set(
+      tracks
+        .map((t) => (typeof t.artworkUrl === 'string' ? t.artworkUrl.trim() : ''))
+        .filter((u) => u.length > 0 && !u.toLowerCase().includes('mosaic.scdn.co'))
+    )
+  ).slice(0, 4);
 
   return (
     <View style={styles.container}>
@@ -361,7 +364,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                 <View style={styles.heroPlaceholder}>
                   <ListMusic size={54} color={Colors.textMuted} />
                 </View>
-              ) : heroArtworks.length < 4 ? (
+              ) : heroArtworks.some((u) => u.toLowerCase().includes('mosaic.scdn.co')) ||
+                heroArtworks.length < 4 ? (
                 <Image
                   source={{ uri: heroArtworks[0] }}
                   style={styles.heroSingleCover}

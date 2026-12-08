@@ -159,6 +159,45 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
   await database.runAsync(
     "DELETE FROM recent_tracks WHERE artwork_url LIKE '%OZRYzH0Q0zA%' OR artwork_url LIKE '%24UMGIM89620%'"
   );
+
+  // Repair legacy mosaic.scdn.co playlist collages mistakenly saved as per-track artwork
+  try {
+    await database.execAsync(`
+      UPDATE playlist_tracks
+      SET artwork_url = CASE
+        WHEN length(video_id) = 11 AND video_id NOT LIKE 'sp_%'
+          THEN 'https://i.ytimg.com/vi/' || video_id || '/hqdefault.jpg'
+        ELSE ''
+      END
+      WHERE artwork_url LIKE '%mosaic.scdn.co%';
+
+      UPDATE recent_tracks
+      SET artwork_url = CASE
+        WHEN length(video_id) = 11 AND video_id NOT LIKE 'sp_%'
+          THEN 'https://i.ytimg.com/vi/' || video_id || '/hqdefault.jpg'
+        ELSE ''
+      END
+      WHERE artwork_url LIKE '%mosaic.scdn.co%';
+
+      UPDATE liked_tracks
+      SET artwork_url = CASE
+        WHEN length(video_id) = 11 AND video_id NOT LIKE 'sp_%'
+          THEN 'https://i.ytimg.com/vi/' || video_id || '/hqdefault.jpg'
+        ELSE ''
+      END
+      WHERE artwork_url LIKE '%mosaic.scdn.co%';
+
+      UPDATE downloaded_tracks
+      SET artwork_url = CASE
+        WHEN length(video_id) = 11 AND video_id NOT LIKE 'sp_%'
+          THEN 'https://i.ytimg.com/vi/' || video_id || '/hqdefault.jpg'
+        ELSE ''
+      END
+      WHERE artwork_url LIKE '%mosaic.scdn.co%';
+    `);
+  } catch (e) {
+    console.warn('Mosaic artwork cleanup warning', e);
+  }
 }
 
 // ==========================================
@@ -202,10 +241,13 @@ export async function getPlaylists(): Promise<Playlist[]> {
 
     const trackCount = tracks.length;
     const totalDurationSec = tracks.reduce((sum, t) => sum + (t.duration_sec || 0), 0);
-    const artworkPreviews = tracks
-      .map((t) => t.artwork_url)
-      .filter((url) => !!url)
-      .slice(0, 4);
+    const artworkPreviews = Array.from(
+      new Set(
+        tracks
+          .map((t) => (typeof t.artwork_url === 'string' ? t.artwork_url.trim() : ''))
+          .filter((url) => url.length > 0 && !url.toLowerCase().includes('mosaic.scdn.co'))
+      )
+    ).slice(0, 4);
 
     results.push({
       id: pl.id,
