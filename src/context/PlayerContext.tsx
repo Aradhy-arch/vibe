@@ -44,6 +44,7 @@ interface PlayerContextType {
   playlists: Playlist[];
   downloadedTracks: DownloadedTrack[];
   downloadingIds: Set<string>;
+  isTrackLoading: boolean;
   isNowPlayingExpanded: boolean;
   activeToast: ToastData | null;
   setIsNowPlayingExpanded: (expanded: boolean) => void;
@@ -126,6 +127,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
   const [downloadedTracks, setDownloadedTracks] = useState<DownloadedTrack[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
+  const [isTrackLoading, setIsTrackLoading] = useState<boolean>(false);
   const [isNowPlayingExpanded, setIsNowPlayingExpanded] = useState<boolean>(false);
   const [activeToast, setActiveToast] = useState<ToastData | null>(null);
   const [sleepTimerMode, setSleepTimerMode] = useState<'off' | 'countdown' | 'end_of_track'>('off');
@@ -256,6 +258,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!newState || typeof newState !== 'object') return;
       const inStartupGrace = Date.now() < loadingUntilRef.current && !userPausedRef.current;
 
+      if (newState.isPlaying && (newState.positionMs || 0) > 50) {
+        setIsTrackLoading(false);
+      }
+
       setPlaybackState((prev) => ({
         ...prev,
         ...newState,
@@ -308,6 +314,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playTrackRef.current(cleanRetryTrack, curQueue.length > 0 ? curQueue : [cleanRetryTrack], curIdx).catch(() => {});
         return;
       }
+      setIsTrackLoading(false);
       showToast(toFriendlyErrorMessage(data?.message, 'Something went wrong playing this track'));
     });
 
@@ -324,6 +331,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const reqId = ++playRequestIdRef.current;
       userPausedRef.current = false;
       loadingUntilRef.current = Date.now() + 3500;
+      setIsTrackLoading(true);
       if (retriedVideoIdRef.current !== track.videoId) {
         retriedVideoIdRef.current = '';
       }
@@ -378,7 +386,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           streamUrl.includes('192.168.')
         ) {
           const queryTerm = `${track.artist || ''} - ${track.title || ''}`;
-          streamUrl = (await resolveStream(track.videoId, queryTerm)) || undefined;
+          streamUrl = await Promise.race<string | undefined>([
+            resolveStream(track.videoId, queryTerm).then((u) => u || undefined),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 12000)),
+          ]);
         }
 
         // Abort if user tapped another song while stream resolution was in flight
@@ -408,7 +419,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         // Ensure ExoPlayer starts playing automatically without requiring manual Play tap
         setTimeout(() => {
-          if (reqId !== playRequestIdRef.current || userPausedRef.current) return;
+          if (reqId !== playRequestIdRef.current) return;
+          setIsTrackLoading(false);
+          if (userPausedRef.current) return;
           VibeAudio.getPlaybackState()
             .then((st) => {
               if (reqId === playRequestIdRef.current && !userPausedRef.current && !st.isPlaying) {
@@ -429,10 +442,29 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             .catch(() => {});
         }, 1400);
 
-        // Record in recent tracks SQLite table
-        await dbRecordRecentTrack(track);
-        await refreshRecents();
+        // Background prefetch next track stream so Next/auto-advance starts instantaneously
+        const nextTrack = updatedQueue[targetIndex + 1];
+        if (
+          nextTrack &&
+          nextTrack.videoId &&
+          !nextTrack.streamUrl &&
+          !downloadedMapRef.current.has(nextTrack.videoId)
+        ) {
+          setTimeout(() => {
+            if (reqId !== playRequestIdRef.current) return;
+            const nextQuery = `${nextTrack.artist || ''} - ${nextTrack.title || ''}`;
+            resolveStream(nextTrack.videoId, nextQuery).catch(() => {});
+          }, 700);
+        }
+
+        // Record recents off the critical path
+        dbRecordRecentTrack(track)
+          .then(() => refreshRecents())
+          .catch(() => {});
       } catch (e: any) {
+        if (reqId === playRequestIdRef.current) {
+          setIsTrackLoading(false);
+        }
         console.warn('playTrack failed:', e);
         showToast(toFriendlyErrorMessage(e, 'Something went wrong playing this track'));
       }
@@ -901,6 +933,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         playlists,
         downloadedTracks,
         downloadingIds,
+        isTrackLoading,
         isNowPlayingExpanded,
         activeToast,
         setIsNowPlayingExpanded,

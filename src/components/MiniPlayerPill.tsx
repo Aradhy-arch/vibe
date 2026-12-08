@@ -1,5 +1,6 @@
 import React, { useCallback } from 'react';
 import {
+  ActivityIndicator,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -28,6 +29,7 @@ export const MiniPlayerPill: React.FC = () => {
     skipNext,
     setIsNowPlayingExpanded,
     isDownloaded,
+    isTrackLoading,
   } = usePlayer();
 
   const currentTrack = playbackState.currentTrack;
@@ -122,7 +124,7 @@ export const MiniPlayerPill: React.FC = () => {
                 </View>
               )}
               <Text style={styles.artist} numberOfLines={1}>
-                {currentTrack.artist}
+                {isTrackLoading ? 'Loading audio...' : currentTrack.artist}
               </Text>
             </View>
           </View>
@@ -135,7 +137,9 @@ export const MiniPlayerPill: React.FC = () => {
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
-              {playbackState.isPlaying ? (
+              {isTrackLoading ? (
+                <ActivityIndicator size="small" color={Colors.canvas} />
+              ) : playbackState.isPlaying ? (
                 <Pause size={18} color={Colors.canvas} fill={Colors.canvas} />
               ) : (
                 <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 1.5 }} />

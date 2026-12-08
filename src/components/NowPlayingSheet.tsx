@@ -93,6 +93,7 @@ export const NowPlayingSheet: React.FC = () => {
     playbackState,
     queue,
     settings,
+    isTrackLoading,
     isNowPlayingExpanded,
     setIsNowPlayingExpanded,
     playTrack,
@@ -349,7 +350,11 @@ export const NowPlayingSheet: React.FC = () => {
               <View style={styles.headerCenter}>
                 <Text style={styles.headerOverline}>PLAYING NOW</Text>
                 <Text style={styles.headerSource}>
-                  {downloaded ? 'Offline Library' : 'Studio Audio'}
+                  {isTrackLoading
+                    ? 'Loading audio...'
+                    : downloaded
+                      ? 'Offline Library'
+                      : 'Studio Audio'}
                 </Text>
               </View>
 
@@ -594,7 +599,9 @@ export const NowPlayingSheet: React.FC = () => {
               style={styles.playPauseButton}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
-              {playbackState.isPlaying ? (
+              {isTrackLoading ? (
+                <ActivityIndicator size="small" color={Colors.canvas} />
+              ) : playbackState.isPlaying ? (
                 <Pause size={32} color={Colors.canvas} fill={Colors.canvas} />
               ) : (
                 <Play size={32} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 3 }} />
