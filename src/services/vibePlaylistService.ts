@@ -1,7 +1,9 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import { PlaylistTrack, Track } from '../types';
+import * as VibeAudio from '../../modules/vibe-audio';
+import { addTrackToPlaylist, createPlaylist } from '../db/database';
+import { Playlist, Track } from '../types';
 
 export interface ParsedVibePlaylist {
   title?: string;
@@ -176,9 +178,21 @@ export async function pickAndParseVibePlaylist(): Promise<ParsedVibePlaylist | n
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#x27;|&#39;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(Number(dec)))
+    .replace(/\u00a0/g, ' ')
+    .trim();
+}
+
 function extractEmbedTarget(input: string): { type: 'playlist' | 'album'; id: string } | null {
   const trimmed = input.trim();
-  const uriMatch = trimmed.match(/^spotify:(playlist|album):([a-zA-Z0-9]+)$/i);
+  const uriMatch = trimmed.match(/spotify:(playlist|album):([a-zA-Z0-9]+)/i);
   if (uriMatch) {
     return { type: uriMatch[1].toLowerCase() as 'playlist' | 'album', id: uriMatch[2] };
   }
@@ -191,66 +205,36 @@ function extractEmbedTarget(input: string): { type: 'playlist' | 'album'; id: st
   return null;
 }
 
-/**
- * Imports tracks and metadata from a public playlist or album link without requiring login or API keys.
- */
-export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibePlaylist> {
-  let targetUrl = (rawUrl || '').trim();
-  if (!targetUrl) {
-    throw new Error('Please paste a playlist link');
+function findTrackListDeep(obj: unknown, depth: number = 0): any[] | null {
+  if (!obj || typeof obj !== 'object' || depth > 8) return null;
+  const record = obj as Record<string, unknown>;
+  if (Array.isArray(record.trackList) && record.trackList.length > 0) {
+    return record.trackList;
   }
-
-  let target = extractEmbedTarget(targetUrl);
-
-  // Follow redirects for short links (e.g. spotify.link/...)
-  if (!target && /^https?:\/\//i.test(targetUrl)) {
-    try {
-      const redirectRes = await fetch(targetUrl, {
-        headers: { 'User-Agent': BROWSER_USER_AGENT },
-      });
-      if (redirectRes.url) {
-        targetUrl = redirectRes.url;
-        target = extractEmbedTarget(targetUrl);
-      }
-    } catch {
-      // Handled below if target remains null
+  const tracksObj = record.tracks as Record<string, unknown> | undefined;
+  if (tracksObj && Array.isArray(tracksObj.items) && tracksObj.items.length > 0) {
+    return tracksObj.items;
+  }
+  for (const val of Object.values(record)) {
+    if (val && typeof val === 'object') {
+      const found = findTrackListDeep(val, depth + 1);
+      if (found) return found;
     }
   }
+  return null;
+}
 
-  if (!target) {
-    throw new Error('Unsupported or invalid playlist link');
-  }
-
-  const embedUrl = `https://open.spotify.com/embed/${target.type}/${target.id}`;
-  const res = await fetch(embedUrl, {
-    headers: {
-      'User-Agent': BROWSER_USER_AGENT,
-      Accept: 'text/html,application/xhtml+xml',
-    },
-  });
-
-  if (!res.ok) {
-    throw new Error('Could not load playlist. Make sure it is public.');
-  }
-
-  const html = await res.text();
-  const scriptMatch = html.match(/<script id="__NEXT_DATA__"[^>]*>([\s\S]*?)<\/script>/i);
-  if (!scriptMatch || !scriptMatch[1]) {
-    throw new Error('No tracks found at this link (it may be private).');
-  }
-
-  let parsedJson: any;
-  try {
-    parsedJson = JSON.parse(scriptMatch[1]);
-  } catch {
-    throw new Error('Unable to read playlist data.');
-  }
-
+function mapEmbedEntityToPlaylist(
+  parsedJson: any,
+  target: { type: 'playlist' | 'album'; id: string }
+): ParsedVibePlaylist | null {
   const entity = parsedJson?.props?.pageProps?.state?.data?.entity;
-  const rawTrackList: any[] = Array.isArray(entity?.trackList) ? entity.trackList : [];
-  if (rawTrackList.length === 0) {
-    throw new Error('No tracks found in this playlist.');
-  }
+  const rawTrackList: any[] =
+    (Array.isArray(entity?.trackList) && entity.trackList.length > 0
+      ? entity.trackList
+      : findTrackListDeep(parsedJson)) || [];
+
+  if (rawTrackList.length === 0) return null;
 
   const coverSources: any[] = Array.isArray(entity?.coverArt?.sources)
     ? entity.coverArt.sources
@@ -269,31 +253,337 @@ export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibeP
 
   const tracks: Track[] = [];
   for (let i = 0; i < rawTrackList.length; i++) {
-    const item = rawTrackList[i];
-    const trackTitle = typeof item?.title === 'string' ? item.title.trim() : '';
+    const rawItem = rawTrackList[i];
+    const item = rawItem?.track && typeof rawItem.track === 'object' ? rawItem.track : rawItem;
+    const trackTitle =
+      typeof item?.title === 'string' && item.title.trim()
+        ? item.title.trim()
+        : typeof item?.name === 'string' && item.name.trim()
+          ? item.name.trim()
+          : '';
     if (!trackTitle) continue;
 
-    const rawArtist = typeof item?.subtitle === 'string' ? item.subtitle : 'Unknown Artist';
-    const artist = rawArtist.replace(/\u00a0/g, ' ').trim() || 'Unknown Artist';
-    const durationMs = Number(item?.duration) || 0;
+    let artist = '';
+    if (typeof item?.subtitle === 'string' && item.subtitle.trim()) {
+      artist = decodeHtmlEntities(item.subtitle);
+    } else if (Array.isArray(item?.artists)) {
+      artist = item.artists
+        .map((a: any) => (typeof a?.name === 'string' ? a.name.trim() : ''))
+        .filter(Boolean)
+        .join(', ');
+    }
+    if (!artist) artist = 'Unknown Artist';
+
+    const durationMs = Number(item?.duration ?? item?.duration_ms) || 0;
     const durationSec = durationMs > 0 ? Math.round(durationMs / 1000) : 180;
 
     const uriStr = typeof item?.uri === 'string' ? item.uri : '';
-    const rawId = uriStr.includes(':') ? uriStr.split(':').pop() || '' : '';
+    const rawId =
+      (uriStr.includes(':') ? uriStr.split(':').pop() || '' : '') ||
+      (typeof item?.id === 'string' ? item.id : '');
     const videoId = rawId ? `sp_${rawId}` : `sp_${target.id}_${i}`;
+
+    const itemArt =
+      (typeof item?.album?.images?.[0]?.url === 'string' && item.album.images[0].url) ||
+      bestCover;
 
     tracks.push({
       videoId,
-      title: trackTitle,
+      title: decodeHtmlEntities(trackTitle),
       artist,
       durationSec,
-      artworkUrl: bestCover,
+      artworkUrl: itemArt,
     });
   }
 
-  if (tracks.length === 0) {
-    throw new Error('No playable tracks found in this playlist.');
+  return tracks.length > 0 ? { title: decodeHtmlEntities(title), tracks } : null;
+}
+
+async function fetchSingleTrackViaEmbedOrOembed(
+  trackId: string,
+  fallbackCover: string
+): Promise<Track | null> {
+  try {
+    const res = await fetch(`https://open.spotify.com/embed/track/${trackId}`, {
+      headers: {
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (res.ok) {
+      const html = await res.text();
+      const match = html.match(/<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i);
+      if (match?.[1]) {
+        const json = JSON.parse(match[1]);
+        const ent = json?.props?.pageProps?.state?.data?.entity;
+        const title = (ent?.title || ent?.name || '').trim();
+        if (title) {
+          const artists = Array.isArray(ent?.artists)
+            ? ent.artists.map((a: any) => a?.name).filter(Boolean).join(', ')
+            : '';
+          const artist = artists || (typeof ent?.subtitle === 'string' ? ent.subtitle : '') || 'Unknown Artist';
+          const durMs = Number(ent?.duration) || 0;
+          const art = ent?.coverArt?.sources?.[0]?.url || fallbackCover;
+          return {
+            videoId: `sp_${trackId}`,
+            title: decodeHtmlEntities(title),
+            artist: decodeHtmlEntities(artist),
+            durationSec: durMs > 0 ? Math.round(durMs / 1000) : 180,
+            artworkUrl: art,
+          };
+        }
+      }
+    }
+  } catch {
+    // Fall through to oEmbed
   }
 
-  return { title, tracks };
+  try {
+    const oRes = await fetch(
+      `https://open.spotify.com/oembed?url=https://open.spotify.com/track/${trackId}`
+    );
+    if (oRes.ok) {
+      const oJson = await oRes.json();
+      if (typeof oJson?.title === 'string' && oJson.title.trim()) {
+        return {
+          videoId: `sp_${trackId}`,
+          title: decodeHtmlEntities(oJson.title),
+          artist: 'Unknown Artist',
+          durationSec: 180,
+          artworkUrl: typeof oJson?.thumbnail_url === 'string' ? oJson.thumbnail_url : fallbackCover,
+        };
+      }
+    }
+  } catch {
+    // Ignore single track failure
+  }
+  return null;
+}
+
+async function importViaWebPageFallback(
+  target: { type: 'playlist' | 'album'; id: string }
+): Promise<ParsedVibePlaylist | null> {
+  const pageUrl = `https://open.spotify.com/${target.type}/${target.id}`;
+  const res = await fetch(pageUrl, {
+    headers: {
+      'User-Agent': 'WhatsApp/2.23.20.0',
+      Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+    },
+  });
+  if (!res.ok) return null;
+
+  const html = await res.text();
+  const titleMatch =
+    html.match(/property=["']og:title["'][^>]*content=["']([^"']+)["']/i) ||
+    html.match(/content=["']([^"']+)["'][^>]*property=["']og:title["']/i);
+  const rawTitle = titleMatch?.[1] ? decodeHtmlEntities(titleMatch[1]) : 'Imported Playlist';
+  const cleanTitle = rawTitle.replace(/^Listen to\s+/i, '').replace(/\s*\|\s*Spotify$/i, '').trim() || 'Imported Playlist';
+
+  const imgMatch =
+    html.match(/property=["']og:image["'][^>]*content=["']([^"']+)["']/i) ||
+    html.match(/content=["']([^"']+)["'][^>]*property=["']og:image["']/i);
+  const fallbackCover = imgMatch?.[1] || '';
+
+  // 1. Parse SSR track rows if present (data-encore-id="listRow")
+  const tracks: Track[] = [];
+  const seenIds = new Set<string>();
+  const rowChunks = html.split(/data-encore-id=["']listRow["']/i);
+
+  for (let i = 1; i < rowChunks.length; i++) {
+    const chunk = rowChunks[i].slice(0, 3500);
+    const idMatch =
+      chunk.match(/spotify:track:([a-zA-Z0-9]+)/i) ||
+      chunk.match(/href=["']\/track\/([a-zA-Z0-9]+)["']/i);
+    const trackId = idMatch?.[1];
+    if (!trackId || seenIds.has(trackId)) continue;
+
+    const ariaMatch = chunk.match(/aria-label=["']([^"']+)["']/i);
+    const spanMatch = chunk.match(/data-encore-id=["']listRowTitle["'][^>]*>[\s\S]*?<span[^>]*>([^<]+)<\/span>/i);
+    const rawTrackTitle = spanMatch?.[1] || ariaMatch?.[1] || '';
+    const trackTitle = decodeHtmlEntities(rawTrackTitle);
+    if (!trackTitle) continue;
+
+    const artistMatches = Array.from(
+      chunk.matchAll(/href=["']\/artist\/[^"']+["'][^>]*>([^<]+)<\/a>/gi)
+    ).map((m) => decodeHtmlEntities(m[1]));
+    const artist = artistMatches.length > 0 ? Array.from(new Set(artistMatches)).join(', ') : 'Unknown Artist';
+
+    const artMatch = chunk.match(/<img[^>]+src=["'](https:\/\/[^"']+)["']/i);
+    seenIds.add(trackId);
+    tracks.push({
+      videoId: `sp_${trackId}`,
+      title: trackTitle,
+      artist,
+      durationSec: 180,
+      artworkUrl: artMatch?.[1] || fallbackCover,
+    });
+  }
+
+  if (tracks.length > 0) {
+    return { title: cleanTitle, tracks };
+  }
+
+  // 2. Fallback: extract <meta name="music:song" ...> or /track/<id> links and hydrate
+  const metaSongMatches = Array.from(
+    html.matchAll(/content=["']https?:\/\/open\.spotify\.com\/track\/([a-zA-Z0-9]+)["']/gi)
+  ).map((m) => m[1]);
+  const linkMatches =
+    metaSongMatches.length > 0
+      ? metaSongMatches
+      : Array.from(html.matchAll(/\/track\/([a-zA-Z0-9]{15,30})/g)).map((m) => m[1]);
+
+  const uniqueTrackIds = Array.from(new Set(linkMatches)).slice(0, 50);
+  if (uniqueTrackIds.length === 0) return null;
+
+  const hydrated: Track[] = [];
+  for (let i = 0; i < uniqueTrackIds.length; i += 6) {
+    const batch = uniqueTrackIds.slice(i, i + 6);
+    const resolved = await Promise.all(
+      batch.map((tid) => fetchSingleTrackViaEmbedOrOembed(tid, fallbackCover))
+    );
+    for (const t of resolved) {
+      if (t) hydrated.push(t);
+    }
+  }
+
+  return hydrated.length > 0 ? { title: cleanTitle, tracks: hydrated } : null;
+}
+
+/**
+ * Imports tracks and metadata from a public playlist or album link without requiring login or API keys.
+ */
+export async function importPlaylistFromUrl(rawUrl: string): Promise<ParsedVibePlaylist> {
+  const cleanedInput = (rawUrl || '').trim();
+  if (!cleanedInput) {
+    throw new Error('Please paste a playlist link');
+  }
+
+  // Extract embedded URL if the user pasted Spotify's "Share" message text along with the link
+  const extractedUrlMatch = cleanedInput.match(/https?:\/\/[^\s]+/i);
+  let targetUrl = extractedUrlMatch ? extractedUrlMatch[0] : cleanedInput;
+  let target = extractEmbedTarget(targetUrl) || extractEmbedTarget(cleanedInput);
+
+  // Follow redirects for short links (e.g. spotify.link/..., spoti.fi/...)
+  if (!target && /^https?:\/\//i.test(targetUrl)) {
+    try {
+      const redirectRes = await fetch(targetUrl, {
+        redirect: 'follow',
+        headers: {
+          'User-Agent': BROWSER_USER_AGENT,
+          Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        },
+      });
+      if (redirectRes.url) {
+        targetUrl = redirectRes.url;
+        target = extractEmbedTarget(targetUrl);
+      }
+      if (!target) {
+        const redirectHtml = await redirectRes.text();
+        target = extractEmbedTarget(redirectHtml);
+      }
+    } catch {
+      // Handled below if target remains null
+    }
+  }
+
+  if (!target) {
+    throw new Error('Unsupported or invalid playlist link');
+  }
+
+  // Strategy 1: Embed endpoint (__NEXT_DATA__)
+  try {
+    const embedUrl = `https://open.spotify.com/embed/${target.type}/${target.id}`;
+    const res = await fetch(embedUrl, {
+      headers: {
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+
+    if (res.ok) {
+      const html = await res.text();
+      const scriptMatch = html.match(
+        /<script[^>]*id=["']__NEXT_DATA__["'][^>]*>([\s\S]*?)<\/script>/i
+      );
+      if (scriptMatch?.[1]) {
+        const parsedJson = JSON.parse(scriptMatch[1]);
+        const mapped = mapEmbedEntityToPlaylist(parsedJson, target);
+        if (mapped && mapped.tracks.length > 0) {
+          return mapped;
+        }
+      }
+    }
+  } catch {
+    // Fall through to Strategy 2
+  }
+
+  // Strategy 2: Web Page SSR rows + OpenGraph music:song hydration
+  const fallbackResult = await importViaWebPageFallback(target).catch(() => null);
+  if (fallbackResult && fallbackResult.tracks.length > 0) {
+    return fallbackResult;
+  }
+
+  throw new Error('Could not find public tracks at this link (it may be private).');
+}
+
+/**
+ * Parses raw .vibe text content, creates a playlist (or reuses title), and inserts deduplicated tracks.
+ */
+export async function importVibeTextContent(
+  content: string,
+  requireVibeHeader: boolean = true
+): Promise<{ playlist: Playlist; addedCount: number } | null> {
+  const trimmed = (content || '').trim();
+  if (!trimmed) return null;
+  if (requireVibeHeader && !trimmed.toUpperCase().startsWith('#VIBE')) {
+    return null;
+  }
+
+  const parsed = parseVibePlaylist(trimmed);
+  if (!parsed.tracks || parsed.tracks.length === 0) {
+    return null;
+  }
+
+  const playlistName = parsed.title?.trim() || 'Imported .vibe Playlist';
+  const playlist = await createPlaylist(playlistName);
+
+  let addedCount = 0;
+  for (const track of parsed.tracks) {
+    const inserted = await addTrackToPlaylist(playlist.id, track);
+    if (inserted) addedCount++;
+  }
+
+  return { playlist, addedCount };
+}
+
+/**
+ * Handles cold/warm incoming content:// or file:// URIs from Android "Open with Vibe".
+ * Explicitly ignores OAuth (vibe://auth-callback) and Expo Go (exp://) URLs.
+ */
+export async function importVibeFromIncomingUri(
+  rawUrl: string | null | undefined
+): Promise<{ playlist: Playlist; addedCount: number } | null> {
+  if (!rawUrl || typeof rawUrl !== 'string') return null;
+  const lower = rawUrl.toLowerCase();
+
+  // Ignore OAuth deep links, Expo Go URLs, and web links
+  if (
+    lower.startsWith('vibe://') ||
+    lower.startsWith('exp://') ||
+    lower.startsWith('http://') ||
+    lower.startsWith('https://')
+  ) {
+    return null;
+  }
+
+  if (!lower.startsWith('content://') && !lower.startsWith('file://')) {
+    return null;
+  }
+
+  const text = await VibeAudio.readContentUriText(rawUrl);
+  if (!text) return null;
+
+  const hasVibeExt = lower.split('?')[0].endsWith('.vibe');
+  return importVibeTextContent(text, !hasVibeExt);
 }

@@ -8,7 +8,9 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -28,6 +30,7 @@ import {
   ListMusic,
   ListPlus,
   Mic2,
+  Moon,
   Pause,
   Play,
   Repeat,
@@ -104,11 +107,18 @@ export const NowPlayingSheet: React.FC = () => {
     isDownloaded,
     isDownloading,
     clearQueue,
+    sleepTimerMode,
+    sleepTimerRemainingSec,
+    setSleepTimerMinutes,
+    setSleepTimerEndOfTrack,
+    cancelSleepTimer,
   } = usePlayer();
 
   const [isAddToPlaylistVisible, setIsAddToPlaylistVisible] = useState(false);
   const [isLyricsVisible, setIsLyricsVisible] = useState(false);
   const [isQueueVisible, setIsQueueVisible] = useState(false);
+  const [isSleepTimerVisible, setIsSleepTimerVisible] = useState(false);
+  const [customSleepMinutes, setCustomSleepMinutes] = useState('');
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
@@ -116,6 +126,20 @@ export const NowPlayingSheet: React.FC = () => {
   const [trackWidth, setTrackWidth] = useState(Math.max(SCREEN_WIDTH - 48, 1));
 
   const lyricsListRef = useRef<FlatList<LyricLine>>(null);
+  const formatSleepCountdown = (totalSec: number): string => {
+    const mins = Math.floor(totalSec / 60);
+    const secs = totalSec % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
+  };
+
+  const handleSetCustomSleepTimer = () => {
+    const parsed = parseInt(customSleepMinutes.trim(), 10);
+    if (!Number.isFinite(parsed) || parsed <= 0) return;
+    setSleepTimerMinutes(parsed);
+    setCustomSleepMinutes('');
+    setIsSleepTimerVisible(false);
+  };
+
   const currentTrack = playbackState.currentTrack;
   const safePositionMs =
     Number.isFinite(playbackState.positionMs) && playbackState.positionMs > 0
@@ -329,17 +353,35 @@ export const NowPlayingSheet: React.FC = () => {
                 </Text>
               </View>
 
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setIsAddToPlaylistVisible(true);
-                }}
-                style={styles.headerIconBtn}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityLabel="Add to playlist"
-              >
-                <ListPlus size={22} color={Colors.mauve} />
-              </TouchableOpacity>
+              <View style={styles.headerRightActions}>
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    setIsQueueVisible(false);
+                    setIsLyricsVisible((prev) => !prev);
+                  }}
+                  style={[
+                    styles.headerIconBtn,
+                    isLyricsVisible && styles.headerIconBtnActive,
+                  ]}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+                  accessibilityLabel="Toggle lyrics"
+                >
+                  <Mic2 size={20} color={isLyricsVisible ? Colors.mauve : Colors.textSecondary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    setIsAddToPlaylistVisible(true);
+                  }}
+                  style={styles.headerIconBtn}
+                  hitSlop={{ top: 10, bottom: 10, left: 8, right: 10 }}
+                  accessibilityLabel="Add to playlist"
+                >
+                  <ListPlus size={22} color={Colors.mauve} />
+                </TouchableOpacity>
+              </View>
             </View>
           </GestureDetector>
 
@@ -517,7 +559,7 @@ export const NowPlayingSheet: React.FC = () => {
             </View>
           </View>
 
-          {/* Spotify-Inspired Primary Transport Controls */}
+          {/* Symmetrical Primary Transport Controls: -Xs | Prev | Play/Pause | Next | +Xs */}
           <View style={styles.mainControlsRow}>
             <TouchableOpacity
               onPress={() => {
@@ -529,7 +571,7 @@ export const NowPlayingSheet: React.FC = () => {
               accessibilityLabel={`Rewind ${settings.seekStep} seconds`}
             >
               <RotateCcw size={20} color={Colors.textSecondary} />
-              <Text style={styles.jumpBtnText}>{settings.seekStep}</Text>
+              <Text style={styles.jumpBtnText}>-{settings.seekStep}s</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -574,47 +616,73 @@ export const NowPlayingSheet: React.FC = () => {
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                toggleLoop();
+                quickSeek('forward');
               }}
               style={styles.jumpBtn}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-              accessibilityLabel="Toggle repeat mode"
+              accessibilityLabel={`Forward ${settings.seekStep} seconds`}
             >
-              <Repeat
-                size={21}
-                color={playbackState.loopMode ? Colors.mauve : Colors.textSecondary}
-              />
-              {playbackState.loopMode && <View style={styles.activeDot} />}
+              <RotateCw size={20} color={Colors.textSecondary} />
+              <Text style={styles.jumpBtnText}>+{settings.seekStep}s</Text>
             </TouchableOpacity>
           </View>
 
-          {/* Bottom Utility Pills: Lyrics | +Xs Forward | Queue */}
+          {/* Bottom Utility Pills: Sleep Timer | Loop | Queue */}
           <View style={styles.utilityRow}>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                setIsQueueVisible(false);
-                setIsLyricsVisible((prev) => !prev);
+                setIsSleepTimerVisible(true);
               }}
-              style={[styles.utilityPill, isLyricsVisible && styles.utilityPillActive]}
+              style={[
+                styles.utilityPill,
+                sleepTimerMode !== 'off' && styles.utilityPillActive,
+              ]}
               activeOpacity={0.8}
+              accessibilityLabel="Sleep timer"
             >
-              <Mic2 size={15} color={isLyricsVisible ? Colors.mauve : Colors.textSecondary} />
-              <Text style={[styles.utilityPillText, isLyricsVisible && styles.utilityPillTextActive]}>
-                Lyrics
+              <Moon
+                size={15}
+                color={sleepTimerMode !== 'off' ? Colors.mauve : Colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.utilityPillText,
+                  sleepTimerMode !== 'off' && styles.utilityPillTextActive,
+                ]}
+              >
+                {sleepTimerMode === 'countdown'
+                  ? formatSleepCountdown(sleepTimerRemainingSec)
+                  : sleepTimerMode === 'end_of_track'
+                    ? 'Track End'
+                    : 'Sleep'}
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                quickSeek('forward');
+                toggleLoop();
               }}
-              style={styles.utilityPill}
+              style={[
+                styles.utilityPill,
+                playbackState.loopMode && styles.utilityPillActive,
+              ]}
               activeOpacity={0.8}
+              accessibilityLabel="Toggle repeat mode"
             >
-              <RotateCw size={15} color={Colors.textSecondary} />
-              <Text style={styles.utilityPillText}>+{settings.seekStep}s</Text>
+              <Repeat
+                size={15}
+                color={playbackState.loopMode ? Colors.mauve : Colors.textSecondary}
+              />
+              <Text
+                style={[
+                  styles.utilityPillText,
+                  playbackState.loopMode && styles.utilityPillTextActive,
+                ]}
+              >
+                Loop
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -639,6 +707,113 @@ export const NowPlayingSheet: React.FC = () => {
           onClose={() => setIsAddToPlaylistVisible(false)}
           track={currentTrack}
         />
+
+        {/* Sleep Timer Modal */}
+        <Modal
+          visible={isSleepTimerVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setIsSleepTimerVisible(false)}
+        >
+          <TouchableWithoutFeedback onPress={() => setIsSleepTimerVisible(false)}>
+            <View style={styles.sleepOverlay}>
+              <TouchableWithoutFeedback>
+                <View style={styles.sleepSheet}>
+                  <View style={styles.sleepHeader}>
+                    <View style={styles.sleepTitleRow}>
+                      <Moon size={18} color={Colors.mauve} />
+                      <Text style={styles.sleepTitle}>Sleep Timer</Text>
+                    </View>
+                    <TouchableOpacity
+                      onPress={() => setIsSleepTimerVisible(false)}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    >
+                      <X size={20} color={Colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+
+                  {sleepTimerMode !== 'off' && (
+                    <View style={styles.sleepActiveBanner}>
+                      <Text style={styles.sleepActiveText}>
+                        {sleepTimerMode === 'countdown'
+                          ? `Pausing in ${formatSleepCountdown(sleepTimerRemainingSec)}`
+                          : 'Pausing at end of current track'}
+                      </Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          cancelSleepTimer();
+                          setIsSleepTimerVisible(false);
+                        }}
+                        style={styles.sleepCancelBtn}
+                      >
+                        <Text style={styles.sleepCancelText}>Off</Text>
+                      </TouchableOpacity>
+                    </View>
+                  )}
+
+                  <View style={styles.sleepPresetGrid}>
+                    {[10, 15, 30, 45, 60].map((mins) => (
+                      <TouchableOpacity
+                        key={mins}
+                        onPress={() => {
+                          setSleepTimerMinutes(mins);
+                          setIsSleepTimerVisible(false);
+                        }}
+                        style={styles.sleepPresetBtn}
+                        activeOpacity={0.8}
+                      >
+                        <Text style={styles.sleepPresetText}>{mins} min</Text>
+                      </TouchableOpacity>
+                    ))}
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSleepTimerEndOfTrack();
+                        setIsSleepTimerVisible(false);
+                      }}
+                      style={[
+                        styles.sleepPresetBtn,
+                        sleepTimerMode === 'end_of_track' && styles.sleepPresetBtnActive,
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.sleepPresetText,
+                          sleepTimerMode === 'end_of_track' && styles.sleepPresetTextActive,
+                        ]}
+                      >
+                        End of track
+                      </Text>
+                    </TouchableOpacity>
+                  </View>
+
+                  <View style={styles.sleepCustomRow}>
+                    <TextInput
+                      style={styles.sleepCustomInput}
+                      placeholder="Custom minutes..."
+                      placeholderTextColor={Colors.textMuted}
+                      keyboardType="number-pad"
+                      value={customSleepMinutes}
+                      onChangeText={setCustomSleepMinutes}
+                      maxLength={3}
+                    />
+                    <TouchableOpacity
+                      onPress={handleSetCustomSleepTimer}
+                      style={[
+                        styles.sleepCustomSetBtn,
+                        !customSleepMinutes.trim() && { opacity: 0.45 },
+                      ]}
+                      disabled={!customSleepMinutes.trim()}
+                      activeOpacity={0.85}
+                    >
+                      <Text style={styles.sleepCustomSetText}>Set</Text>
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              </TouchableWithoutFeedback>
+            </View>
+          </TouchableWithoutFeedback>
+        </Modal>
       </GestureHandlerRootView>
     </Modal>
   );
@@ -661,13 +836,22 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
   },
   headerIconBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 38,
+    height: 38,
+    borderRadius: 19,
     justifyContent: 'center',
     alignItems: 'center',
   },
+  headerIconBtnActive: {
+    backgroundColor: 'rgba(203, 166, 247, 0.16)',
+  },
+  headerRightActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
   headerCenter: {
+    flex: 1,
     alignItems: 'center',
   },
   headerOverline: {
@@ -852,8 +1036,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   downloadCircleActive: {
-    borderColor: 'rgba(166, 227, 161, 0.45)',
-    backgroundColor: 'rgba(166, 227, 161, 0.14)',
+    borderColor: Colors.borderAccent,
+    backgroundColor: 'rgba(203, 166, 247, 0.12)',
   },
   scrubberContainer: {
     marginTop: 4,
@@ -927,11 +1111,11 @@ const styles = StyleSheet.create({
     backgroundColor: '#CDD6F4',
     justifyContent: 'center',
     alignItems: 'center',
-    shadowColor: Colors.mauve,
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.3,
-    shadowRadius: 14,
-    elevation: 8,
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 6,
   },
   utilityRow: {
     flexDirection: 'row',
@@ -963,5 +1147,116 @@ const styles = StyleSheet.create({
   },
   utilityPillTextActive: {
     color: Colors.mauve,
+  },
+  sleepOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'flex-end',
+    padding: 16,
+  },
+  sleepSheet: {
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 20,
+    marginBottom: 12,
+  },
+  sleepHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 14,
+  },
+  sleepTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  sleepTitle: {
+    ...Typography.titleMedium,
+    fontSize: 17,
+  },
+  sleepActiveBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    marginBottom: 14,
+  },
+  sleepActiveText: {
+    color: Colors.mauve,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sleepCancelBtn: {
+    backgroundColor: 'rgba(243, 139, 168, 0.14)',
+    paddingVertical: 5,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  sleepCancelText: {
+    color: Colors.red,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  sleepPresetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  sleepPresetBtn: {
+    width: '31.5%',
+    paddingVertical: 11,
+    borderRadius: 12,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  sleepPresetBtnActive: {
+    borderColor: Colors.mauve,
+    backgroundColor: 'rgba(203, 166, 247, 0.16)',
+  },
+  sleepPresetText: {
+    color: Colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  sleepPresetTextActive: {
+    color: Colors.mauve,
+  },
+  sleepCustomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    marginTop: 14,
+  },
+  sleepCustomInput: {
+    flex: 1,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    color: Colors.textPrimary,
+    fontSize: 14,
+  },
+  sleepCustomSetBtn: {
+    backgroundColor: Colors.mauve,
+    paddingVertical: 11,
+    paddingHorizontal: 18,
+    borderRadius: 12,
+  },
+  sleepCustomSetText: {
+    color: Colors.canvas,
+    fontSize: 14,
+    fontWeight: '700',
   },
 });

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   FlatList,
   Modal,
@@ -12,6 +12,7 @@ import {
 import { Check, Plus, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
+import { getPlaylistsContainingTrack } from '../db/database';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 
@@ -31,16 +32,40 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
 
+  useEffect(() => {
+    let cancelled = false;
+    if (visible && track?.videoId) {
+      getPlaylistsContainingTrack(track.videoId)
+        .then((ids) => {
+          if (!cancelled) setAddedIds(new Set(ids));
+        })
+        .catch(() => {});
+    } else if (!visible) {
+      setAddedIds(new Set());
+      setIsCreatingNew(false);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, track?.videoId]);
+
   if (!track) return null;
 
   const handleSelectPlaylist = async (playlistId: string, playlistName: string) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    await addTrackToPlaylist(playlistId, track);
+    if (addedIds.has(playlistId)) {
+      showToast(`Already in ${playlistName}`);
+      return;
+    }
+    const inserted = await addTrackToPlaylist(playlistId, track);
     setAddedIds((prev) => new Set(prev).add(playlistId));
+    if (!inserted) {
+      showToast(`Already in ${playlistName}`);
+      return;
+    }
     showToast(`Added to "${playlistName}"`);
     setTimeout(() => {
       onClose();
-      setAddedIds(new Set());
     }, 400);
   };
 
@@ -138,7 +163,11 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                           {item.trackCount || 0} tracks
                         </Text>
                       </View>
-                      {isAdded && <Check size={18} color={Colors.green} />}
+                      {isAdded && (
+                        <View style={styles.checkBadge}>
+                          <Check size={16} color={Colors.mauve} />
+                        </View>
+                      )}
                     </TouchableOpacity>
                   );
                 }}
@@ -278,5 +307,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingVertical: 20,
     fontSize: 13,
+  },
+  checkBadge: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(203, 166, 247, 0.14)',
+    justifyContent: 'center',
+    alignItems: 'center',
   },
 });

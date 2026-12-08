@@ -4,6 +4,8 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.net.Uri
+import android.os.Build
 import android.os.IBinder
 import android.util.Log
 import expo.modules.kotlin.functions.Coroutine
@@ -235,6 +237,55 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
                     loopMode = false
                 )
             state.toMap()
+        }
+
+        AsyncFunction("readContentUriText") Coroutine { uriString: String ->
+            withContext(Dispatchers.IO) {
+                readTextFromUri(uriString)
+            }
+        }
+
+        AsyncFunction("getPendingSharedVibeContent") {
+            extractSharedVibeContentFromActivity()
+        }
+    }
+
+    private fun readTextFromUri(uriString: String): String? {
+        return try {
+            val context = appContext.reactContext ?: return null
+            val uri = Uri.parse(uriString)
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                stream.bufferedReader(Charsets.UTF_8).readText()
+            }
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "readTextFromUri failed for $uriString", t)
+            null
+        }
+    }
+
+    private fun extractSharedVibeContentFromActivity(): String? {
+        return try {
+            val activity = appContext.activityProvider?.currentActivity ?: return null
+            val intent = activity.intent ?: return null
+            if (intent.action != Intent.ACTION_SEND) return null
+
+            val streamUri: Uri? = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+
+            val text = when {
+                streamUri != null -> readTextFromUri(streamUri.toString())
+                else -> intent.getStringExtra(Intent.EXTRA_TEXT)
+            }
+            // Clear action so we don't re-import on subsequent resume
+            intent.action = null
+            text
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "extractSharedVibeContentFromActivity failed", t)
+            null
         }
     }
 

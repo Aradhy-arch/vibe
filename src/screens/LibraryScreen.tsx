@@ -334,7 +334,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           ListHeaderComponent={
             downloadedTracks.length > 0 ? (
               <LinearGradient
-                colors={['rgba(166, 227, 161, 0.16)', 'rgba(203, 166, 247, 0.10)']}
+                colors={[Colors.surfaceElevated, Colors.surface]}
                 start={{ x: 0, y: 0 }}
                 end={{ x: 1, y: 1 }}
                 style={styles.offlineHero}
@@ -678,7 +678,7 @@ const styles = StyleSheet.create({
     padding: 16,
     marginBottom: 14,
     borderWidth: 1,
-    borderColor: 'rgba(166, 227, 161, 0.28)',
+    borderColor: Colors.border,
   },
   offlineHeroTitle: {
     color: Colors.textPrimary,
@@ -709,7 +709,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     borderRadius: 22,
-    backgroundColor: Colors.green,
+    backgroundColor: Colors.mauve,
     justifyContent: 'center',
     alignItems: 'center',
   },

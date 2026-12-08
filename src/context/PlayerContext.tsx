@@ -26,6 +26,7 @@ import {
   updateSetting as dbUpdateSetting,
 } from '../db/database';
 import { getRecommendations, resolveStream } from '../services/audioService';
+import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
 import { AppSettings, DownloadedTrack, PlaybackState, Playlist, RecentTrack, Track } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
@@ -69,10 +70,15 @@ interface PlayerContextType {
   clearRecentTracks: () => Promise<void>;
   refreshPlaylists: () => Promise<void>;
   createPlaylist: (name: string) => Promise<Playlist>;
-  addTrackToPlaylist: (playlistId: string, track: Track) => Promise<void>;
+  addTrackToPlaylist: (playlistId: string, track: Track) => Promise<boolean>;
   removeTrackFromPlaylist: (playlistTrackId: string) => Promise<void>;
   deletePlaylist: (playlistId: string) => Promise<void>;
   renamePlaylist: (playlistId: string, name: string) => Promise<void>;
+  sleepTimerMode: 'off' | 'countdown' | 'end_of_track';
+  sleepTimerRemainingSec: number;
+  setSleepTimerMinutes: (minutes: number) => void;
+  setSleepTimerEndOfTrack: () => void;
+  cancelSleepTimer: () => void;
 }
 
 const defaultSettings: AppSettings = {
@@ -122,6 +128,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
   const [isNowPlayingExpanded, setIsNowPlayingExpanded] = useState<boolean>(false);
   const [activeToast, setActiveToast] = useState<ToastData | null>(null);
+  const [sleepTimerMode, setSleepTimerMode] = useState<'off' | 'countdown' | 'end_of_track'>('off');
+  const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number>(0);
+
+  const sleepTimerModeRef = useRef<'off' | 'countdown' | 'end_of_track'>('off');
+  sleepTimerModeRef.current = sleepTimerMode;
 
   const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const queueRef = useRef<Track[]>(queue);
@@ -266,6 +277,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     });
 
     const subEnded = VibeAudio.addTrackEndedListener((data) => {
+      if (sleepTimerModeRef.current === 'end_of_track') {
+        setSleepTimerMode('off');
+        setSleepTimerRemainingSec(0);
+        userPausedRef.current = true;
+        loadingUntilRef.current = 0;
+        VibeAudio.pause().catch(() => {});
+        setPlaybackState((prev) => ({ ...prev, isPlaying: false }));
+        showToast('Sleep timer ended — playback paused');
+        return;
+      }
       if (playbackStateRef.current.loopMode) return;
       const endedId = data?.videoId || '';
       const now = Date.now();
@@ -779,15 +800,20 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (name: string): Promise<Playlist> => {
       const pl = await dbCreatePlaylist(name);
       await refreshPlaylists();
+      scheduleBackgroundCloudSync();
       return pl;
     },
     [refreshPlaylists]
   );
 
   const addTrackToPlaylist = useCallback(
-    async (playlistId: string, track: Track) => {
-      await dbAddTrackToPlaylist(playlistId, track);
-      await refreshPlaylists();
+    async (playlistId: string, track: Track): Promise<boolean> => {
+      const inserted = await dbAddTrackToPlaylist(playlistId, track);
+      if (inserted) {
+        await refreshPlaylists();
+        scheduleBackgroundCloudSync();
+      }
+      return inserted;
     },
     [refreshPlaylists]
   );
@@ -796,6 +822,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (playlistTrackId: string) => {
       await dbRemoveTrackFromPlaylist(playlistTrackId);
       await refreshPlaylists();
+      scheduleBackgroundCloudSync();
     },
     [refreshPlaylists]
   );
@@ -804,6 +831,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (playlistId: string) => {
       await dbDeletePlaylist(playlistId);
       await refreshPlaylists();
+      scheduleBackgroundCloudSync();
     },
     [refreshPlaylists]
   );
@@ -812,9 +840,56 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (playlistId: string, name: string) => {
       await dbRenamePlaylist(playlistId, name);
       await refreshPlaylists();
+      scheduleBackgroundCloudSync();
     },
     [refreshPlaylists]
   );
+
+  useEffect(() => {
+    if (sleepTimerMode !== 'countdown') return;
+    const timer = setInterval(() => {
+      setSleepTimerRemainingSec((prev) => {
+        if (prev <= 1) {
+          setSleepTimerMode('off');
+          userPausedRef.current = true;
+          loadingUntilRef.current = 0;
+          VibeAudio.pause().catch(() => {});
+          setPlaybackState((p) => ({ ...p, isPlaying: false }));
+          showToast('Sleep timer ended — playback paused');
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [sleepTimerMode, showToast]);
+
+  const setSleepTimerMinutes = useCallback(
+    (minutes: number) => {
+      const clamped = Math.round(minutes);
+      if (!Number.isFinite(clamped) || clamped <= 0) {
+        setSleepTimerMode('off');
+        setSleepTimerRemainingSec(0);
+        return;
+      }
+      setSleepTimerMode('countdown');
+      setSleepTimerRemainingSec(clamped * 60);
+      showToast(`Sleep timer set for ${clamped} min`);
+    },
+    [showToast]
+  );
+
+  const setSleepTimerEndOfTrack = useCallback(() => {
+    setSleepTimerMode('end_of_track');
+    setSleepTimerRemainingSec(0);
+    showToast('Playback will pause after this track');
+  }, [showToast]);
+
+  const cancelSleepTimer = useCallback(() => {
+    setSleepTimerMode('off');
+    setSleepTimerRemainingSec(0);
+    showToast('Sleep timer cancelled');
+  }, [showToast]);
 
   return (
     <PlayerContext.Provider
@@ -856,6 +931,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         removeTrackFromPlaylist,
         deletePlaylist,
         renamePlaylist,
+        sleepTimerMode,
+        sleepTimerRemainingSec,
+        setSleepTimerMinutes,
+        setSleepTimerEndOfTrack,
+        cancelSleepTimer,
       }}
     >
       {children}

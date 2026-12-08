@@ -16,10 +16,12 @@ import { LinearGradient } from 'expo-linear-gradient';
 import {
   ArrowLeft,
   ChevronDown,
+  ChevronRight,
   ChevronUp,
   Download,
   Edit2,
   FileDown,
+  FolderOpen,
   Link2,
   ListMusic,
   MoreVertical,
@@ -73,6 +75,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
+  const [menuView, setMenuView] = useState<'main' | 'load'>('main');
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const [importLink, setImportLink] = useState('');
   const [isImportingLink, setIsImportingLink] = useState(false);
@@ -205,20 +208,28 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
   const handleImportVibe = async () => {
     setIsMenuOpen(false);
+    setMenuView('main');
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     try {
       const parsed = await pickAndParseVibePlaylist();
-      if (!parsed || parsed.tracks.length === 0) {
+      if (!parsed) return;
+      if (parsed.tracks.length === 0) {
         showToast('No tracks found in .vibe file');
         return;
       }
 
+      let addedCount = 0;
       for (const track of parsed.tracks) {
-        await addTrackToPlaylist(playlist.id, track);
+        const inserted = await addTrackToPlaylist(playlist.id, track);
+        if (inserted) addedCount++;
       }
 
       await loadTracks();
-      showToast(`Imported ${parsed.tracks.length} tracks into "${editedTitle}"`);
+      if (addedCount === 0) {
+        showToast('All tracks from .vibe file are already in this playlist');
+      } else {
+        showToast(`Imported ${addedCount} tracks into "${editedTitle}"`);
+      }
     } catch (e: any) {
       console.warn('Failed to import .vibe playlist', e);
       showToast(toFriendlyErrorMessage(e, 'Import canceled'));
@@ -231,13 +242,19 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     setIsImportingLink(true);
     try {
       const parsed = await importPlaylistFromUrl(importLink.trim());
+      let addedCount = 0;
       for (const track of parsed.tracks) {
-        await addTrackToPlaylist(playlist.id, track);
+        const inserted = await addTrackToPlaylist(playlist.id, track);
+        if (inserted) addedCount++;
       }
       await loadTracks();
       setImportLink('');
       setIsLinkModalOpen(false);
-      showToast(`Added ${parsed.tracks.length} tracks to "${editedTitle}"`);
+      showToast(
+        addedCount === 0
+          ? `All tracks are already in "${editedTitle}"`
+          : `Added ${addedCount} tracks to "${editedTitle}"`
+      );
     } catch (e: any) {
       console.warn('Failed to import from link', e);
       showToast(toFriendlyErrorMessage(e, 'Could not import playlist from this link'));
@@ -257,7 +274,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         data={tracks}
         keyExtractor={(item) => item.id}
         contentContainerStyle={{
-          paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40,
+          paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 150,
         }}
         ListHeaderComponent={
           <LinearGradient
@@ -535,84 +552,136 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         </Modal>
       )}
 
-      {/* Playlist Options Modal */}
+      {/* Playlist Options Modal (Three Dots -> Load -> Import / Export as .vibe) */}
       <Modal
         visible={isMenuOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsMenuOpen(false)}
+        onRequestClose={() => {
+          setIsMenuOpen(false);
+          setMenuView('main');
+        }}
       >
-        <TouchableWithoutFeedback onPress={() => setIsMenuOpen(false)}>
+        <TouchableWithoutFeedback
+          onPress={() => {
+            setIsMenuOpen(false);
+            setMenuView('main');
+          }}
+        >
           <View style={styles.modalOverlay}>
             <TouchableWithoutFeedback>
               <View style={styles.menuCard}>
-                <View style={styles.menuHeader}>
-                  <Text style={styles.menuTitle}>Playlist Options</Text>
-                  <TouchableOpacity
-                    onPress={() => setIsMenuOpen(false)}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <X size={20} color={Colors.textMuted} />
-                  </TouchableOpacity>
-                </View>
+                {menuView === 'main' ? (
+                  <>
+                    <View style={styles.menuHeader}>
+                      <Text style={styles.menuTitle}>Playlist Options</Text>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setIsMenuOpen(false);
+                          setMenuView('main');
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <X size={20} color={Colors.textMuted} />
+                      </TouchableOpacity>
+                    </View>
 
-                <Text style={styles.menuSectionLabel}>LOAD & SHARE</Text>
+                    <TouchableOpacity
+                      onPress={() => setMenuView('load')}
+                      style={styles.menuItem}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                        <FolderOpen size={18} color={Colors.mauve} />
+                      </View>
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={styles.menuItemTitle}>Load</Text>
+                        <Text style={styles.menuItemSubtitle}>Import or export .vibe & public links</Text>
+                      </View>
+                      <ChevronRight size={18} color={Colors.textMuted} />
+                    </TouchableOpacity>
 
-                <TouchableOpacity onPress={handleExportVibe} style={styles.menuItem} activeOpacity={0.7}>
-                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.15)' }]}>
-                    <Share2 size={18} color={Colors.mauve} />
-                  </View>
-                  <View style={styles.menuItemTextGroup}>
-                    <Text style={styles.menuItemTitle}>Export as .vibe</Text>
-                    <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe text</Text>
-                  </View>
-                </TouchableOpacity>
+                    <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
 
-                <TouchableOpacity onPress={handleImportVibe} style={styles.menuItem} activeOpacity={0.7}>
-                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.15)' }]}>
-                    <FileDown size={18} color={Colors.green} />
-                  </View>
-                  <View style={styles.menuItemTextGroup}>
-                    <Text style={styles.menuItemTitle}>Import .vibe</Text>
-                    <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file</Text>
-                  </View>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setIsMenuOpen(false);
+                        setMenuView('main');
+                        handleDeletePlaylist();
+                      }}
+                      style={styles.menuItem}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
+                        <Trash2 size={18} color={Colors.red} />
+                      </View>
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={[styles.menuItemTitle, { color: Colors.red }]}>Delete Playlist</Text>
+                        <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
+                      </View>
+                    </TouchableOpacity>
+                  </>
+                ) : (
+                  <>
+                    <View style={styles.menuHeader}>
+                      <TouchableOpacity
+                        onPress={() => setMenuView('main')}
+                        style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <ArrowLeft size={18} color={Colors.textPrimary} />
+                        <Text style={styles.menuTitle}>Load</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setIsMenuOpen(false);
+                          setMenuView('main');
+                        }}
+                        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      >
+                        <X size={20} color={Colors.textMuted} />
+                      </TouchableOpacity>
+                    </View>
 
-                <TouchableOpacity
-                  onPress={() => {
-                    setIsMenuOpen(false);
-                    setIsLinkModalOpen(true);
-                  }}
-                  style={styles.menuItem}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(137, 180, 250, 0.15)' }]}>
-                    <Link2 size={18} color={Colors.sapphire} />
-                  </View>
-                  <View style={styles.menuItemTextGroup}>
-                    <Text style={styles.menuItemTitle}>Import from Link</Text>
-                    <Text style={styles.menuItemSubtitle}>Append tracks from a public playlist link</Text>
-                  </View>
-                </TouchableOpacity>
+                    <TouchableOpacity onPress={handleExportVibe} style={styles.menuItem} activeOpacity={0.7}>
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                        <Share2 size={18} color={Colors.mauve} />
+                      </View>
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={styles.menuItemTitle}>Export as .vibe</Text>
+                        <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe file</Text>
+                      </View>
+                    </TouchableOpacity>
 
-                <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
+                    <TouchableOpacity onPress={handleImportVibe} style={styles.menuItem} activeOpacity={0.7}>
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                        <FileDown size={18} color={Colors.mauve} />
+                      </View>
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={styles.menuItemTitle}>Import .vibe</Text>
+                        <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file</Text>
+                      </View>
+                    </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={() => {
-                    setIsMenuOpen(false);
-                    handleDeletePlaylist();
-                  }}
-                  style={styles.menuItem}
-                  activeOpacity={0.7}
-                >
-                  <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.15)' }]}>
-                    <Trash2 size={18} color={Colors.red} />
-                  </View>
-                  <View style={styles.menuItemTextGroup}>
-                    <Text style={[styles.menuItemTitle, { color: Colors.red }]}>Delete Playlist</Text>
-                    <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
-                  </View>
-                </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        setIsMenuOpen(false);
+                        setMenuView('main');
+                        setIsLinkModalOpen(true);
+                      }}
+                      style={styles.menuItem}
+                      activeOpacity={0.7}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(137, 180, 250, 0.14)' }]}>
+                        <Link2 size={18} color={Colors.sapphire} />
+                      </View>
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={styles.menuItemTitle}>Import from Link</Text>
+                        <Text style={styles.menuItemSubtitle}>Append tracks from a public playlist link</Text>
+                      </View>
+                    </TouchableOpacity>
+                  </>
+                )}
               </View>
             </TouchableWithoutFeedback>
           </View>

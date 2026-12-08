@@ -1,0 +1,506 @@
+import * as AuthSession from 'expo-auth-session';
+import * as WebBrowser from 'expo-web-browser';
+import {
+  addTrackToPlaylist,
+  createPlaylist,
+  getAppProfile,
+  getDatabase,
+  getPlaylists,
+  getTracksForPlaylist,
+  updateAppProfile,
+} from '../db/database';
+import { Track } from '../types';
+import { Colors } from '../theme/catppuccin';
+import { supabase } from './supabaseClient';
+
+WebBrowser.maybeCompleteAuthSession();
+
+export interface BackupPlaylistItem {
+  name: string;
+  created_at: number;
+  tracks: Track[];
+}
+
+export interface BackupLikedTrack extends Track {
+  liked_at: number;
+}
+
+export interface BackupDismissedTrack {
+  video_id: string;
+  dismissed_at: number;
+}
+
+export interface BackupTasteEntry {
+  type: string;
+  score: number;
+  updated_at: number;
+}
+
+export interface CloudBackupSnapshot {
+  user_id?: string;
+  display_name: string;
+  playlists: BackupPlaylistItem[];
+  liked_tracks: BackupLikedTrack[];
+  dismissed_tracks: BackupDismissedTrack[];
+  onboarding_prefs: {
+    hasCompletedOnboarding: boolean;
+    preferredLanguages: string[];
+    preferredArtists: string[];
+    preferredGenres: string[];
+  };
+  taste_profile: Record<string, BackupTasteEntry>;
+  updated_at?: string;
+}
+
+export type SignInResolution =
+  | { status: 'restore_cloud'; cloud: CloudBackupSnapshot }
+  | { status: 'upload_local'; local: CloudBackupSnapshot }
+  | { status: 'conflict'; local: CloudBackupSnapshot; cloud: CloudBackupSnapshot }
+  | { status: 'empty' };
+
+let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+
+function parseParamsFromUrl(url: string): Record<string, string> {
+  const params: Record<string, string> = {};
+  const queryStart = url.indexOf('?');
+  const hashStart = url.indexOf('#');
+
+  const segments: string[] = [];
+  if (queryStart !== -1) {
+    const end = hashStart > queryStart ? hashStart : url.length;
+    segments.push(url.substring(queryStart + 1, end));
+  }
+  if (hashStart !== -1) {
+    segments.push(url.substring(hashStart + 1));
+  }
+
+  for (const seg of segments) {
+    for (const pair of seg.split('&')) {
+      if (!pair) continue;
+      const eqIdx = pair.indexOf('=');
+      if (eqIdx === -1) continue;
+      const k = decodeURIComponent(pair.substring(0, eqIdx));
+      const v = decodeURIComponent(pair.substring(eqIdx + 1));
+      params[k] = v;
+    }
+  }
+  return params;
+}
+
+/**
+ * F-Droid-compliant Google Sign-In via Chrome Custom Tabs + Supabase PKCE OAuth.
+ */
+export async function signInWithGoogleCustomTab(): Promise<{ userId: string; email?: string }> {
+  if (!supabase) {
+    throw new Error('Cloud sync is not configured');
+  }
+
+  const redirectTo = AuthSession.makeRedirectUri({
+    scheme: 'vibe',
+    path: 'auth-callback',
+  });
+
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+    },
+  });
+
+  if (error || !data?.url) {
+    throw error || new Error('Failed to start Google sign-in');
+  }
+
+  const result = await WebBrowser.openAuthSessionAsync(data.url, redirectTo, {
+    toolbarColor: Colors.surface,
+    showTitle: true,
+  });
+
+  if (result.type !== 'success' || !result.url) {
+    throw new Error('Sign-in was cancelled');
+  }
+
+  const params = parseParamsFromUrl(result.url);
+  if (params.error_description || params.error) {
+    throw new Error(params.error_description || params.error);
+  }
+
+  if (params.code) {
+    const { data: sessionData, error: exchangeError } =
+      await supabase.auth.exchangeCodeForSession(params.code);
+    if (exchangeError || !sessionData.user) {
+      throw exchangeError || new Error('Failed to complete sign-in session');
+    }
+    return {
+      userId: sessionData.user.id,
+      email: sessionData.user.email,
+    };
+  }
+
+  if (params.access_token && params.refresh_token) {
+    const { data: sessionData, error: setError } = await supabase.auth.setSession({
+      access_token: params.access_token,
+      refresh_token: params.refresh_token,
+    });
+    if (setError || !sessionData.user) {
+      throw setError || new Error('Failed to set sign-in session');
+    }
+    return {
+      userId: sessionData.user.id,
+      email: sessionData.user.email,
+    };
+  }
+
+  throw new Error('No authorization code returned from sign-in');
+}
+
+export async function signOutFromCloud(): Promise<void> {
+  if (syncDebounceTimer) {
+    clearTimeout(syncDebounceTimer);
+    syncDebounceTimer = null;
+  }
+  if (supabase) {
+    await supabase.auth.signOut().catch(() => {});
+  }
+  await updateAppProfile({ googleUserId: null });
+}
+
+export async function exportLocalBackupSnapshot(): Promise<CloudBackupSnapshot> {
+  const db = await getDatabase();
+  const profile = await getAppProfile();
+  const playlists = await getPlaylists();
+
+  const backupPlaylists: BackupPlaylistItem[] = [];
+  for (const pl of playlists) {
+    const plTracks = await getTracksForPlaylist(pl.id);
+    backupPlaylists.push({
+      name: pl.name,
+      created_at: pl.createdAt,
+      tracks: plTracks.map((t) => ({
+        videoId: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        artworkUrl: t.artworkUrl,
+        durationSec: t.durationSec,
+      })),
+    });
+  }
+
+  const likedRows = await db.getAllAsync<{
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string | null;
+    genre: string | null;
+    duration_sec: number;
+    liked_at: number;
+  }>('SELECT * FROM liked_tracks ORDER BY liked_at DESC');
+
+  const liked_tracks: BackupLikedTrack[] = likedRows.map((r) => ({
+    videoId: r.video_id,
+    title: r.title,
+    artist: r.artist,
+    artworkUrl: r.artwork_url || '',
+    genre: r.genre || undefined,
+    durationSec: r.duration_sec || 0,
+    liked_at: r.liked_at,
+  }));
+
+  const dismissed_tracks = await db.getAllAsync<BackupDismissedTrack>(
+    'SELECT video_id, dismissed_at FROM dismissed_tracks'
+  );
+
+  const weightRows = await db.getAllAsync<{
+    key: string;
+    type: string;
+    score: number;
+    updated_at: number;
+  }>('SELECT key, type, score, updated_at FROM preference_weights');
+
+  const taste_profile: Record<string, BackupTasteEntry> = {};
+  for (const w of weightRows) {
+    taste_profile[w.key] = {
+      type: w.type,
+      score: w.score,
+      updated_at: w.updated_at,
+    };
+  }
+
+  return {
+    display_name: profile.displayName || '',
+    playlists: backupPlaylists,
+    liked_tracks,
+    dismissed_tracks,
+    onboarding_prefs: {
+      hasCompletedOnboarding: profile.hasCompletedOnboarding,
+      preferredLanguages: profile.preferredLanguages,
+      preferredArtists: profile.preferredArtists,
+      preferredGenres: profile.preferredGenres,
+    },
+    taste_profile,
+  };
+}
+
+function hasMeaningfulData(snap: CloudBackupSnapshot | null | undefined): boolean {
+  if (!snap) return false;
+  return (
+    (snap.playlists && snap.playlists.length > 0) ||
+    (snap.liked_tracks && snap.liked_tracks.length > 0) ||
+    (snap.dismissed_tracks && snap.dismissed_tracks.length > 0) ||
+    Boolean(snap.display_name && snap.display_name.trim().length > 0) ||
+    Object.keys(snap.taste_profile || {}).length > 0
+  );
+}
+
+export async function inspectCloudSignInConflict(userId: string): Promise<SignInResolution> {
+  if (!supabase) {
+    throw new Error('Cloud sync is not configured');
+  }
+
+  const [local, cloudRes] = await Promise.all([
+    exportLocalBackupSnapshot(),
+    supabase.from('user_backups').select('*').eq('user_id', userId).maybeSingle(),
+  ]);
+
+  if (cloudRes.error) {
+    throw cloudRes.error;
+  }
+
+  const cloud = cloudRes.data as CloudBackupSnapshot | null;
+  const localHasData = hasMeaningfulData(local);
+  const cloudHasData = hasMeaningfulData(cloud);
+
+  if (cloudHasData && !localHasData && cloud) {
+    return { status: 'restore_cloud', cloud };
+  }
+  if (localHasData && !cloudHasData) {
+    return { status: 'upload_local', local };
+  }
+  if (localHasData && cloudHasData && cloud) {
+    return { status: 'conflict', local, cloud };
+  }
+  return { status: 'empty' };
+}
+
+async function applySnapshotToLocalSqlite(
+  userId: string,
+  snap: CloudBackupSnapshot,
+  syncedAtIso: string
+): Promise<void> {
+  const db = await getDatabase();
+  await db.execAsync(`
+    DELETE FROM playlist_tracks;
+    DELETE FROM playlists;
+    DELETE FROM liked_tracks;
+    DELETE FROM dismissed_tracks;
+    DELETE FROM preference_weights;
+  `);
+
+  for (const pl of snap.playlists || []) {
+    const created = await createPlaylist(pl.name || 'Playlist');
+    for (const track of pl.tracks || []) {
+      await addTrackToPlaylist(created.id, track);
+    }
+  }
+
+  for (const liked of snap.liked_tracks || []) {
+    await db.runAsync(
+      `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        liked.videoId,
+        liked.title || 'Unknown Track',
+        liked.artist || 'Unknown Artist',
+        liked.artworkUrl || '',
+        liked.genre || '',
+        liked.durationSec || 0,
+        liked.liked_at || Date.now(),
+      ]
+    );
+  }
+
+  for (const d of snap.dismissed_tracks || []) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO dismissed_tracks (video_id, dismissed_at) VALUES (?, ?)',
+      [d.video_id, d.dismissed_at || Date.now()]
+    );
+  }
+
+  for (const [key, entry] of Object.entries(snap.taste_profile || {})) {
+    await db.runAsync(
+      'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
+      [key, entry.type || 'artist', entry.score || 0, entry.updated_at || Date.now()]
+    );
+  }
+
+  await updateAppProfile({
+    hasCompletedOnboarding: true,
+    displayName: (snap.display_name || '').trim(),
+    preferredLanguages: snap.onboarding_prefs?.preferredLanguages || [],
+    preferredArtists: snap.onboarding_prefs?.preferredArtists || [],
+    preferredGenres: snap.onboarding_prefs?.preferredGenres || [],
+    googleUserId: userId,
+    lastSyncedAt: syncedAtIso,
+  });
+}
+
+export async function pushLocalBackupToCloud(userId: string): Promise<string> {
+  if (!supabase) throw new Error('Cloud sync is not configured');
+  const snap = await exportLocalBackupSnapshot();
+  const nowIso = new Date().toISOString();
+
+  const { error } = await supabase.from('user_backups').upsert(
+    {
+      user_id: userId,
+      display_name: snap.display_name,
+      playlists: snap.playlists,
+      liked_tracks: snap.liked_tracks,
+      dismissed_tracks: snap.dismissed_tracks,
+      onboarding_prefs: snap.onboarding_prefs,
+      taste_profile: snap.taste_profile,
+      updated_at: nowIso,
+    },
+    { onConflict: 'user_id' }
+  );
+
+  if (error) throw error;
+
+  await updateAppProfile({
+    googleUserId: userId,
+    lastSyncedAt: nowIso,
+  });
+
+  return nowIso;
+}
+
+export async function replaceLocalWithCloudBackup(
+  userId: string,
+  cloud: CloudBackupSnapshot
+): Promise<void> {
+  const syncedAt = cloud.updated_at || new Date().toISOString();
+  await applySnapshotToLocalSqlite(userId, cloud, syncedAt);
+}
+
+export async function mergeLocalAndCloudBackups(
+  userId: string,
+  local: CloudBackupSnapshot,
+  cloud: CloudBackupSnapshot,
+  chosenDisplayName: string
+): Promise<string> {
+  // 1. Merge playlists by case-insensitive trimmed name, deduplicating tracks by videoId
+  const playlistMap = new Map<string, BackupPlaylistItem>();
+  const addPlaylistToMap = (pl: BackupPlaylistItem) => {
+    const key = (pl.name || 'Playlist').trim().toLowerCase();
+    const existing = playlistMap.get(key);
+    if (!existing) {
+      const seenIds = new Set<string>();
+      const uniqueTracks: Track[] = [];
+      for (const t of pl.tracks || []) {
+        if (t?.videoId && !seenIds.has(t.videoId)) {
+          seenIds.add(t.videoId);
+          uniqueTracks.push(t);
+        }
+      }
+      playlistMap.set(key, {
+        name: pl.name.trim() || 'Playlist',
+        created_at: pl.created_at || Date.now(),
+        tracks: uniqueTracks,
+      });
+    } else {
+      const seenIds = new Set(existing.tracks.map((t) => t.videoId));
+      for (const t of pl.tracks || []) {
+        if (t?.videoId && !seenIds.has(t.videoId)) {
+          seenIds.add(t.videoId);
+          existing.tracks.push(t);
+        }
+      }
+      existing.created_at = Math.min(existing.created_at, pl.created_at || existing.created_at);
+    }
+  };
+
+  (cloud.playlists || []).forEach(addPlaylistToMap);
+  (local.playlists || []).forEach(addPlaylistToMap);
+
+  // 2. Union liked_tracks by videoId (newer liked_at wins)
+  const likedMap = new Map<string, BackupLikedTrack>();
+  for (const item of [...(cloud.liked_tracks || []), ...(local.liked_tracks || [])]) {
+    if (!item?.videoId) continue;
+    const prev = likedMap.get(item.videoId);
+    if (!prev || (item.liked_at || 0) >= (prev.liked_at || 0)) {
+      likedMap.set(item.videoId, item);
+    }
+  }
+
+  // 3. Union dismissed_tracks by video_id (newer dismissed_at wins)
+  const dismissedMap = new Map<string, BackupDismissedTrack>();
+  for (const item of [...(cloud.dismissed_tracks || []), ...(local.dismissed_tracks || [])]) {
+    if (!item?.video_id) continue;
+    const prev = dismissedMap.get(item.video_id);
+    if (!prev || (item.dismissed_at || 0) >= (prev.dismissed_at || 0)) {
+      dismissedMap.set(item.video_id, item);
+    }
+  }
+
+  // 4. Merge taste_profile weights (newer updated_at wins)
+  const taste_profile: Record<string, BackupTasteEntry> = { ...(cloud.taste_profile || {}) };
+  for (const [key, entry] of Object.entries(local.taste_profile || {})) {
+    const prev = taste_profile[key];
+    if (!prev || (entry.updated_at || 0) >= (prev.updated_at || 0)) {
+      taste_profile[key] = entry;
+    }
+  }
+
+  // 5. Merge onboarding prefs
+  const unionStrings = (a: string[] = [], b: string[] = []) =>
+    Array.from(new Set([...a, ...b]));
+
+  const nowIso = new Date().toISOString();
+  const merged: CloudBackupSnapshot = {
+    display_name: chosenDisplayName.trim(),
+    playlists: Array.from(playlistMap.values()),
+    liked_tracks: Array.from(likedMap.values()),
+    dismissed_tracks: Array.from(dismissedMap.values()),
+    onboarding_prefs: {
+      hasCompletedOnboarding: true,
+      preferredLanguages: unionStrings(
+        cloud.onboarding_prefs?.preferredLanguages,
+        local.onboarding_prefs?.preferredLanguages
+      ),
+      preferredArtists: unionStrings(
+        cloud.onboarding_prefs?.preferredArtists,
+        local.onboarding_prefs?.preferredArtists
+      ),
+      preferredGenres: unionStrings(
+        cloud.onboarding_prefs?.preferredGenres,
+        local.onboarding_prefs?.preferredGenres
+      ),
+    },
+    taste_profile,
+    updated_at: nowIso,
+  };
+
+  await applySnapshotToLocalSqlite(userId, merged, nowIso);
+  return pushLocalBackupToCloud(userId);
+}
+
+/**
+ * Debounced (3s) silent background upsert to user_backups when signed in.
+ */
+export function scheduleBackgroundCloudSync(): void {
+  if (!supabase) return;
+  if (syncDebounceTimer) {
+    clearTimeout(syncDebounceTimer);
+  }
+  syncDebounceTimer = setTimeout(async () => {
+    try {
+      if (!supabase) return;
+      const { data } = await supabase.auth.getSession();
+      const userId = data?.session?.user?.id;
+      if (!userId) return;
+      await pushLocalBackupToCloud(userId);
+    } catch {
+      // Silent background sync: never interrupt offline usage
+    }
+  }, 3000);
+}

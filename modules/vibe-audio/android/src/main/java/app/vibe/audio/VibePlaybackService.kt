@@ -275,7 +275,10 @@ class VibePlaybackService : MediaSessionService() {
         val builtSession = sessionBuilder.build()
         mediaSession = builtSession
         addSession(builtSession)
-        setMediaNotificationProvider(DefaultMediaNotificationProvider(this))
+        val notificationProvider = DefaultMediaNotificationProvider(this).apply {
+            setSmallIcon(R.drawable.ic_vibe_notification)
+        }
+        setMediaNotificationProvider(notificationProvider)
 
         exoPlayer.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(playbackState: Int) {

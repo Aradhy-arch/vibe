@@ -80,3 +80,13 @@ export interface PlaybackState {
   queueIndex: number;
   loopMode: boolean;
 }
+
+export interface AppProfile {
+  hasCompletedOnboarding: boolean;
+  displayName: string;
+  preferredLanguages: string[];
+  preferredArtists: string[];
+  preferredGenres: string[];
+  googleUserId: string | null;
+  lastSyncedAt: string | null;
+}

@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { AppSettings, DismissedTrack, DownloadedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
+import { AppProfile, AppSettings, DismissedTrack, DownloadedTrack, Playlist, PlaylistTrack, RecentTrack, SeekStep, Track } from '../types';
 
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
@@ -88,7 +88,43 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
       score REAL NOT NULL,
       updated_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS liked_tracks (
+      video_id TEXT PRIMARY KEY,
+      title TEXT NOT NULL,
+      artist TEXT NOT NULL,
+      artwork_url TEXT,
+      genre TEXT,
+      duration_sec INTEGER NOT NULL,
+      liked_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_profile (
+      id INTEGER PRIMARY KEY CHECK (id = 1),
+      has_completed_onboarding INTEGER NOT NULL DEFAULT 0,
+      display_name TEXT DEFAULT '',
+      preferred_languages TEXT DEFAULT '[]',
+      preferred_artists TEXT DEFAULT '[]',
+      preferred_genres TEXT DEFAULT '[]',
+      google_user_id TEXT,
+      last_synced_at TEXT
+    );
+    INSERT OR IGNORE INTO app_profile (id, has_completed_onboarding) VALUES (1, 0);
   `);
+
+  // Safely deduplicate existing playlist_tracks before enforcing unique (playlist_id, video_id)
+  try {
+    await database.execAsync(`
+      DELETE FROM playlist_tracks
+      WHERE rowid NOT IN (
+        SELECT MIN(rowid) FROM playlist_tracks GROUP BY playlist_id, video_id
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_playlist_tracks_unique
+      ON playlist_tracks (playlist_id, video_id);
+    `);
+  } catch (e) {
+    console.warn('Playlist unique index migration warning', e);
+  }
 
   // Initialize default settings if absent
   const existingSettings = await database.getAllAsync<{ key: string; value: string }>(
@@ -199,9 +235,17 @@ export async function deletePlaylist(id: string): Promise<void> {
 // Playlist Tracks CRUD
 // ==========================================
 
-export async function addTrackToPlaylist(playlistId: string, track: Track): Promise<void> {
-  if (!playlistId || !track?.videoId) return;
+export async function addTrackToPlaylist(playlistId: string, track: Track): Promise<boolean> {
+  if (!playlistId || !track?.videoId) return false;
   const db = await getDatabase();
+  const existing = await db.getFirstAsync<{ id: string }>(
+    'SELECT id FROM playlist_tracks WHERE playlist_id = ? AND video_id = ? LIMIT 1',
+    [playlistId, String(track.videoId)]
+  );
+  if (existing) {
+    return false;
+  }
+
   const countRow = await db.getFirstAsync<{ count: number }>(
     'SELECT COUNT(*) as count FROM playlist_tracks WHERE playlist_id = ?',
     [playlistId]
@@ -212,8 +256,8 @@ export async function addTrackToPlaylist(playlistId: string, track: Track): Prom
     ? Math.max(0, Math.round(Number(track.durationSec)))
     : 0;
 
-  await db.runAsync(
-    `INSERT INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
+  const result = await db.runAsync(
+    `INSERT OR IGNORE INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       id,
@@ -226,6 +270,17 @@ export async function addTrackToPlaylist(playlistId: string, track: Track): Prom
       position,
     ]
   );
+  return (result.changes ?? 0) > 0;
+}
+
+export async function getPlaylistsContainingTrack(videoId: string): Promise<string[]> {
+  if (!videoId) return [];
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{ playlist_id: string }>(
+    'SELECT DISTINCT playlist_id FROM playlist_tracks WHERE video_id = ?',
+    [videoId]
+  );
+  return rows.map((r) => r.playlist_id);
 }
 
 export async function removeTrackFromPlaylist(playlistTrackId: string): Promise<void> {
@@ -366,11 +421,12 @@ export async function getDismissedTrackIds(): Promise<Set<string>> {
 export async function getAllExcludedTrackIds(): Promise<Set<string>> {
   try {
     const db = await getDatabase();
-    const [dismissed, recents, playlists, downloaded] = await Promise.all([
+    const [dismissed, recents, playlists, downloaded, liked] = await Promise.all([
       db.getAllAsync<{ video_id: string }>('SELECT video_id FROM dismissed_tracks'),
       db.getAllAsync<{ video_id: string }>('SELECT video_id FROM recent_tracks'),
       db.getAllAsync<{ video_id: string }>('SELECT video_id FROM playlist_tracks'),
       db.getAllAsync<{ video_id: string }>('SELECT video_id FROM downloaded_tracks'),
+      db.getAllAsync<{ video_id: string }>('SELECT video_id FROM liked_tracks'),
     ]);
 
     const set = new Set<string>();
@@ -378,6 +434,7 @@ export async function getAllExcludedTrackIds(): Promise<Set<string>> {
     recents.forEach((r) => set.add(r.video_id));
     playlists.forEach((r) => set.add(r.video_id));
     downloaded.forEach((r) => set.add(r.video_id));
+    liked.forEach((r) => set.add(r.video_id));
     return set;
   } catch (e) {
     console.warn('Failed to get all excluded track ids', e);
@@ -388,6 +445,53 @@ export async function getAllExcludedTrackIds(): Promise<Set<string>> {
 export async function clearDismissedTracks(): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM dismissed_tracks');
+}
+
+// ==========================================
+// Liked Tracks (Crate Digging Positive Taste Signal)
+// ==========================================
+
+export async function saveLikedTrack(track: Track): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync(
+    `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [
+      track.videoId,
+      track.title,
+      track.artist,
+      track.artworkUrl ?? '',
+      track.genre ?? '',
+      track.durationSec ?? 0,
+      Date.now(),
+    ]
+  );
+}
+
+export async function removeLikedTrack(videoId: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM liked_tracks WHERE video_id = ?', [videoId]);
+}
+
+export async function getLikedTracks(limit: number = 50): Promise<Track[]> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string;
+    genre: string;
+    duration_sec: number;
+  }>('SELECT * FROM liked_tracks ORDER BY liked_at DESC LIMIT ?', [limit]);
+
+  return rows.map((r) => ({
+    videoId: r.video_id,
+    title: r.title,
+    artist: r.artist,
+    artworkUrl: r.artwork_url,
+    genre: r.genre || undefined,
+    durationSec: r.duration_sec,
+  }));
 }
 
 // ==========================================
@@ -605,4 +709,100 @@ export async function isTrackDownloaded(videoId: string): Promise<boolean> {
     [videoId]
   );
   return (row?.count || 0) > 0;
+}
+
+// ==========================================
+// App Profile & Onboarding State
+// ==========================================
+
+function safeJsonParseArray(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function getAppProfile(): Promise<AppProfile> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{
+    has_completed_onboarding: number;
+    display_name: string | null;
+    preferred_languages: string | null;
+    preferred_artists: string | null;
+    preferred_genres: string | null;
+    google_user_id: string | null;
+    last_synced_at: string | null;
+  }>('SELECT * FROM app_profile WHERE id = 1');
+
+  if (!row) {
+    return {
+      hasCompletedOnboarding: false,
+      displayName: '',
+      preferredLanguages: [],
+      preferredArtists: [],
+      preferredGenres: [],
+      googleUserId: null,
+      lastSyncedAt: null,
+    };
+  }
+
+  return {
+    hasCompletedOnboarding: row.has_completed_onboarding === 1,
+    displayName: row.display_name || '',
+    preferredLanguages: safeJsonParseArray(row.preferred_languages),
+    preferredArtists: safeJsonParseArray(row.preferred_artists),
+    preferredGenres: safeJsonParseArray(row.preferred_genres),
+    googleUserId: row.google_user_id || null,
+    lastSyncedAt: row.last_synced_at || null,
+  };
+}
+
+export async function updateAppProfile(partial: Partial<AppProfile>): Promise<AppProfile> {
+  const db = await getDatabase();
+  const current = await getAppProfile();
+  const next: AppProfile = { ...current, ...partial };
+
+  await db.runAsync(
+    `INSERT OR REPLACE INTO app_profile (
+      id, has_completed_onboarding, display_name, preferred_languages,
+      preferred_artists, preferred_genres, google_user_id, last_synced_at
+    ) VALUES (1, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      next.hasCompletedOnboarding ? 1 : 0,
+      next.displayName || '',
+      JSON.stringify(next.preferredLanguages || []),
+      JSON.stringify(next.preferredArtists || []),
+      JSON.stringify(next.preferredGenres || []),
+      next.googleUserId || null,
+      next.lastSyncedAt || null,
+    ]
+  );
+
+  return next;
+}
+
+export async function seedPreferenceWeights(artists: string[], genres: string[]): Promise<void> {
+  const db = await getDatabase();
+  const now = Date.now();
+  for (const artist of artists) {
+    const clean = artist.trim();
+    if (!clean) continue;
+    await db.runAsync(
+      `INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at)
+       VALUES (?, 'artist', COALESCE((SELECT score FROM preference_weights WHERE key = ?), 0) + 2.0, ?)`,
+      [clean, clean, now]
+    );
+  }
+  for (const genre of genres) {
+    const clean = genre.trim();
+    if (!clean) continue;
+    await db.runAsync(
+      `INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at)
+       VALUES (?, 'genre', COALESCE((SELECT score FROM preference_weights WHERE key = ?), 0) + 1.5, ?)`,
+      [clean, clean, now]
+    );
+  }
 }

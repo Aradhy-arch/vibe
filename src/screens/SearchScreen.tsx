@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -19,6 +19,7 @@ import { usePlayer } from '../context/PlayerContext';
 import { searchTracks as searchMusicTracks } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
+import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 const VIBE_GENRES: { label: string; query: string; colors: [string, string] }[] = [
   { label: 'Dream Pop', query: 'Dream Pop full song', colors: ['#5B3A7D', '#2C1D42'] },
@@ -46,6 +47,14 @@ export const SearchScreen: React.FC = () => {
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [isSearching, setIsSearching] = useState(false);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
+  const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      searchInputRef.current?.focus();
+    }, 60);
+    return () => clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -74,6 +83,7 @@ export const SearchScreen: React.FC = () => {
         console.warn('Search error', e);
         if (!isCancelled) {
           setSearchResults([]);
+          showToast(toFriendlyErrorMessage(e, 'Could not search right now.'));
         }
       } finally {
         if (!isCancelled) {
@@ -118,6 +128,8 @@ export const SearchScreen: React.FC = () => {
         <View style={styles.searchBox}>
           <SearchIcon size={18} color={Colors.textSecondary} />
           <TextInput
+            ref={searchInputRef}
+            autoFocus
             style={styles.input}
             placeholder="What do you want to listen to?"
             placeholderTextColor={Colors.textMuted}

@@ -4,6 +4,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'vibe',
   slug: 'vibe',
+  scheme: 'vibe',
   version: '1.0.0',
   orientation: 'portrait',
   icon: './assets/icon.png',
@@ -34,6 +35,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     'expo-sqlite',
     'expo-updates',
     'expo-sharing',
+    'expo-web-browser',
     [
       'expo-splash-screen',
       {
@@ -53,6 +55,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     eas: {
       projectId: '4c079f9a-d7f4-43cc-9117-44c64f16f454',
     },
+    supabaseUrl: process.env.EXPO_PUBLIC_SUPABASE_URL || '',
+    supabaseAnonKey: process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '',
   },
   runtimeVersion: {
     policy: 'appVersion',

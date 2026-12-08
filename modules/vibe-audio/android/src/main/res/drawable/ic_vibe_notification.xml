@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Concentric Triple-Ring Vibe Logo (Monochrome White for Android SystemUI Media Card) -->
+    <!-- Outer Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.2"
+        android:pathData="M 12,3.1 A 8.9,8.9 0 1,0 12,20.9 A 8.9,8.9 0 1,0 12,3.1 Z" />
+    <!-- Middle Ring -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.1"
+        android:pathData="M 12,6.95 A 5.05,5.05 0 1,0 12,17.05 A 5.05,5.05 0 1,0 12,6.95 Z" />
+    <!-- Inner Solid Center Circle -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M 12,9.7 A 2.3,2.3 0 1,0 12,14.3 A 2.3,2.3 0 1,0 12,9.7 Z" />
+</vector>

@@ -12,6 +12,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import {
   ChevronDown,
   ChevronUp,
+  Heart,
   ListMusic,
   ListPlus,
   Play,
@@ -28,6 +29,9 @@ import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { usePlayer } from '../context/PlayerContext';
+import { getAppProfile, removeLikedTrack, saveLikedTrack } from '../db/database';
+import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
+import { getRotatingGreeting } from '../utils/greetings';
 import {
   dismissRecommendation,
   getRecommendations,
@@ -42,13 +46,6 @@ interface HomeScreenProps {
 }
 
 type HomeFilter = 'all' | 'discover' | 'queue';
-
-function getGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning';
-  if (hour < 17) return 'Good afternoon';
-  return 'Good evening';
-}
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenSettings,
@@ -71,6 +68,22 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [activeFilter, setActiveFilter] = useState<HomeFilter>('all');
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
+  const [likedThisSession, setLikedThisSession] = useState<Track[]>([]);
+  const [displayName, setDisplayName] = useState<string>('');
+  const [greetingSeed, setGreetingSeed] = useState<number>(() => Math.floor(Math.random() * 4));
+  const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    getAppProfile()
+      .then((profile) => setDisplayName(profile.displayName || ''))
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (previewTimerRef.current) clearTimeout(previewTimerRef.current);
+    };
+  }, []);
 
   const currentTrackIdRef = useRef<string | undefined>(playbackState.currentTrack?.videoId);
   currentTrackIdRef.current = playbackState.currentTrack?.videoId;
@@ -140,6 +153,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       });
       dismissRecommendation(track.videoId).catch(() => {});
       recordSwipeAction(track, false).catch(() => {});
+      scheduleBackgroundCloudSync();
       showToast(`Skipped "${track.title}"`);
     },
     [showToast, prefetchMoreRecommendations]
@@ -165,6 +179,47 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       });
     },
     [addToQueue, queue.length, removeFromQueue, showToast, prefetchMoreRecommendations]
+  );
+
+  const handleSwipeRightLike = useCallback(
+    async (track: Track) => {
+      setRecommendations((prev) => {
+        const next = prev.filter((t) => t.videoId !== track.videoId);
+        if (next.length <= 3 && !isPrefetchingRef.current) {
+          prefetchMoreRecommendations(next);
+        }
+        return next;
+      });
+
+      setLikedThisSession((prev) =>
+        prev.some((t) => t.videoId === track.videoId) ? prev : [track, ...prev]
+      );
+
+      saveLikedTrack(track).catch(() => {});
+      recordSwipeAction(track, true).catch(() => {});
+      scheduleBackgroundCloudSync();
+      showToast(`Liked "${track.title}"`, 'Undo', () => {
+        removeLikedTrack(track.videoId).catch(() => {});
+        setLikedThisSession((prev) => prev.filter((t) => t.videoId !== track.videoId));
+        setRecommendations((prev) => [track, ...prev]);
+      });
+    },
+    [showToast, prefetchMoreRecommendations]
+  );
+
+  const handlePreview10s = useCallback(
+    (track: Track) => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      if (previewTimerRef.current) {
+        clearTimeout(previewTimerRef.current);
+      }
+      playTrack(track, [track]);
+      showToast(`10s preview: "${track.title}"`);
+      previewTimerRef.current = setTimeout(() => {
+        VibeAudio.pause().catch(() => {});
+      }, 10000);
+    },
+    [playTrack, showToast]
   );
 
   const handleCardTap = useCallback(
@@ -205,6 +260,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           refreshing={isRefreshing}
           onRefresh={() => {
             setIsRefreshing(true);
+            setGreetingSeed((prev) => prev + 1);
+            getAppProfile()
+              .then((p) => setDisplayName(p.displayName || ''))
+              .catch(() => {});
             loadRecommendations();
           }}
           tintColor={Colors.mauve}
@@ -219,11 +278,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         style={styles.heroGradient}
       >
         <View style={styles.headerRow}>
-          <View>
+          <View style={{ flex: 1, marginRight: 12 }}>
             <View style={styles.brandBadge}>
               <Text style={styles.brandBadgeText}>vibe</Text>
             </View>
-            <Text style={styles.greetingText}>{getGreeting()}</Text>
+            <Text style={styles.greetingText} numberOfLines={2}>
+              {getRotatingGreeting(displayName, greetingSeed)}
+            </Text>
           </View>
 
           <View style={styles.headerActions}>
@@ -280,29 +341,37 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       </LinearGradient>
 
-      {/* 1. Spotify-Style 2-Column Jump Back In Grid */}
+      {/* 1. Spotify-Style 2-Column Jump Back In Grid (explicit 2x3 columns for all screen widths) */}
       {activeFilter === 'all' && recents.length > 0 && (
         <View style={styles.section}>
           <View style={styles.quickGrid}>
-            {recents.slice(0, 6).map((item, idx) => {
-              const isPlayingThis = playbackState.currentTrack?.videoId === item.videoId;
+            {[0, 1].map((colIdx) => {
+              const colItems = recents.slice(0, 6).filter((_, idx) => idx % 2 === colIdx);
+              if (colItems.length === 0) return <View key={colIdx} style={styles.quickColumn} />;
               return (
-                <TouchableOpacity
-                  key={`${item.videoId}_${idx}`}
-                  onPress={() => handleRecentTap(item)}
-                  style={[styles.quickTile, isPlayingThis && styles.quickTileActive]}
-                  activeOpacity={0.82}
-                >
-                  <SongArtwork uri={item.artworkUrl} size={52} borderRadius={0} iconSize={22} />
-                  <View style={styles.quickTileMeta}>
-                    <Text
-                      style={[styles.quickTileTitle, isPlayingThis && { color: Colors.mauve }]}
-                      numberOfLines={2}
-                    >
-                      {item.title}
-                    </Text>
-                  </View>
-                </TouchableOpacity>
+                <View key={colIdx} style={styles.quickColumn}>
+                  {colItems.map((item, rowIdx) => {
+                    const isPlayingThis = playbackState.currentTrack?.videoId === item.videoId;
+                    return (
+                      <TouchableOpacity
+                        key={`${item.videoId}_${colIdx}_${rowIdx}`}
+                        onPress={() => handleRecentTap(item)}
+                        style={[styles.quickTile, isPlayingThis && styles.quickTileActive]}
+                        activeOpacity={0.82}
+                      >
+                        <SongArtwork uri={item.artworkUrl} size={52} borderRadius={0} iconSize={22} />
+                        <View style={styles.quickTileMeta}>
+                          <Text
+                            style={[styles.quickTileTitle, isPlayingThis && { color: Colors.mauve }]}
+                            numberOfLines={2}
+                          >
+                            {item.title}
+                          </Text>
+                        </View>
+                      </TouchableOpacity>
+                    );
+                  })}
+                </View>
               );
             })}
           </View>
@@ -451,56 +520,137 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <SwipeableRecommendCard
                       track={track}
                       isTopCard={index === 0}
+                      swipeRightMode={activeFilter === 'discover' ? 'like' : 'queue'}
                       onSwipeLeft={handleSwipeLeftDismiss}
-                      onSwipeRight={handleSwipeRightQueue}
+                      onSwipeRight={
+                        activeFilter === 'discover' ? handleSwipeRightLike : handleSwipeRightQueue
+                      }
                       onTap={handleCardTap}
                     />
                   </View>
                 ))}
               </View>
 
-              {/* Quick 1-Tap Action Dock Under Deck */}
-              {topCard && (
-                <View style={styles.deckActionBar}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                      handleSwipeLeftDismiss(topCard);
-                    }}
-                    style={[styles.deckActionCircle, styles.deckSkipBtn]}
-                  >
-                    <X size={20} color={Colors.red} />
-                  </TouchableOpacity>
+              {/* Quick Action Dock Under Deck */}
+              {topCard && activeFilter === 'discover' ? (
+                <View style={styles.crateBottomSection}>
+                  <View style={styles.crateActionRow}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        handleSwipeLeftDismiss(topCard);
+                      }}
+                      style={[styles.crateBtn, styles.crateSkipBtn]}
+                      activeOpacity={0.82}
+                    >
+                      <X size={17} color={Colors.red} />
+                      <Text style={[styles.crateBtnText, { color: Colors.red }]}>Skip</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                      setPlaylistTargetTrack(topCard);
-                    }}
-                    style={styles.deckActionCircle}
-                  >
-                    <ListPlus size={19} color={Colors.textPrimary} />
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => handlePreview10s(topCard)}
+                      style={styles.crateBtn}
+                      activeOpacity={0.82}
+                    >
+                      <Play size={15} color={Colors.textPrimary} fill={Colors.textPrimary} />
+                      <Text style={styles.crateBtnText}>Preview 10s</Text>
+                    </TouchableOpacity>
 
-                  <TouchableOpacity
-                    onPress={() => handleCardTap(topCard)}
-                    style={styles.deckPlayPill}
-                    activeOpacity={0.85}
-                  >
-                    <Play size={16} color={Colors.canvas} fill={Colors.canvas} />
-                    <Text style={styles.deckPlayText}>Play Now</Text>
-                  </TouchableOpacity>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                        handleSwipeRightLike(topCard);
+                      }}
+                      style={[styles.crateBtn, styles.crateLikeBtn]}
+                      activeOpacity={0.85}
+                    >
+                      <Heart size={16} color={Colors.canvas} fill={Colors.canvas} />
+                      <Text style={[styles.crateBtnText, { color: Colors.canvas }]}>I Like This</Text>
+                    </TouchableOpacity>
+                  </View>
 
-                  <TouchableOpacity
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-                      handleSwipeRightQueue(topCard);
-                    }}
-                    style={[styles.deckActionCircle, styles.deckQueueBtn]}
-                  >
-                    <Plus size={20} color={Colors.mauve} />
-                  </TouchableOpacity>
+                  <View style={styles.insightPill}>
+                    <Sparkles size={13} color={Colors.mauve} />
+                    <Text style={styles.insightPillText} numberOfLines={1}>
+                      {topCard.isExploratory
+                        ? 'Explore pick • Broadens your taste profile'
+                        : topCard.genre
+                          ? `Picked for you • Matches your ${topCard.genre} taste`
+                          : 'Picked for you • Based on your listening & likes'}
+                    </Text>
+                  </View>
+
+                  <View style={styles.likedSessionCard}>
+                    <View style={styles.likedSessionHeader}>
+                      <Text style={styles.likedSessionTitle}>
+                        Liked This Session ({likedThisSession.length})
+                      </Text>
+                    </View>
+                    {likedThisSession.length > 0 ? (
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        contentContainerStyle={styles.likedChipsStrip}
+                      >
+                        {likedThisSession.map((item) => (
+                          <View key={item.videoId} style={styles.likedChip}>
+                            <Heart size={11} color={Colors.mauve} fill={Colors.mauve} />
+                            <Text style={styles.likedChipText} numberOfLines={1}>
+                              {item.title}
+                            </Text>
+                          </View>
+                        ))}
+                      </ScrollView>
+                    ) : (
+                      <Text style={styles.likedEmptyHint}>
+                        Swipe right or tap I Like This to train future crate picks.
+                      </Text>
+                    )}
+                  </View>
                 </View>
+              ) : (
+                topCard && (
+                  <View style={styles.deckActionBar}>
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        handleSwipeLeftDismiss(topCard);
+                      }}
+                      style={[styles.deckActionCircle, styles.deckSkipBtn]}
+                    >
+                      <X size={20} color={Colors.red} />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        setPlaylistTargetTrack(topCard);
+                      }}
+                      style={styles.deckActionCircle}
+                    >
+                      <ListPlus size={19} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => handleCardTap(topCard)}
+                      style={styles.deckPlayPill}
+                      activeOpacity={0.85}
+                    >
+                      <Play size={16} color={Colors.canvas} fill={Colors.canvas} />
+                      <Text style={styles.deckPlayText}>Play Now</Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                        handleSwipeRightQueue(topCard);
+                      }}
+                      style={[styles.deckActionCircle, styles.deckQueueBtn]}
+                    >
+                      <Plus size={20} color={Colors.mauve} />
+                    </TouchableOpacity>
+                  </View>
+                )
               )}
             </>
           )}
@@ -645,12 +795,14 @@ const styles = StyleSheet.create({
   },
   quickGrid: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+    gap: 8,
+  },
+  quickColumn: {
+    flex: 1,
     gap: 8,
   },
   quickTile: {
-    width: '48.8%',
+    width: '100%',
     height: 54,
     flexDirection: 'row',
     alignItems: 'center',
@@ -778,6 +930,100 @@ const styles = StyleSheet.create({
     color: Colors.canvas,
     fontSize: 13.5,
     fontWeight: '800',
+  },
+  crateBottomSection: {
+    marginTop: 6,
+    gap: 12,
+  },
+  crateActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  crateBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingVertical: 11,
+    borderRadius: 14,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+  },
+  crateSkipBtn: {
+    backgroundColor: 'rgba(243, 139, 168, 0.08)',
+  },
+  crateLikeBtn: {
+    backgroundColor: Colors.mauve,
+    borderColor: Colors.mauve,
+  },
+  crateBtnText: {
+    color: Colors.textPrimary,
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  insightPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+  },
+  insightPillText: {
+    ...Typography.caption,
+    color: Colors.textSecondary,
+    flex: 1,
+    fontSize: 12,
+  },
+  likedSessionCard: {
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 14,
+    padding: 12,
+    gap: 8,
+  },
+  likedSessionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  likedSessionTitle: {
+    color: Colors.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '700',
+  },
+  likedChipsStrip: {
+    gap: 8,
+  },
+  likedChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    maxWidth: 180,
+  },
+  likedChipText: {
+    color: Colors.textPrimary,
+    fontSize: 12,
+    fontWeight: '500',
+  },
+  likedEmptyHint: {
+    ...Typography.caption,
+    color: Colors.textMuted,
+    fontSize: 12,
   },
   cardLoadingContainer: {
     height: 320,

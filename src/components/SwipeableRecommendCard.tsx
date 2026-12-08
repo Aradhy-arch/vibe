@@ -17,7 +17,7 @@ import Animated, {
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { ListPlus, Music, Play, Trash2 } from 'lucide-react-native';
+import { Heart, ListPlus, Music, Play, Trash2 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
@@ -29,9 +29,10 @@ const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.34;
 interface SwipeableRecommendCardProps {
   track: Track;
   onSwipeLeft: (track: Track) => void; // Dismiss
-  onSwipeRight: (track: Track) => void; // Quick Queue
+  onSwipeRight: (track: Track) => void; // Quick Queue or I Like This
   onTap: (track: Track) => void;
   isTopCard?: boolean;
+  swipeRightMode?: 'queue' | 'like';
 }
 
 const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = ({
@@ -40,6 +41,7 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
   onSwipeRight,
   onTap,
   isTopCard = true,
+  swipeRightMode = 'queue',
 }) => {
   const [imgError, setImgError] = useState(false);
   const [isImgLoaded, setIsImgLoaded] = useState(false);
@@ -211,8 +213,14 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
             {/* Swipe Overlays */}
             <Animated.View style={[styles.swipeOverlay, styles.queueOverlay, rightOverlayStyle]}>
               <View style={styles.overlayPill}>
-                <ListPlus size={20} color={Colors.mauve} />
-                <Text style={styles.queueOverlayText}>ADD TO QUEUE</Text>
+                {swipeRightMode === 'like' ? (
+                  <Heart size={20} color={Colors.mauve} fill={Colors.mauve} />
+                ) : (
+                  <ListPlus size={20} color={Colors.mauve} />
+                )}
+                <Text style={styles.queueOverlayText}>
+                  {swipeRightMode === 'like' ? 'I LIKE THIS' : 'ADD TO QUEUE'}
+                </Text>
               </View>
             </Animated.View>
 

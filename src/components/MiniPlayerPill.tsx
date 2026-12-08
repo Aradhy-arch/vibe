@@ -84,7 +84,7 @@ export const MiniPlayerPill: React.FC = () => {
 
   const downloaded = isDownloaded(currentTrack.videoId);
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
-  const bottomPosition = bottomInset + 64;
+  const bottomPosition = bottomInset + 54;
 
   return (
     <Animated.View
@@ -177,8 +177,8 @@ const styles = StyleSheet.create({
   bar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#232136',
-    borderColor: Colors.borderAccent,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 14,
     paddingVertical: 8,

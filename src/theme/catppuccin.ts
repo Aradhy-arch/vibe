@@ -5,15 +5,15 @@ export const Colors = {
   canvas: '#11111B', // Deep Crust Canvas
   canvasAlt: '#181825', // Mantle Surface
   surface: '#1E1E2E', // Base Card Surface
-  surfaceElevated: '#26273A', // Interactive Elevated Tile
+  surfaceElevated: '#24273A', // Interactive Elevated Tile
   surfacePill: '#313244', // Floating Pill & Chip Surface
-  surfaceGlass: 'rgba(20, 20, 32, 0.94)', // Frosted Dock & Bar
+  surfaceGlass: 'rgba(24, 24, 37, 0.94)', // Frosted Dock & Bar
   surfaceOverlay: 'rgba(17, 17, 27, 0.88)',
 
   // Hairline Borders
-  border: 'rgba(205, 214, 244, 0.10)',
-  borderSubtle: 'rgba(205, 214, 244, 0.06)',
-  borderAccent: 'rgba(203, 166, 247, 0.28)',
+  border: '#313244',
+  borderSubtle: 'rgba(49, 50, 68, 0.65)',
+  borderAccent: 'rgba(203, 166, 247, 0.22)',
 
   // Primary & Vibrant Accents
   mauve: '#CBA6F7',

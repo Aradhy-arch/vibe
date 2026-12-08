@@ -523,3 +523,32 @@ export function addPlaybackErrorListener(listener: (data: { message: string }) =
     remove: () => {},
   };
 }
+
+export async function readContentUriText(uri: string): Promise<string | null> {
+  if (VibeAudioNative?.readContentUriText) {
+    try {
+      return await VibeAudioNative.readContentUriText(uri);
+    } catch (e) {
+      console.warn('Native readContentUriText error', e);
+    }
+  }
+  try {
+    const FileSystem = require('expo-file-system/legacy');
+    return await FileSystem.readAsStringAsync(uri, {
+      encoding: FileSystem.EncodingType.UTF8,
+    });
+  } catch {
+    return null;
+  }
+}
+
+export async function getPendingSharedVibeContent(): Promise<string | null> {
+  if (VibeAudioNative?.getPendingSharedVibeContent) {
+    try {
+      return await VibeAudioNative.getPendingSharedVibeContent();
+    } catch (e) {
+      console.warn('Native getPendingSharedVibeContent error', e);
+    }
+  }
+  return null;
+}

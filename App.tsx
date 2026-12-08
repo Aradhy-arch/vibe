@@ -21,16 +21,34 @@ import {
   Search as SearchIcon,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import * as Linking from 'expo-linking';
+import * as VibeAudio from './modules/vibe-audio';
 
+import { CloudConflictModal } from './src/components/CloudConflictModal';
 import { MiniPlayerPill } from './src/components/MiniPlayerPill';
 import { NowPlayingSheet } from './src/components/NowPlayingSheet';
 import { Toast } from './src/components/Toast';
 import { PlayerProvider, usePlayer } from './src/context/PlayerContext';
+import { getAppProfile, updateAppProfile } from './src/db/database';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
+import { OnboardingScreen } from './src/screens/OnboardingScreen';
 import { PlaylistDetailScreen } from './src/screens/PlaylistDetailScreen';
 import { SearchScreen } from './src/screens/SearchScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
+import {
+  CloudBackupSnapshot,
+  inspectCloudSignInConflict,
+  mergeLocalAndCloudBackups,
+  pushLocalBackupToCloud,
+  replaceLocalWithCloudBackup,
+  signInWithGoogleCustomTab,
+  signOutFromCloud,
+} from './src/services/cloudSyncService';
+import {
+  importVibeFromIncomingUri,
+  importVibeTextContent,
+} from './src/services/vibePlaylistService';
 import { Colors } from './src/theme/catppuccin';
 import { Playlist } from './src/types';
 import { toFriendlyErrorMessage } from './src/utils/errorMessages';
@@ -111,14 +129,94 @@ const MainNavigator: React.FC = () => {
     isNowPlayingExpanded,
     setIsNowPlayingExpanded,
     showToast,
+    refreshPlaylists,
   } = usePlayer();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
+  const [isCheckingOnboarding, setIsCheckingOnboarding] = useState<boolean>(true);
+  const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(true);
+  const [onboardingConflict, setOnboardingConflict] = useState<{
+    userId: string;
+    local: CloudBackupSnapshot;
+    cloud: CloudBackupSnapshot;
+  } | null>(null);
   const lastBackPressRef = useRef<number>(0);
 
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
+
+  useEffect(() => {
+    getAppProfile()
+      .then((profile) => {
+        setHasCompletedOnboarding(profile.hasCompletedOnboarding);
+      })
+      .catch(() => {
+        setHasCompletedOnboarding(true);
+      })
+      .finally(() => {
+        setIsCheckingOnboarding(false);
+      });
+  }, []);
+
+  // Handle cold & warm incoming .vibe files from WhatsApp / Files / Share Sheet
+  useEffect(() => {
+    const handleIncomingUrl = async (url: string | null | undefined) => {
+      if (!url) return;
+      try {
+        const res = await importVibeFromIncomingUri(url);
+        if (res) {
+          await refreshPlaylists();
+          setActiveTab('library');
+          setSelectedPlaylist(res.playlist);
+          showToast(`Imported "${res.playlist.name}" (${res.addedCount} tracks)`);
+        }
+      } catch (e) {
+        console.warn('Incoming .vibe import failed', e);
+      }
+    };
+
+    Linking.getInitialURL().then(handleIncomingUrl).catch(() => {});
+    VibeAudio.getPendingSharedVibeContent()
+      .then(async (sharedText) => {
+        if (!sharedText) return;
+        const res = await importVibeTextContent(sharedText, true);
+        if (res) {
+          await refreshPlaylists();
+          setActiveTab('library');
+          setSelectedPlaylist(res.playlist);
+          showToast(`Imported "${res.playlist.name}" (${res.addedCount} tracks)`);
+        }
+      })
+      .catch(() => {});
+
+    const sub = Linking.addEventListener('url', (event) => {
+      handleIncomingUrl(event.url);
+    });
+    return () => sub.remove();
+  }, [refreshPlaylists, showToast]);
+
+  const handleOnboardingGoogleSignIn = async () => {
+    try {
+      const { userId } = await signInWithGoogleCustomTab();
+      const resolution = await inspectCloudSignInConflict(userId);
+      if (resolution.status === 'restore_cloud') {
+        await replaceLocalWithCloudBackup(userId, resolution.cloud);
+        await refreshPlaylists();
+        setHasCompletedOnboarding(true);
+        showToast('Cloud backup restored');
+      } else if (resolution.status === 'upload_local' || resolution.status === 'empty') {
+        await updateAppProfile({ hasCompletedOnboarding: true });
+        await pushLocalBackupToCloud(userId);
+        setHasCompletedOnboarding(true);
+        showToast('Signed in & backed up to Cloud Save');
+      } else if (resolution.status === 'conflict') {
+        setOnboardingConflict({ userId, local: resolution.local, cloud: resolution.cloud });
+      }
+    } catch (e: any) {
+      showToast(toFriendlyErrorMessage(e, 'Sign-in cancelled'));
+    }
+  };
 
   useEffect(() => {
     if (Platform.OS !== 'android') return;
@@ -176,11 +274,59 @@ const MainNavigator: React.FC = () => {
   }, []);
 
   const handleTabSwitch = (tab: PrimaryTab) => {
+    setSelectedPlaylist(null);
     if (activeTab !== tab) {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       setActiveTab(tab);
     }
   };
+
+  if (isCheckingOnboarding) {
+    return <View style={styles.container} />;
+  }
+
+  if (!hasCompletedOnboarding) {
+    return (
+      <View style={styles.container}>
+        <StatusBar style="light" />
+        <OnboardingScreen
+          onComplete={() => setHasCompletedOnboarding(true)}
+          onGoogleSignIn={handleOnboardingGoogleSignIn}
+        />
+        <CloudConflictModal
+          visible={!!onboardingConflict}
+          localSnapshot={onboardingConflict?.local || null}
+          cloudSnapshot={onboardingConflict?.cloud || null}
+          onMerge={async (chosenName) => {
+            if (!onboardingConflict) return;
+            await mergeLocalAndCloudBackups(
+              onboardingConflict.userId,
+              onboardingConflict.local,
+              onboardingConflict.cloud,
+              chosenName
+            );
+            await refreshPlaylists();
+            setOnboardingConflict(null);
+            setHasCompletedOnboarding(true);
+            showToast('Profiles merged & synced');
+          }}
+          onUseCloudOnly={async () => {
+            if (!onboardingConflict) return;
+            await replaceLocalWithCloudBackup(onboardingConflict.userId, onboardingConflict.cloud);
+            await refreshPlaylists();
+            setOnboardingConflict(null);
+            setHasCompletedOnboarding(true);
+            showToast('Cloud backup restored');
+          }}
+          onCancel={() => {
+            signOutFromCloud().catch(() => {});
+            setOnboardingConflict(null);
+          }}
+        />
+        <AppToast />
+      </View>
+    );
+  }
 
   return (
     <View style={styles.container}>
@@ -188,7 +334,12 @@ const MainNavigator: React.FC = () => {
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
         <View style={styles.contentView}>
-          {activeTab === 'home' ? (
+          {selectedPlaylist ? (
+            <PlaylistDetailScreen
+              playlist={selectedPlaylist}
+              onBack={() => setSelectedPlaylist(null)}
+            />
+          ) : activeTab === 'home' ? (
             <HomeScreen
               onOpenSettings={() => setIsSettingsOpen(true)}
               onOpenSearch={() => handleTabSwitch('search')}
@@ -207,62 +358,62 @@ const MainNavigator: React.FC = () => {
       {/* Atmospheric Bottom Gradient Backdrop */}
       <LinearGradient
         colors={['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', Colors.canvas]}
-        style={[styles.bottomFadeGradient, { height: bottomInset + 110 }]}
+        style={[styles.bottomFadeGradient, { height: bottomInset + 96 }]}
         pointerEvents="none"
       />
 
       {/* Persistent Docked Mini-Player */}
       <MiniPlayerPill />
 
-      {/* Spotify-Style Sleek 3-Tab Bottom Navigation Bar */}
-      <View style={[styles.bottomBar, { paddingBottom: bottomInset }]}>
+      {/* Sleek Compact 3-Tab Bottom Navigation Bar */}
+      <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomInset - 2, 4) }]}>
         <TouchableOpacity
           onPress={() => handleTabSwitch('home')}
-          style={styles.tabItem}
+          style={[styles.tabItem, activeTab === 'home' && !selectedPlaylist && styles.tabItemActive]}
           activeOpacity={0.75}
         >
-          <View style={[styles.tabIconWrap, activeTab === 'home' && styles.tabIconWrapActive]}>
+          <View style={styles.tabIconWrap}>
             <HomeIcon
-              size={21}
-              color={activeTab === 'home' ? Colors.mauve : Colors.textSecondary}
-              strokeWidth={activeTab === 'home' ? 2.4 : 1.9}
+              size={19}
+              color={activeTab === 'home' && !selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'home' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, activeTab === 'home' && styles.tabLabelActive]}>
+          <Text style={[styles.tabLabel, activeTab === 'home' && !selectedPlaylist && styles.tabLabelActive]}>
             Home
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => handleTabSwitch('search')}
-          style={styles.tabItem}
+          style={[styles.tabItem, activeTab === 'search' && !selectedPlaylist && styles.tabItemActive]}
           activeOpacity={0.75}
         >
-          <View style={[styles.tabIconWrap, activeTab === 'search' && styles.tabIconWrapActive]}>
+          <View style={styles.tabIconWrap}>
             <SearchIcon
-              size={21}
-              color={activeTab === 'search' ? Colors.mauve : Colors.textSecondary}
-              strokeWidth={activeTab === 'search' ? 2.4 : 1.9}
+              size={19}
+              color={activeTab === 'search' && !selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'search' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, activeTab === 'search' && styles.tabLabelActive]}>
+          <Text style={[styles.tabLabel, activeTab === 'search' && !selectedPlaylist && styles.tabLabelActive]}>
             Search
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => handleTabSwitch('library')}
-          style={styles.tabItem}
+          style={[styles.tabItem, (activeTab === 'library' || !!selectedPlaylist) && styles.tabItemActive]}
           activeOpacity={0.75}
         >
-          <View style={[styles.tabIconWrap, activeTab === 'library' && styles.tabIconWrapActive]}>
+          <View style={styles.tabIconWrap}>
             <LibraryIcon
-              size={21}
-              color={activeTab === 'library' ? Colors.mauve : Colors.textSecondary}
-              strokeWidth={activeTab === 'library' ? 2.4 : 1.9}
+              size={19}
+              color={activeTab === 'library' || !!selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              strokeWidth={activeTab === 'library' || !!selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, activeTab === 'library' && styles.tabLabelActive]}>
+          <Text style={[styles.tabLabel, (activeTab === 'library' || !!selectedPlaylist) && styles.tabLabelActive]}>
             Library
           </Text>
         </TouchableOpacity>
@@ -282,20 +433,6 @@ const MainNavigator: React.FC = () => {
       >
         <SettingsScreen onBack={() => setIsSettingsOpen(false)} />
       </Modal>
-
-      {/* Playlist Detail Modal */}
-      {selectedPlaylist && (
-        <Modal
-          visible={!!selectedPlaylist}
-          animationType="slide"
-          onRequestClose={() => setSelectedPlaylist(null)}
-        >
-          <PlaylistDetailScreen
-            playlist={selectedPlaylist}
-            onBack={() => setSelectedPlaylist(null)}
-          />
-        </Modal>
-      )}
     </View>
   );
 };
@@ -393,7 +530,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-around',
     alignItems: 'center',
-    paddingTop: 8,
+    paddingTop: 4,
     backgroundColor: Colors.surfaceGlass,
     borderTopWidth: 1,
     borderTopColor: Colors.borderSubtle,
@@ -402,21 +539,24 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 2,
+    paddingVertical: 3,
+    marginHorizontal: 10,
+    borderRadius: 14,
+    overflow: 'hidden',
+  },
+  tabItemActive: {
+    backgroundColor: 'rgba(203, 166, 247, 0.14)',
   },
   tabIconWrap: {
-    paddingHorizontal: 16,
-    paddingVertical: 4,
-    borderRadius: 16,
-  },
-  tabIconWrapActive: {
-    backgroundColor: 'rgba(203, 166, 247, 0.14)',
+    paddingHorizontal: 10,
+    paddingVertical: 0,
+    borderRadius: 12,
   },
   tabLabel: {
     color: Colors.textSecondary,
-    fontSize: 11,
+    fontSize: 10.5,
     fontWeight: '500',
-    marginTop: 2,
+    marginTop: 1,
   },
   tabLabelActive: {
     color: Colors.mauve,

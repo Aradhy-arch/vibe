@@ -67,7 +67,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: Colors.surfaceElevated,
-    borderColor: Colors.borderAccent,
+    borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 16,
     paddingVertical: 11,

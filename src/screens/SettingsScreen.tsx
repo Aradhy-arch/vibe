@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -15,9 +15,11 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  Cloud,
   Database,
   DownloadCloud,
   Heart,
+  LogOut,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -28,7 +30,19 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as Updates from 'expo-updates';
 import { usePlayer } from '../context/PlayerContext';
+import { CloudConflictModal } from '../components/CloudConflictModal';
+import { getAppProfile } from '../db/database';
 import { clearAllDismissed } from '../services/audioService';
+import {
+  CloudBackupSnapshot,
+  inspectCloudSignInConflict,
+  mergeLocalAndCloudBackups,
+  pushLocalBackupToCloud,
+  replaceLocalWithCloudBackup,
+  signInWithGoogleCustomTab,
+  signOutFromCloud,
+} from '../services/cloudSyncService';
+import { supabase } from '../services/supabaseClient';
 import { Colors, Typography } from '../theme/catppuccin';
 import { SeekStep } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
@@ -56,10 +70,92 @@ interface ConfirmDialogState {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
-  const { settings, updateSettings, showToast, clearRecentTracks } = usePlayer();
+  const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists } = usePlayer();
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>('idle');
   const [updateMessage, setUpdateMessage] = useState<string>('');
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
+  const [cloudEmail, setCloudEmail] = useState<string | null>(null);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [isCloudBusy, setIsCloudBusy] = useState<boolean>(false);
+  const [conflictData, setConflictData] = useState<{
+    userId: string;
+    local: CloudBackupSnapshot;
+    cloud: CloudBackupSnapshot;
+  } | null>(null);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const profile = await getAppProfile();
+        setLastSyncedAt(profile.lastSyncedAt);
+        if (supabase) {
+          const { data } = await supabase.auth.getSession();
+          const user = data?.session?.user;
+          setCloudUserId(user?.id || profile.googleUserId || null);
+          setCloudEmail(user?.email || null);
+        }
+      } catch {}
+    })();
+  }, []);
+
+  const handleCloudSignIn = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setIsCloudBusy(true);
+    try {
+      const { userId, email } = await signInWithGoogleCustomTab();
+      const resolution = await inspectCloudSignInConflict(userId);
+      if (resolution.status === 'restore_cloud') {
+        await replaceLocalWithCloudBackup(userId, resolution.cloud);
+        await refreshPlaylists();
+        setCloudUserId(userId);
+        setCloudEmail(email || null);
+        setLastSyncedAt(resolution.cloud.updated_at || new Date().toISOString());
+        showToast('Cloud backup restored');
+      } else if (resolution.status === 'upload_local' || resolution.status === 'empty') {
+        const synced = await pushLocalBackupToCloud(userId);
+        setCloudUserId(userId);
+        setCloudEmail(email || null);
+        setLastSyncedAt(synced);
+        showToast('Signed in & backed up to Cloud Save');
+      } else if (resolution.status === 'conflict') {
+        setCloudEmail(email || null);
+        setConflictData({ userId, local: resolution.local, cloud: resolution.cloud });
+      }
+    } catch (e: any) {
+      showToast(toFriendlyErrorMessage(e, 'Could not sign in'));
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleSyncNow = async () => {
+    if (!cloudUserId || isCloudBusy) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setIsCloudBusy(true);
+    try {
+      const synced = await pushLocalBackupToCloud(cloudUserId);
+      setLastSyncedAt(synced);
+      showToast('Cloud Save synced');
+    } catch (e: any) {
+      showToast(toFriendlyErrorMessage(e, 'Sync failed'));
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
+
+  const handleCloudSignOut = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setIsCloudBusy(true);
+    try {
+      await signOutFromCloud();
+      setCloudUserId(null);
+      setCloudEmail(null);
+      showToast('Signed out — local data kept');
+    } finally {
+      setIsCloudBusy(false);
+    }
+  };
 
   const handleCheckForUpdates = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -381,6 +477,75 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           )}
         </View>
 
+        {/* CLOUD SAVE SECTION */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
+          <Cloud size={18} color={Colors.mauve} />
+          <Text style={styles.sectionTitle}>Cloud Save</Text>
+        </View>
+
+        <View style={styles.settingCard}>
+          <View>
+            <Text style={styles.settingLabel}>
+              {cloudUserId ? 'Connected to Google' : 'Offline Local Mode'}
+            </Text>
+            <Text style={styles.settingDesc}>
+              {cloudUserId
+                ? `${cloudEmail ? `${cloudEmail} • ` : ''}${
+                    lastSyncedAt
+                      ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
+                      : 'Ready to sync'
+                  }`
+                : 'Optional backup for playlists, likes & taste profile. Audio files stay local.'}
+            </Text>
+          </View>
+
+          {cloudUserId ? (
+            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+              <TouchableOpacity
+                onPress={handleSyncNow}
+                disabled={isCloudBusy}
+                style={[styles.actionBtn, styles.updateCheckBtn, { flex: 1, marginTop: 0 }]}
+                activeOpacity={0.8}
+              >
+                {isCloudBusy ? (
+                  <ActivityIndicator size="small" color={Colors.mauve} />
+                ) : (
+                  <RefreshCw size={15} color={Colors.mauve} />
+                )}
+                <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>Sync Now</Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                onPress={handleCloudSignOut}
+                disabled={isCloudBusy}
+                style={[styles.actionBtn, { flex: 1, marginTop: 0 }]}
+                activeOpacity={0.8}
+              >
+                <LogOut size={15} color={Colors.textSecondary} />
+                <Text style={[styles.actionBtnText, { color: Colors.textSecondary }]}>
+                  Sign Out
+                </Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
+            <TouchableOpacity
+              onPress={handleCloudSignIn}
+              disabled={isCloudBusy}
+              style={[styles.actionBtn, styles.updateCheckBtn]}
+              activeOpacity={0.8}
+            >
+              {isCloudBusy ? (
+                <ActivityIndicator size="small" color={Colors.mauve} />
+              ) : (
+                <Cloud size={16} color={Colors.mauve} />
+              )}
+              <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>
+                Sign in with Google
+              </Text>
+            </TouchableOpacity>
+          )}
+        </View>
+
         {/* PHILOSOPHY & PURITY SECTION */}
         <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
           <ShieldCheck size={18} color={Colors.sapphire} />
@@ -411,6 +576,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           </Text>
         </View>
       </ScrollView>
+
+      <CloudConflictModal
+        visible={!!conflictData}
+        localSnapshot={conflictData?.local || null}
+        cloudSnapshot={conflictData?.cloud || null}
+        onMerge={async (chosenName) => {
+          if (!conflictData) return;
+          const synced = await mergeLocalAndCloudBackups(
+            conflictData.userId,
+            conflictData.local,
+            conflictData.cloud,
+            chosenName
+          );
+          await refreshPlaylists();
+          setCloudUserId(conflictData.userId);
+          setLastSyncedAt(synced);
+          setConflictData(null);
+          showToast('Profiles merged & synced');
+        }}
+        onUseCloudOnly={async () => {
+          if (!conflictData) return;
+          await replaceLocalWithCloudBackup(conflictData.userId, conflictData.cloud);
+          await refreshPlaylists();
+          setCloudUserId(conflictData.userId);
+          setLastSyncedAt(conflictData.cloud.updated_at || new Date().toISOString());
+          setConflictData(null);
+          showToast('Replaced local data with cloud backup');
+        }}
+        onCancel={() => {
+          signOutFromCloud().catch(() => {});
+          setConflictData(null);
+        }}
+      />
 
       {/* Stylized Catppuccin Confirmation Dialog Modal */}
       {confirmDialog && (
@@ -562,16 +760,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 8,
     marginTop: 14,
-    backgroundColor: 'rgba(250, 179, 135, 0.12)',
-    borderColor: Colors.peach,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 14,
     paddingVertical: 10,
     paddingHorizontal: 16,
   },
   actionBtnDanger: {
-    backgroundColor: 'rgba(243, 139, 168, 0.12)',
-    borderColor: Colors.red,
+    backgroundColor: 'rgba(243, 139, 168, 0.10)',
+    borderColor: Colors.border,
   },
   actionBtnText: {
     color: Colors.peach,
@@ -597,12 +795,12 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   updateBannerSuccess: {
-    backgroundColor: 'rgba(166, 227, 161, 0.1)',
-    borderColor: 'rgba(166, 227, 161, 0.35)',
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
   },
   updateBannerError: {
-    backgroundColor: 'rgba(243, 139, 168, 0.1)',
-    borderColor: 'rgba(243, 139, 168, 0.35)',
+    backgroundColor: 'rgba(243, 139, 168, 0.08)',
+    borderColor: Colors.border,
   },
   updateStatusText: {
     ...Typography.caption,
@@ -612,11 +810,11 @@ const styles = StyleSheet.create({
   },
   updateCheckBtn: {
     backgroundColor: 'rgba(203, 166, 247, 0.12)',
-    borderColor: Colors.mauve,
+    borderColor: Colors.borderAccent,
   },
   updateRestartBtn: {
-    backgroundColor: Colors.green,
-    borderColor: Colors.green,
+    backgroundColor: Colors.mauve,
+    borderColor: Colors.mauve,
   },
   brandTitle: {
     ...Typography.titleLarge,
@@ -636,9 +834,9 @@ const styles = StyleSheet.create({
     marginTop: 10,
   },
   creditCard: {
-    backgroundColor: 'rgba(203, 166, 247, 0.08)',
-    borderColor: 'rgba(203, 166, 247, 0.25)',
-    borderWidth: 1.5,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
     marginTop: 14,
   },
   creditHeaderRow: {
