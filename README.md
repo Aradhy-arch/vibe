@@ -6,7 +6,7 @@ A pure, native Android music player built with **Expo (React Native + TypeScript
 
 ## 📥 Installation
 
-Grab the latest APK from **F-Droid** or **GitHub Releases**, or track seamless updates via **Obtainium**.
+Grab the latest APK from [My Website](https://try-vibe.pages.dev/) or **GitHub Releases**, or track seamless updates via **Obtainium**.
 
 > **Samsung Galaxy Users:** One UI enables **Auto Blocker** by default, which blocks APK installs and updates outside the Play Store and Galaxy Store. Before installing **vibe**, open **Settings > Security and privacy > Auto Blocker** and toggle it **Off**.
 
