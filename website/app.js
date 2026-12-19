@@ -3,7 +3,6 @@ import { renderPrivacy } from './views/privacy.js';
 
 const app = document.getElementById('app');
 const navbar = document.getElementById('navbar');
-const progressBar = document.getElementById('scroll-progress');
 const backToTop = document.getElementById('back-to-top');
 const menuToggle = document.getElementById('menu-toggle');
 const mobileDrawer = document.getElementById('mobile-drawer');
@@ -164,10 +163,6 @@ backToTop.addEventListener('click', () => {
 let ticking = false;
 function updateScrollUI() {
     const scrollTop = window.scrollY || document.documentElement.scrollTop;
-    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
-    const pct = maxScroll > 0 ? Math.min(100, (scrollTop / maxScroll) * 100) : 0;
-    progressBar.style.width = `${pct}%`;
-
     navbar.classList.toggle('scrolled', scrollTop > 16);
     backToTop.classList.toggle('show', scrollTop > 420);
 
