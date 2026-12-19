@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="icon" type="image/png" href="favicon.png">
+    <link rel="shortcut icon" type="image/png" href="favicon.png">
+    <link rel="apple-touch-icon" href="favicon.png">
+    <meta name="theme-color" content="#11111B">
+    <meta property="og:title" content="vibe — Pure Offline-First Music Player">
+    <meta property="og:description" content="Zero ads, zero telemetry, 100% offline-first Android music player built with Catppuccin Mocha craft.">
+    <meta property="og:type" content="website">
+    <meta property="og:image" content="favicon.png">
+    <title>vibe — Pure Music Without Compromise</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="scroll-progress" id="scroll-progress"></div>
+
+    <div class="ambient-bg" aria-hidden="true">
+        <div class="orb orb-1"></div>
+        <div class="orb orb-2"></div>
+        <div class="orb orb-3"></div>
+    </div>
+
+    <nav id="navbar">
+        <div class="nav-inner">
+            <a href="#/" class="logo" data-route="home">
+                <img src="logo.png" alt="vibe logo">
+                <span>vibe</span>
+                <span class="logo-badge">v1.0.0</span>
+            </a>
+
+            <div class="nav-links">
+                <a href="#features" class="nav-item" data-section="features">Features</a>
+                <a href="#about" class="nav-item" data-section="about">About</a>
+                <a href="#/privacy" class="nav-item" data-route="privacy">Privacy</a>
+                <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener" class="nav-item">GitHub</a>
+                <a href="https://github.com/Aradhy-arch/vibe/releases/latest/download/vibe.apk" rel="noopener" class="btn nav-cta">Download APK</a>
+            </div>
+
+            <button class="menu-toggle" id="menu-toggle" aria-label="Toggle navigation menu" aria-expanded="false">
+                <span></span>
+                <span></span>
+                <span></span>
+            </button>
+        </div>
+
+        <div class="mobile-drawer" id="mobile-drawer">
+            <a href="#features" class="drawer-link" data-section="features">Features</a>
+            <a href="#about" class="drawer-link" data-section="about">About</a>
+            <a href="#/privacy" class="drawer-link" data-route="privacy">Privacy Policy</a>
+            <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener">GitHub Repository</a>
+            <a href="https://github.com/Aradhy-arch/vibe/releases/latest/download/vibe.apk" rel="noopener" class="btn">Download APK</a>
+        </div>
+    </nav>
+
+    <main id="app"></main>
+
+    <footer>
+        <p>&copy; 2026 vibe • Licensed under GPL-3.0-or-later</p>
+        <p style="margin-top: 8px;">
+            <a href="#/" data-route="home">Home</a>
+            <a href="#features" data-section="features">Features</a>
+            <a href="#about" data-section="about">About</a>
+            <a href="#/privacy" data-route="privacy">Privacy</a>
+            <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener">GitHub</a>
+        </p>
+    </footer>
+
+    <button class="back-to-top" id="back-to-top" aria-label="Scroll back to top">↑</button>
+
+    <script type="module" src="app.js"></script>
+</body>
+</html>
