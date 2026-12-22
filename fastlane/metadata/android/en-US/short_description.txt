@@ -1,1 +1,1 @@
-Independent, ad-free music player with Catppuccin Mocha aesthetic
+Independent, ad-free offline-first music player with Catppuccin Mocha UI

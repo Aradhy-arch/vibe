@@ -6,7 +6,7 @@ A pure, offline-first Android music player built with **Expo (React Native + Typ
 
 ## 📥 Installation
 
-Grab the latest APK from [My Website](https://try-vibe.pages.dev/), F-droid, or **GitHub Releases**, or track seamless updates via **Obtainium**. Vibe also notifies you cleanly in-app when a newer APK release is available on GitHub.
+Grab the latest APK from [My Website](https://try-vibe.pages.dev/), F-Droid, or **GitHub Releases**, or track seamless updates via **Obtainium**. F-Droid Fastlane metadata is included in [`fastlane/metadata/android/en-US/`](fastlane/metadata/android/en-US/). Vibe also notifies you cleanly in-app when a newer APK release is available on GitHub (with in-app download & install on supported builds).
 
 > **Samsung Galaxy Users:** One UI enables **Auto Blocker** by default, which blocks APK installs and updates outside the Play Store and Galaxy Store. Before installing **vibe**, open **Settings > Security and privacy > Auto Blocker** and toggle it **Off**.
 
