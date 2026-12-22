@@ -39,7 +39,16 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
   const handleDownload = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    Linking.openURL(updateInfo.apkUrl).catch(() => {});
+    Linking.openURL(updateInfo.apkUrl).catch(() => {
+      onCopyLink?.(updateInfo.apkUrl);
+    });
+  };
+
+  const handleOpenWebsite = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    Linking.openURL(updateInfo.apkUrl || 'https://try-vibe.pages.dev').catch(() => {
+      onCopyLink?.(updateInfo.apkUrl || 'https://try-vibe.pages.dev');
+    });
   };
 
   return (
@@ -72,18 +81,25 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               <Text style={[styles.title, { color: colors.textPrimary }]}>
                 Update Available
               </Text>
-              <View
-                style={[
-                  styles.versionPill,
-                  {
-                    backgroundColor: innerBg,
-                    borderColor: borderCol,
-                  },
-                ]}
-              >
-                <Text style={[styles.versionText, { color: pillCol }]}>
-                  v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
-                </Text>
+              <View style={styles.pillRow}>
+                <View
+                  style={[
+                    styles.versionPill,
+                    {
+                      backgroundColor: innerBg,
+                      borderColor: borderCol,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.versionText, { color: pillCol }]}>
+                    v{updateInfo.currentVersion} → v{updateInfo.latestVersion}
+                  </Text>
+                </View>
+                {!updateInfo.forceUpdate && (
+                  <Text style={[styles.optionalHint, { color: colors.textMuted }]}>
+                    Optional • No update required
+                  </Text>
+                )}
               </View>
             </View>
           </View>
@@ -127,12 +143,15 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
           )}
 
           <TouchableOpacity
-            onPress={() => onCopyLink?.(updateInfo.apkUrl)}
+            onPress={handleOpenWebsite}
             activeOpacity={0.7}
             style={styles.urlWrap}
           >
-            <Text style={[styles.urlText, { color: colors.textMuted }]} numberOfLines={1}>
-              {updateInfo.apkUrl}
+            <Text style={[styles.urlHint, { color: colors.textSecondary }]}>
+              Download in browser:{' '}
+              <Text style={[styles.urlLinkText, { color: pillCol }]}>
+                {updateInfo.apkUrl}
+              </Text>
             </Text>
           </TouchableOpacity>
         </View>
@@ -175,13 +194,22 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     letterSpacing: -0.3,
   },
-  versionPill: {
-    alignSelf: 'flex-start',
+  pillRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 8,
     marginTop: 4,
+  },
+  versionPill: {
     paddingHorizontal: 9,
     paddingVertical: 2,
     borderRadius: 999,
     borderWidth: 1,
+  },
+  optionalHint: {
+    fontSize: 11,
+    fontWeight: '500',
   },
   versionText: {
     fontSize: 11.5,
@@ -222,9 +250,15 @@ const styles = StyleSheet.create({
   },
   urlWrap: {
     alignItems: 'center',
-    marginTop: 2,
+    marginTop: 6,
+    paddingVertical: 4,
   },
-  urlText: {
-    fontSize: 11,
+  urlHint: {
+    fontSize: 11.5,
+    textAlign: 'center',
+  },
+  urlLinkText: {
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

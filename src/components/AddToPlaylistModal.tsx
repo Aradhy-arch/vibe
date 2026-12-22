@@ -13,6 +13,7 @@ import { Check, Plus, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { getPlaylistsContainingTrack } from '../db/database';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 
@@ -30,6 +31,9 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   asOverlay = false,
 }) => {
   const { playlists, createPlaylist, addTrackToPlaylist, showToast } = usePlayer();
+  const { colors, isChristmas } = useAppTheme();
+  const accentCol = isChristmas ? '#E6C07B' : colors.mauve;
+  const accentBg = isChristmas ? 'rgba(230, 192, 123, 0.16)' : colors.mauveGlow;
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
@@ -85,27 +89,40 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
   const modalContent = (
     <View style={styles.backdrop}>
       <Pressable style={StyleSheet.absoluteFill} onPress={onClose} />
-      <View style={styles.modalContent}>
+      <View
+        style={[
+          styles.modalContent,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
         <View style={styles.header}>
-          <Text style={styles.headerTitle}>Add to Playlist</Text>
+          <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Add to Playlist</Text>
           <TouchableOpacity
             onPress={onClose}
             hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           >
-            <X size={20} color={Colors.textSecondary} />
+            <X size={20} color={colors.textSecondary} />
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.trackInfo} numberOfLines={1}>
+        <Text style={[styles.trackInfo, { color: accentCol }]} numberOfLines={1}>
           {track.title} • {track.artist}
         </Text>
 
         {isCreatingNew ? (
-          <View style={styles.createBox}>
+          <View
+            style={[
+              styles.createBox,
+              { backgroundColor: colors.surfacePill, borderColor: colors.border },
+            ]}
+          >
             <TextInput
-              style={styles.newPlaylistInput}
+              style={[
+                styles.newPlaylistInput,
+                { color: colors.textPrimary, borderBottomColor: colors.border },
+              ]}
               placeholder="Playlist name..."
-              placeholderTextColor={Colors.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={newPlaylistName}
               onChangeText={setNewPlaylistName}
               autoFocus
@@ -115,30 +132,31 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 onPress={() => setIsCreatingNew(false)}
                 style={styles.cancelButton}
               >
-                <Text style={styles.cancelText}>Cancel</Text>
+                <Text style={[styles.cancelText, { color: colors.textMuted }]}>Cancel</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 onPress={handleCreateAndAdd}
                 style={[
                   styles.createButton,
+                  { backgroundColor: accentCol },
                   !newPlaylistName.trim() && styles.buttonDisabled,
                 ]}
                 disabled={!newPlaylistName.trim()}
               >
-                <Text style={styles.createText}>Create & Add</Text>
+                <Text style={[styles.createText, { color: colors.canvas }]}>Create & Add</Text>
               </TouchableOpacity>
             </View>
           </View>
         ) : (
           <TouchableOpacity
             onPress={() => setIsCreatingNew(true)}
-            style={styles.newPlaylistRow}
+            style={[styles.newPlaylistRow, { borderBottomColor: colors.borderSubtle }]}
             activeOpacity={0.7}
           >
-            <View style={styles.newIconBox}>
-              <Plus size={18} color={Colors.mauve} />
+            <View style={[styles.newIconBox, { backgroundColor: accentBg }]}>
+              <Plus size={18} color={accentCol} />
             </View>
-            <Text style={styles.newPlaylistLabel}>New Playlist</Text>
+            <Text style={[styles.newPlaylistLabel, { color: accentCol }]}>New Playlist</Text>
           </TouchableOpacity>
         )}
 
@@ -153,20 +171,20 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
             return (
               <TouchableOpacity
                 onPress={() => handleSelectPlaylist(item.id, item.name)}
-                style={styles.playlistRow}
+                style={[styles.playlistRow, { borderBottomColor: colors.borderSubtle }]}
                 activeOpacity={0.7}
               >
                 <View style={{ flex: 1 }}>
-                  <Text style={styles.playlistName} numberOfLines={1}>
+                  <Text style={[styles.playlistName, { color: colors.textPrimary }]} numberOfLines={1}>
                     {item.name}
                   </Text>
-                  <Text style={styles.playlistMeta}>
+                  <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>
                     {item.trackCount || 0} tracks
                   </Text>
                 </View>
                 {isAdded && (
-                  <View style={styles.checkBadge}>
-                    <Check size={16} color={Colors.mauve} />
+                  <View style={[styles.checkBadge, { backgroundColor: accentBg }]}>
+                    <Check size={16} color={accentCol} />
                   </View>
                 )}
               </TouchableOpacity>
@@ -174,7 +192,9 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
           }}
           ListEmptyComponent={
             !isCreatingNew ? (
-              <Text style={styles.emptyText}>No playlists yet. Create one!</Text>
+              <Text style={[styles.emptyText, { color: colors.textMuted }]}>
+                No playlists yet. Create one!
+              </Text>
             ) : undefined
           }
         />

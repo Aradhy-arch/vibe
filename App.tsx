@@ -485,7 +485,7 @@ const MainNavigator: React.FC = () => {
             styles.tabItem,
             activeTab === 'home' &&
               !selectedPlaylist && {
-                backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
               },
           ]}
           activeOpacity={0.75}
@@ -493,7 +493,13 @@ const MainNavigator: React.FC = () => {
           <View style={styles.tabIconWrap}>
             <HomeIcon
               size={19}
-              color={activeTab === 'home' && !selectedPlaylist ? colors.mauve : colors.textSecondary}
+              color={
+                activeTab === 'home' && !selectedPlaylist
+                  ? isChristmas
+                    ? '#E6C07B'
+                    : colors.mauve
+                  : colors.textSecondary
+              }
               strokeWidth={activeTab === 'home' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
@@ -501,7 +507,11 @@ const MainNavigator: React.FC = () => {
             style={[
               styles.tabLabel,
               { color: colors.textSecondary },
-              activeTab === 'home' && !selectedPlaylist && { color: colors.mauve, fontWeight: '700' },
+              activeTab === 'home' &&
+                !selectedPlaylist && {
+                  color: isChristmas ? '#E6C07B' : colors.mauve,
+                  fontWeight: '700',
+                },
             ]}
           >
             Home
@@ -514,7 +524,7 @@ const MainNavigator: React.FC = () => {
             styles.tabItem,
             activeTab === 'search' &&
               !selectedPlaylist && {
-                backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
               },
           ]}
           activeOpacity={0.75}
@@ -522,7 +532,13 @@ const MainNavigator: React.FC = () => {
           <View style={styles.tabIconWrap}>
             <SearchIcon
               size={19}
-              color={activeTab === 'search' && !selectedPlaylist ? colors.mauve : colors.textSecondary}
+              color={
+                activeTab === 'search' && !selectedPlaylist
+                  ? isChristmas
+                    ? '#E6C07B'
+                    : colors.mauve
+                  : colors.textSecondary
+              }
               strokeWidth={activeTab === 'search' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
@@ -530,7 +546,11 @@ const MainNavigator: React.FC = () => {
             style={[
               styles.tabLabel,
               { color: colors.textSecondary },
-              activeTab === 'search' && !selectedPlaylist && { color: colors.mauve, fontWeight: '700' },
+              activeTab === 'search' &&
+                !selectedPlaylist && {
+                  color: isChristmas ? '#E6C07B' : colors.mauve,
+                  fontWeight: '700',
+                },
             ]}
           >
             Search
@@ -542,7 +562,7 @@ const MainNavigator: React.FC = () => {
           style={[
             styles.tabItem,
             (activeTab === 'library' || !!selectedPlaylist) && {
-              backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+              backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
             },
           ]}
           activeOpacity={0.75}
@@ -550,7 +570,13 @@ const MainNavigator: React.FC = () => {
           <View style={styles.tabIconWrap}>
             <LibraryIcon
               size={19}
-              color={activeTab === 'library' || !!selectedPlaylist ? colors.mauve : colors.textSecondary}
+              color={
+                activeTab === 'library' || !!selectedPlaylist
+                  ? isChristmas
+                    ? '#E6C07B'
+                    : colors.mauve
+                  : colors.textSecondary
+              }
               strokeWidth={activeTab === 'library' || !!selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
@@ -558,7 +584,10 @@ const MainNavigator: React.FC = () => {
             style={[
               styles.tabLabel,
               { color: colors.textSecondary },
-              (activeTab === 'library' || !!selectedPlaylist) && { color: colors.mauve, fontWeight: '700' },
+              (activeTab === 'library' || !!selectedPlaylist) && {
+                color: isChristmas ? '#E6C07B' : colors.mauve,
+                fontWeight: '700',
+              },
             ]}
           >
             Library
@@ -590,7 +619,9 @@ const MainNavigator: React.FC = () => {
           setApkUpdateInfo(null);
         }}
         onCopyLink={(url) => {
-          showToast(`Update link: ${url}`);
+          Linking.openURL(url).catch(() => {
+            showToast(`Update link: ${url}`);
+          });
         }}
       />
     </View>

@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { Colors } from '../theme/catppuccin';
 
 interface ToastProps {
@@ -17,6 +18,8 @@ export const Toast: React.FC<ToastProps> = ({
   onAction,
   onDismiss,
 }) => {
+  const { colors, isChristmas } = useAppTheme();
+
   useEffect(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
   }, []);
@@ -35,18 +38,47 @@ export const Toast: React.FC<ToastProps> = ({
       pointerEvents="box-none"
       style={styles.container}
     >
-      <View style={styles.toastCard}>
-        <View style={styles.accentIndicator} />
-        <Text style={styles.messageText} numberOfLines={2}>
+      <View
+        style={[
+          styles.toastCard,
+          {
+            backgroundColor: isChristmas ? '#1C2522' : colors.surfaceElevated,
+            borderColor: isChristmas ? '#2A3631' : colors.border,
+          },
+        ]}
+      >
+        <View
+          style={[
+            styles.accentIndicator,
+            { backgroundColor: isChristmas ? '#E6C07B' : colors.mauve },
+          ]}
+        />
+        <Text
+          style={[styles.messageText, { color: colors.textPrimary }]}
+          numberOfLines={2}
+        >
           {message}
         </Text>
         {actionLabel && (
           <TouchableOpacity
             onPress={handleAction}
-            style={styles.actionButton}
+            style={[
+              styles.actionButton,
+              {
+                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.16)' : colors.mauveGlow,
+                borderColor: isChristmas ? 'rgba(230, 192, 123, 0.35)' : colors.borderAccent,
+              },
+            ]}
             activeOpacity={0.7}
           >
-            <Text style={styles.actionLabel}>{actionLabel}</Text>
+            <Text
+              style={[
+                styles.actionLabel,
+                { color: isChristmas ? '#E6C07B' : colors.mauve },
+              ]}
+            >
+              {actionLabel}
+            </Text>
           </TouchableOpacity>
         )}
       </View>

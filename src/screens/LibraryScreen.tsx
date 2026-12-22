@@ -210,7 +210,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       <LinearGradient
         colors={
           isChristmas
-            ? ['rgba(95, 211, 141, 0.18)', colors.canvas]
+            ? ['rgba(28, 37, 34, 0.92)', colors.canvas]
             : ['rgba(137, 180, 250, 0.16)', colors.canvas]
         }
         style={styles.topGradient}
@@ -339,16 +339,19 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenPlaylist(item);
               }}
-              style={styles.card}
+              style={[
+                styles.card,
+                { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+              ]}
               activeOpacity={0.82}
             >
               <View style={styles.coverWrapper} pointerEvents="none">
                 {renderCoverMosaic(item.artworkPreviews)}
               </View>
-              <Text style={styles.playlistName} numberOfLines={1}>
+              <Text style={[styles.playlistName, { color: colors.textPrimary }]} numberOfLines={1}>
                 {item.name}
               </Text>
-              <Text style={styles.playlistMeta}>
+              <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>
                 {item.trackCount || 0} songs • {formatTotalDuration(item.totalDurationSec || 0)}
               </Text>
             </TouchableOpacity>

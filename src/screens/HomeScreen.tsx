@@ -279,7 +279,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <LinearGradient
         colors={
           isChristmas
-            ? ['rgba(95, 211, 141, 0.20)', 'rgba(230, 90, 108, 0.10)', colors.canvas]
+            ? ['rgba(28, 37, 34, 0.92)', 'rgba(42, 31, 32, 0.35)', colors.canvas]
             : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
         }
         locations={[0, 0.55, 1]}
@@ -292,7 +292,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 styles.brandBadge,
                 {
                   backgroundColor: isChristmas
-                    ? 'rgba(95, 211, 141, 0.16)'
+                    ? 'rgba(230, 192, 123, 0.14)'
                     : 'rgba(203, 166, 247, 0.14)',
                   borderColor: colors.borderAccent,
                 },
@@ -388,13 +388,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       <TouchableOpacity
                         key={`${item.videoId}_${colIdx}_${rowIdx}`}
                         onPress={() => handleRecentTap(item)}
-                        style={[styles.quickTile, isPlayingThis && styles.quickTileActive]}
+                        style={[
+                          styles.quickTile,
+                          { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                          isPlayingThis && {
+                            borderColor: colors.borderAccent,
+                            backgroundColor: colors.mauveGlow,
+                          },
+                        ]}
                         activeOpacity={0.82}
                       >
                         <SongArtwork uri={item.artworkUrl} size={52} borderRadius={0} iconSize={22} />
                         <View style={styles.quickTileMeta}>
                           <Text
-                            style={[styles.quickTileTitle, isPlayingThis && { color: Colors.mauve }]}
+                            style={[
+                              styles.quickTileTitle,
+                              { color: colors.textPrimary },
+                              isPlayingThis && { color: isChristmas ? colors.peach : colors.mauve },
+                            ]}
                             numberOfLines={2}
                           >
                             {item.title}
@@ -415,18 +426,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <View style={styles.badgeRow}>
-              <ListMusic size={17} color={Colors.mauve} />
-              <Text style={styles.sectionTitle}>Up Next ({upNextTracks.length})</Text>
+              <ListMusic size={17} color={isChristmas ? colors.peach : colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                Up Next ({upNextTracks.length})
+              </Text>
             </View>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 clearQueue();
               }}
-              style={styles.clearQueueBtn}
+              style={[
+                styles.clearQueueBtn,
+                { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+              ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={styles.clearQueueText}>Clear</Text>
+              <Text style={[styles.clearQueueText, { color: isChristmas ? colors.peach : colors.mauve }]}>
+                Clear
+              </Text>
             </TouchableOpacity>
           </View>
 
@@ -501,8 +519,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <View style={styles.badgeRow}>
-              <Sparkles size={16} color={Colors.mauve} />
-              <Text style={styles.sectionTitle}>Discover For You</Text>
+              <Sparkles size={16} color={isChristmas ? colors.peach : colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Discover For You</Text>
             </View>
             <TouchableOpacity
               onPress={() => {
@@ -511,13 +529,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               }}
               style={styles.refreshIconBtn}
             >
-              <RefreshCw size={16} color={Colors.textSecondary} />
+              <RefreshCw size={16} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           {isLoadingRecs && recommendations.length === 0 ? (
             <View style={styles.cardLoadingContainer}>
-              <ActivityIndicator size="large" color={Colors.mauve} />
+              <ActivityIndicator size="large" color={isChristmas ? colors.peach : colors.mauve} />
             </View>
           ) : recommendations.length === 0 ? (
             <View style={styles.cardEmptyContainer}>
@@ -692,7 +710,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       {/* 4. Fresh Picks Horizontal Album Shelf */}
       {activeFilter === 'all' && shelfTracks.length > 0 && (
         <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { marginBottom: 12 }]}>Fresh Picks</Text>
+          <Text style={[styles.sectionTitle, { marginBottom: 12, color: colors.textPrimary }]}>
+            Fresh Picks
+          </Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -706,10 +726,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 activeOpacity={0.82}
               >
                 <SongArtwork uri={track.artworkUrl} size={136} borderRadius={12} iconSize={42} />
-                <Text style={styles.shelfTitle} numberOfLines={1}>
+                <Text style={[styles.shelfTitle, { color: colors.textPrimary }]} numberOfLines={1}>
                   {track.title}
                 </Text>
-                <Text style={styles.shelfArtist} numberOfLines={1}>
+                <Text style={[styles.shelfArtist, { color: colors.textSecondary }]} numberOfLines={1}>
                   {track.artist}
                 </Text>
               </TouchableOpacity>

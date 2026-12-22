@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -467,54 +468,92 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
         {/* STORAGE & CACHE SECTION */}
         <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <Database size={18} color={Colors.peach} />
-          <Text style={styles.sectionTitle}>Storage & History</Text>
+          <Database size={18} color={colors.peach} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+            Storage & History
+          </Text>
         </View>
 
         {/* 4. Clear Recently Played */}
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Recently Played History</Text>
-          <Text style={styles.settingDesc}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+            Recently Played History
+          </Text>
+          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
             Clear your local recent playback log and reset the Quick Resume horizontal strip.
           </Text>
           <TouchableOpacity
             onPress={promptClearRecents}
-            style={[styles.actionBtn, styles.actionBtnDanger]}
+            style={[
+              styles.actionBtn,
+              {
+                backgroundColor: isChristmas
+                  ? 'rgba(224, 90, 90, 0.14)'
+                  : 'rgba(243, 139, 168, 0.10)',
+                borderColor: colors.border,
+              },
+            ]}
             activeOpacity={0.8}
           >
-            <Trash2 size={16} color={Colors.red} />
-            <Text style={[styles.actionBtnText, { color: Colors.red }]}>Clear Recently Played Songs</Text>
+            <Trash2 size={16} color={colors.red} />
+            <Text style={[styles.actionBtnText, { color: colors.red }]}>
+              Clear Recently Played Songs
+            </Text>
           </TouchableOpacity>
         </View>
 
         {/* 5. Clear Dismissed Recommendations */}
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Recommendations History</Text>
-          <Text style={styles.settingDesc}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+            Recommendations History
+          </Text>
+          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
             Clear your swipe-dismissed tracks database to bring all previously skipped songs back into rotation.
           </Text>
           <TouchableOpacity
             onPress={promptClearDismissed}
-            style={styles.actionBtn}
+            style={[
+              styles.actionBtn,
+              { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+            ]}
             activeOpacity={0.8}
           >
-            <RotateCcw size={16} color={Colors.peach} />
-            <Text style={styles.actionBtnText}>Reset Dismissed Recommendations</Text>
+            <RotateCcw size={16} color={colors.peach} />
+            <Text style={[styles.actionBtnText, { color: colors.peach }]}>
+              Reset Dismissed Recommendations
+            </Text>
           </TouchableOpacity>
         </View>
 
         {/* APP UPDATES SECTION */}
         <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <DownloadCloud size={18} color={Colors.green} />
-          <Text style={styles.sectionTitle}>App Updates</Text>
+          <DownloadCloud size={18} color={colors.green} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>App Updates</Text>
         </View>
 
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Over-the-Air Updates</Text>
-          <Text style={styles.settingDesc}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+            Over-the-Air Updates
+          </Text>
+          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
             Check for crash fixes and UI improvements directly over EAS Update without reinstalling the APK.
           </Text>
-          <Text style={styles.updateMetaText}>
+          <Text style={[styles.updateMetaText, { color: colors.textMuted }]}>
             Channel: {currentChannel} • {currentUpdateLabel}
           </Text>
 
@@ -522,29 +561,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <View
               style={[
                 styles.updateStatusBanner,
-                updateStatus === 'error' && styles.updateBannerError,
-                (updateStatus === 'ready' || updateStatus === 'upToDate') && styles.updateBannerSuccess,
+                { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                updateStatus === 'error' && {
+                  backgroundColor: isChristmas
+                    ? 'rgba(224, 90, 90, 0.12)'
+                    : 'rgba(243, 139, 168, 0.08)',
+                },
+                (updateStatus === 'ready' || updateStatus === 'upToDate') && {
+                  backgroundColor: colors.surfaceElevated,
+                },
               ]}
             >
               {updateStatus === 'upToDate' || updateStatus === 'ready' ? (
-                <CheckCircle2 size={15} color={Colors.green} />
+                <CheckCircle2 size={15} color={colors.green} />
               ) : updateStatus === 'error' ? (
-                <AlertTriangle size={15} color={Colors.red} />
+                <AlertTriangle size={15} color={colors.red} />
               ) : (
-                <RefreshCw size={15} color={Colors.mauve} />
+                <RefreshCw size={15} color={colors.mauve} />
               )}
-              <Text style={styles.updateStatusText}>{updateMessage}</Text>
+              <Text style={[styles.updateStatusText, { color: colors.textPrimary }]}>
+                {updateMessage}
+              </Text>
             </View>
           )}
 
           {updateStatus === 'ready' ? (
             <TouchableOpacity
               onPress={handleApplyUpdate}
-              style={[styles.actionBtn, styles.updateRestartBtn]}
+              style={[
+                styles.actionBtn,
+                { backgroundColor: colors.mauve, borderColor: colors.mauve },
+              ]}
               activeOpacity={0.8}
             >
-              <RotateCcw size={16} color={Colors.canvas} />
-              <Text style={[styles.actionBtnText, { color: Colors.canvas }]}>
+              <RotateCcw size={16} color={colors.canvas} />
+              <Text style={[styles.actionBtnText, { color: colors.canvas }]}>
                 Restart & Apply Update
               </Text>
             </TouchableOpacity>
@@ -554,17 +605,20 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
               style={[
                 styles.actionBtn,
-                styles.updateCheckBtn,
+                {
+                  backgroundColor: colors.mauveGlow,
+                  borderColor: colors.borderAccent,
+                },
                 (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.7 },
               ]}
               activeOpacity={0.8}
             >
               {updateStatus === 'checking' || updateStatus === 'downloading' ? (
-                <ActivityIndicator size="small" color={Colors.mauve} />
+                <ActivityIndicator size="small" color={colors.mauve} />
               ) : (
-                <RefreshCw size={16} color={Colors.mauve} />
+                <RefreshCw size={16} color={colors.mauve} />
               )}
-              <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>
+              <Text style={[styles.actionBtnText, { color: colors.mauve }]}>
                 {updateStatus === 'checking'
                   ? 'Checking for Updates...'
                   : updateStatus === 'downloading'
@@ -573,20 +627,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               </Text>
             </TouchableOpacity>
           )}
+
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              Linking.openURL('https://try-vibe.pages.dev').catch(() => {});
+            }}
+            style={styles.browserLinkWrap}
+            activeOpacity={0.7}
+          >
+            <Text style={[styles.browserLinkHint, { color: colors.textSecondary }]}>
+              APK downloads (no update required):{' '}
+              <Text style={[styles.browserLinkUrl, { color: isChristmas ? colors.peach : colors.mauve }]}>
+                https://try-vibe.pages.dev
+              </Text>
+            </Text>
+          </TouchableOpacity>
         </View>
 
         {/* CLOUD SAVE SECTION */}
         <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <Cloud size={18} color={Colors.mauve} />
-          <Text style={styles.sectionTitle}>Cloud Save</Text>
+          <Cloud size={18} color={colors.mauve} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Cloud Save</Text>
         </View>
 
-        <View style={styles.settingCard}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <View>
-            <Text style={styles.settingLabel}>
+            <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
               {cloudUserId ? 'Connected to Google' : 'Offline Local Mode'}
             </Text>
-            <Text style={styles.settingDesc}>
+            <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
               {cloudUserId
                 ? `${cloudEmail ? `${cloudEmail} • ` : ''}${
                     lastSyncedAt
@@ -607,25 +682,41 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               <TouchableOpacity
                 onPress={handleSyncNow}
                 disabled={isCloudBusy}
-                style={[styles.actionBtn, styles.updateCheckBtn, { flex: 1, marginTop: 0 }]}
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: colors.mauveGlow,
+                    borderColor: colors.borderAccent,
+                    flex: 1,
+                    marginTop: 0,
+                  },
+                ]}
                 activeOpacity={0.8}
               >
                 {isCloudBusy ? (
-                  <ActivityIndicator size="small" color={Colors.mauve} />
+                  <ActivityIndicator size="small" color={colors.mauve} />
                 ) : (
-                  <RefreshCw size={15} color={Colors.mauve} />
+                  <RefreshCw size={15} color={colors.mauve} />
                 )}
-                <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>Sync Now</Text>
+                <Text style={[styles.actionBtnText, { color: colors.mauve }]}>Sync Now</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
                 onPress={handleCloudSignOut}
                 disabled={isCloudBusy}
-                style={[styles.actionBtn, { flex: 1, marginTop: 0 }]}
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: colors.surfaceElevated,
+                    borderColor: colors.border,
+                    flex: 1,
+                    marginTop: 0,
+                  },
+                ]}
                 activeOpacity={0.8}
               >
-                <LogOut size={15} color={Colors.textSecondary} />
-                <Text style={[styles.actionBtnText, { color: Colors.textSecondary }]}>
+                <LogOut size={15} color={colors.textSecondary} />
+                <Text style={[styles.actionBtnText, { color: colors.textSecondary }]}>
                   Sign Out
                 </Text>
               </TouchableOpacity>
@@ -634,15 +725,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <TouchableOpacity
               onPress={handleCloudSignIn}
               disabled={isCloudBusy}
-              style={[styles.actionBtn, styles.updateCheckBtn]}
+              style={[
+                styles.actionBtn,
+                { backgroundColor: colors.mauveGlow, borderColor: colors.borderAccent },
+              ]}
               activeOpacity={0.8}
             >
               {isCloudBusy ? (
-                <ActivityIndicator size="small" color={Colors.mauve} />
+                <ActivityIndicator size="small" color={colors.mauve} />
               ) : (
-                <Cloud size={16} color={Colors.mauve} />
+                <Cloud size={16} color={colors.mauve} />
               )}
-              <Text style={[styles.actionBtnText, { color: Colors.mauve }]}>
+              <Text style={[styles.actionBtnText, { color: colors.mauve }]}>
                 Sign in with Google
               </Text>
             </TouchableOpacity>
@@ -651,35 +745,73 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
         {/* PHILOSOPHY & PURITY SECTION */}
         <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <ShieldCheck size={18} color={Colors.sapphire} />
-          <Text style={styles.sectionTitle}>Purity & Identity</Text>
+          <ShieldCheck size={18} color={colors.sapphire} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+            Purity & Identity
+          </Text>
         </View>
 
-        <View style={styles.settingCard}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             <VibeLogo size={28} santaHat={isChristmas} />
             <View>
-              <Text style={styles.brandTitle}>vibe</Text>
-              <Text style={styles.brandSubtitle}>Version 1.0.0</Text>
+              <Text
+                style={[
+                  styles.brandTitle,
+                  { color: isChristmas ? colors.peach : colors.mauve },
+                ]}
+              >
+                vibe
+              </Text>
+              <Text style={[styles.brandSubtitle, { color: colors.textSecondary }]}>
+                Version 1.0.0
+              </Text>
             </View>
           </View>
-          <Text style={styles.brandPhilosophy}>
+          <Text style={[styles.brandPhilosophy, { color: colors.textSecondary }]}>
             Built strictly by the people, for the people. Zero ads, optional Cloud Save, zero telemetry, and 100% offline-first.
           </Text>
         </View>
 
         {/* CREATOR & CREDITS CARD */}
-        <View style={[styles.settingCard, styles.creditCard]}>
+        <View
+          style={[
+            styles.settingCard,
+            styles.creditCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <View style={styles.creditHeaderRow}>
-            <View style={styles.heartBadge}>
-              <Heart size={16} color={Colors.red} fill={Colors.red} />
+            <View
+              style={[
+                styles.heartBadge,
+                {
+                  backgroundColor: isChristmas
+                    ? 'rgba(224, 90, 90, 0.18)'
+                    : 'rgba(243, 139, 168, 0.2)',
+                },
+              ]}
+            >
+              <Heart size={16} color={colors.red} fill={colors.red} />
             </View>
-            <Text style={styles.creditHeading}>Creator Credits</Text>
+            <Text
+              style={[
+                styles.creditHeading,
+                { color: isChristmas ? colors.peach : colors.mauve },
+              ]}
+            >
+              Creator Credits
+            </Text>
           </View>
-          <Text style={styles.creditText}>
-            Made with ❤️ by <Text style={styles.creditAuthor}>Aradhy</Text>
+          <Text style={[styles.creditText, { color: colors.textPrimary }]}>
+            Made with ❤️ by <Text style={[styles.creditAuthor, { color: colors.peach }]}>Aradhy</Text>
           </Text>
-          <Text style={styles.creditTagline}>
+          <Text style={[styles.creditTagline, { color: colors.textMuted }]}>
             vibe • Pure listening without compromise, telemetry, or accounts.
           </Text>
         </View>
@@ -718,17 +850,39 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         }}
       />
 
-      {/* Stylized Catppuccin Confirmation Dialog Modal */}
+      {/* Stylized Theme-Aware Confirmation Dialog Modal */}
       {confirmDialog && (
         <Modal transparent animationType="fade" visible={!!confirmDialog} onRequestClose={() => setConfirmDialog(null)}>
           <View style={styles.modalOverlay}>
-            <View style={styles.modalCard}>
+            <View
+              style={[
+                styles.modalCard,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
               <View style={styles.modalIconRow}>
-                <View style={[styles.modalIconWrap, confirmDialog.isDestructive ? styles.iconWrapRed : styles.iconWrapPeach]}>
+                <View
+                  style={[
+                    styles.modalIconWrap,
+                    confirmDialog.isDestructive
+                      ? {
+                          backgroundColor: isChristmas
+                            ? 'rgba(224, 90, 90, 0.16)'
+                            : 'rgba(243, 139, 168, 0.15)',
+                          borderColor: colors.red,
+                        }
+                      : {
+                          backgroundColor: isChristmas
+                            ? 'rgba(230, 192, 123, 0.16)'
+                            : 'rgba(250, 179, 135, 0.15)',
+                          borderColor: colors.peach,
+                        },
+                  ]}
+                >
                   {confirmDialog.isDestructive ? (
-                    <AlertTriangle size={24} color={Colors.red} />
+                    <AlertTriangle size={24} color={colors.red} />
                   ) : (
-                    <RotateCcw size={24} color={Colors.peach} />
+                    <RotateCcw size={24} color={colors.peach} />
                   )}
                 </View>
                 <TouchableOpacity
@@ -736,31 +890,44 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                   style={styles.modalCloseBtn}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <X size={18} color={Colors.textMuted} />
+                  <X size={18} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
 
-              <Text style={styles.modalTitle}>{confirmDialog.title}</Text>
-              <Text style={styles.modalDesc}>{confirmDialog.desc}</Text>
+              <Text style={[styles.modalTitle, { color: colors.textPrimary }]}>
+                {confirmDialog.title}
+              </Text>
+              <Text style={[styles.modalDesc, { color: colors.textSecondary }]}>
+                {confirmDialog.desc}
+              </Text>
 
               <View style={styles.modalBtnRow}>
                 <TouchableOpacity
                   onPress={() => setConfirmDialog(null)}
-                  style={styles.modalCancelBtn}
+                  style={[
+                    styles.modalCancelBtn,
+                    { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                  ]}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.modalCancelText}>Cancel</Text>
+                  <Text style={[styles.modalCancelText, { color: colors.textPrimary }]}>
+                    Cancel
+                  </Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={handleExecuteConfirm}
                   style={[
                     styles.modalConfirmBtn,
-                    confirmDialog.isDestructive ? styles.confirmBtnRed : styles.confirmBtnPeach,
+                    confirmDialog.isDestructive
+                      ? { backgroundColor: colors.red, borderColor: colors.red }
+                      : { backgroundColor: colors.peach, borderColor: colors.peach },
                   ]}
                   activeOpacity={0.8}
                 >
-                  <Text style={styles.modalConfirmText}>{confirmDialog.confirmLabel}</Text>
+                  <Text style={[styles.modalConfirmText, { color: colors.canvas }]}>
+                    {confirmDialog.confirmLabel}
+                  </Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1077,5 +1244,18 @@ const styles = StyleSheet.create({
     color: Colors.canvas,
     fontWeight: '700',
     fontSize: 14,
+  },
+  browserLinkWrap: {
+    marginTop: 12,
+    alignItems: 'center',
+    paddingVertical: 4,
+  },
+  browserLinkHint: {
+    fontSize: 11.5,
+    textAlign: 'center',
+  },
+  browserLinkUrl: {
+    fontWeight: '700',
+    textDecorationLine: 'underline',
   },
 });

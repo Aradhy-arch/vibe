@@ -9,6 +9,7 @@ import {
   View,
 } from 'react-native';
 import { Cloud, GitMerge, X } from 'lucide-react-native';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { CloudBackupSnapshot } from '../services/cloudSyncService';
 import { Colors, Typography } from '../theme/catppuccin';
 
@@ -29,6 +30,9 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
   onUseCloudOnly,
   onCancel,
 }) => {
+  const { colors, isChristmas } = useAppTheme();
+  const accentCol = isChristmas ? '#E6C07B' : colors.mauve;
+  const accentBg = isChristmas ? 'rgba(230, 192, 123, 0.16)' : colors.mauveGlow;
   const [step, setStep] = useState<'choice' | 'name_picker' | 'confirm_replace'>('choice');
   const [selectedName, setSelectedName] = useState<string>('');
   const [isWorking, setIsWorking] = useState<boolean>(false);
@@ -85,23 +89,23 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
       <TouchableWithoutFeedback onPress={() => !isWorking && onCancel()}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
-            <View style={styles.card}>
+            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={styles.header}>
                 <View style={styles.titleRow}>
-                  <Cloud size={18} color={Colors.mauve} />
-                  <Text style={styles.title}>Account Data Found</Text>
+                  <Cloud size={18} color={accentCol} />
+                  <Text style={[styles.title, { color: colors.textPrimary }]}>Account Data Found</Text>
                 </View>
                 <TouchableOpacity
                   onPress={() => !isWorking && onCancel()}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <X size={20} color={Colors.textMuted} />
+                  <X size={20} color={colors.textMuted} />
                 </TouchableOpacity>
               </View>
 
               {step === 'choice' && (
                 <>
-                  <Text style={styles.body}>
+                  <Text style={[styles.body, { color: colors.textSecondary }]}>
                     Both this device ({localSnapshot.playlists.length} playlists,{' '}
                     {localSnapshot.liked_tracks.length} likes) and your cloud backup (
                     {cloudSnapshot.playlists.length} playlists,{' '}
@@ -110,34 +114,39 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
 
                   <TouchableOpacity
                     onPress={handleMergePress}
-                    style={styles.primaryBtn}
+                    style={[styles.primaryBtn, { backgroundColor: accentCol }]}
                     disabled={isWorking}
                     activeOpacity={0.85}
                   >
                     {isWorking ? (
-                      <ActivityIndicator size="small" color={Colors.canvas} />
+                      <ActivityIndicator size="small" color={colors.canvas} />
                     ) : (
                       <>
-                        <GitMerge size={16} color={Colors.canvas} />
-                        <Text style={styles.primaryBtnText}>Merge Profiles</Text>
+                        <GitMerge size={16} color={colors.canvas} />
+                        <Text style={[styles.primaryBtnText, { color: colors.canvas }]}>Merge Profiles</Text>
                       </>
                     )}
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={() => setStep('confirm_replace')}
-                    style={styles.secondaryBtn}
+                    style={[
+                      styles.secondaryBtn,
+                      { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                    ]}
                     disabled={isWorking}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.secondaryBtnText}>Use Cloud Only</Text>
+                    <Text style={[styles.secondaryBtnText, { color: colors.textPrimary }]}>
+                      Use Cloud Only
+                    </Text>
                   </TouchableOpacity>
                 </>
               )}
 
               {step === 'name_picker' && (
                 <>
-                  <Text style={styles.body}>
+                  <Text style={[styles.body, { color: colors.textSecondary }]}>
                     Which display name would you like to keep after merging?
                   </Text>
 
@@ -148,13 +157,18 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
                         <TouchableOpacity
                           key={candidate}
                           onPress={() => setSelectedName(candidate)}
-                          style={[styles.namePill, active && styles.namePillActive]}
+                          style={[
+                            styles.namePill,
+                            { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                            active && { borderColor: accentCol, backgroundColor: accentBg },
+                          ]}
                           activeOpacity={0.8}
                         >
                           <Text
                             style={[
                               styles.namePillText,
-                              active && styles.namePillTextActive,
+                              { color: colors.textSecondary },
+                              active && { color: accentCol, fontWeight: '700' },
                             ]}
                             numberOfLines={1}
                           >
@@ -167,14 +181,14 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
 
                   <TouchableOpacity
                     onPress={handleMergePress}
-                    style={styles.primaryBtn}
+                    style={[styles.primaryBtn, { backgroundColor: accentCol }]}
                     disabled={isWorking}
                     activeOpacity={0.85}
                   >
                     {isWorking ? (
-                      <ActivityIndicator size="small" color={Colors.canvas} />
+                      <ActivityIndicator size="small" color={colors.canvas} />
                     ) : (
-                      <Text style={styles.primaryBtnText}>Merge & Save</Text>
+                      <Text style={[styles.primaryBtnText, { color: colors.canvas }]}>Merge & Save</Text>
                     )}
                   </TouchableOpacity>
                 </>
@@ -182,31 +196,36 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
 
               {step === 'confirm_replace' && (
                 <>
-                  <Text style={styles.body}>
+                  <Text style={[styles.body, { color: colors.textSecondary }]}>
                     This will replace your local playlists, likes, and taste profile with your
                     cloud backup. Offline downloaded audio files stay intact.
                   </Text>
 
                   <TouchableOpacity
                     onPress={handleUseCloudConfirm}
-                    style={styles.dangerBtn}
+                    style={[styles.dangerBtn, { backgroundColor: colors.red }]}
                     disabled={isWorking}
                     activeOpacity={0.85}
                   >
                     {isWorking ? (
-                      <ActivityIndicator size="small" color={Colors.canvas} />
+                      <ActivityIndicator size="small" color={colors.canvas} />
                     ) : (
-                      <Text style={styles.dangerBtnText}>Replace Local with Cloud</Text>
+                      <Text style={[styles.dangerBtnText, { color: colors.canvas }]}>
+                        Replace Local with Cloud
+                      </Text>
                     )}
                   </TouchableOpacity>
 
                   <TouchableOpacity
                     onPress={() => setStep('choice')}
-                    style={styles.secondaryBtn}
+                    style={[
+                      styles.secondaryBtn,
+                      { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                    ]}
                     disabled={isWorking}
                     activeOpacity={0.8}
                   >
-                    <Text style={styles.secondaryBtnText}>Back</Text>
+                    <Text style={[styles.secondaryBtnText, { color: colors.textPrimary }]}>Back</Text>
                   </TouchableOpacity>
                 </>
               )}

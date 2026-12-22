@@ -161,7 +161,7 @@ export const SearchScreen: React.FC = () => {
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={styles.sectionTitle}>Explore Vibes</Text>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Explore Vibes</Text>
           <View style={styles.genreGrid}>
             {VIBE_GENRES.map((item) => (
               <TouchableOpacity
@@ -191,13 +191,15 @@ export const SearchScreen: React.FC = () => {
         </ScrollView>
       ) : isSearching ? (
         <View style={styles.centerBox}>
-          <ActivityIndicator size="large" color={Colors.mauve} />
-          <Text style={styles.centerText}>Searching tracks...</Text>
+          <ActivityIndicator size="large" color={colors.mauve} />
+          <Text style={[styles.centerText, { color: colors.textSecondary }]}>Searching tracks...</Text>
         </View>
       ) : searchResults.length === 0 ? (
         <View style={styles.centerBox}>
-          <Text style={styles.emptyTitle}>No matching songs found</Text>
-          <Text style={styles.centerText}>Try a different song title or artist name.</Text>
+          <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>No matching songs found</Text>
+          <Text style={[styles.centerText, { color: colors.textSecondary }]}>
+            Try a different song title or artist name.
+          </Text>
         </View>
       ) : (
         <FlatList
@@ -212,7 +214,13 @@ export const SearchScreen: React.FC = () => {
           renderItem={({ item }) => {
             const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
             return (
-              <View style={[styles.trackRow, isCurrent && styles.trackRowActive]}>
+              <View
+                style={[
+                  styles.trackRow,
+                  { backgroundColor: colors.canvasAlt, borderColor: colors.borderSubtle },
+                  isCurrent && { borderColor: colors.borderAccent, backgroundColor: colors.mauveGlow },
+                ]}
+              >
                 <TouchableOpacity
                   onPress={() => handleTrackTap(item)}
                   style={styles.trackMain}
@@ -221,12 +229,19 @@ export const SearchScreen: React.FC = () => {
                   <SongArtwork uri={item.artworkUrl} size={50} borderRadius={8} />
                   <View style={styles.trackMeta}>
                     <Text
-                      style={[styles.trackTitle, isCurrent && { color: Colors.mauve }]}
+                      style={[
+                        styles.trackTitle,
+                        { color: colors.textPrimary },
+                        isCurrent && { color: colors.peach },
+                      ]}
                       numberOfLines={1}
                     >
                       {item.title}
                     </Text>
-                    <Text style={styles.trackArtist} numberOfLines={1}>
+                    <Text
+                      style={[styles.trackArtist, { color: colors.textSecondary }]}
+                      numberOfLines={1}
+                    >
                       {item.artist} • {formatDuration(item.durationSec)}
                     </Text>
                   </View>
@@ -242,7 +257,7 @@ export const SearchScreen: React.FC = () => {
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityLabel="Add to playlist"
                   >
-                    <ListPlus size={19} color={Colors.mauve} />
+                    <ListPlus size={19} color={colors.peach} />
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -255,7 +270,7 @@ export const SearchScreen: React.FC = () => {
                     hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                     accessibilityLabel="Add to queue"
                   >
-                    <Plus size={19} color={Colors.textSecondary} />
+                    <Plus size={19} color={colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
               </View>

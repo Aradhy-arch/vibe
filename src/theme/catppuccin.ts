@@ -50,22 +50,22 @@ export const ChristmasColors: ThemeColors = {
   borderSubtle: 'rgba(43, 70, 59, 0.72)',
   borderAccent: 'rgba(244, 209, 122, 0.32)',
 
-  // Warm Cranberry, Pine Green & Frost Gold Accents
-  mauve: '#E65A6C',
-  mauveGlow: 'rgba(230, 90, 108, 0.28)',
-  lavender: '#F4D17A',
-  pink: '#F28B99',
-  peach: '#F4D17A',
-  sapphire: '#88D4C3',
-  teal: '#5FD38D',
-  green: '#5FD38D',
-  yellow: '#F4D17A',
-  red: '#F06A7A',
+  // Warm Cranberry, Pine & Frost Gold Accents (zero neon green)
+  mauve: '#E05A5A',
+  mauveGlow: 'rgba(224, 90, 90, 0.24)',
+  lavender: '#E6C07B',
+  pink: '#E88585',
+  peach: '#E6C07B',
+  sapphire: '#7CB8A4',
+  teal: '#4A9E74',
+  green: '#4A9E74',
+  yellow: '#E6C07B',
+  red: '#E05A5A',
 
   // Frost-White High Contrast Typography
-  textPrimary: '#F2F7F4',
-  textSecondary: '#B5C8BE',
-  textMuted: '#728B7E',
+  textPrimary: '#F2EFE9',
+  textSecondary: '#A9B4AF',
+  textMuted: '#72827B',
 };
 
 export const Colors = NormalColors;
