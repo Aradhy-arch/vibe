@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Linking,
   Modal,
   ScrollView,
   StyleSheet,
@@ -627,22 +626,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               </Text>
             </TouchableOpacity>
           )}
-
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              Linking.openURL('https://try-vibe.pages.dev').catch(() => {});
-            }}
-            style={styles.browserLinkWrap}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.browserLinkHint, { color: colors.textSecondary }]}>
-              APK downloads (no update required):{' '}
-              <Text style={[styles.browserLinkUrl, { color: isChristmas ? colors.peach : colors.mauve }]}>
-                https://try-vibe.pages.dev
-              </Text>
-            </Text>
-          </TouchableOpacity>
         </View>
 
         {/* CLOUD SAVE SECTION */}
@@ -1244,18 +1227,5 @@ const styles = StyleSheet.create({
     color: Colors.canvas,
     fontWeight: '700',
     fontSize: 14,
-  },
-  browserLinkWrap: {
-    marginTop: 12,
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  browserLinkHint: {
-    fontSize: 11.5,
-    textAlign: 'center',
-  },
-  browserLinkUrl: {
-    fontWeight: '700',
-    textDecorationLine: 'underline',
   },
 });

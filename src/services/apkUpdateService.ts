@@ -109,12 +109,18 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
       tag_name?: string;
       body?: string;
       html_url?: string;
+      draft?: boolean;
+      prerelease?: boolean;
       assets?: Array<{
         name?: string;
         size?: number;
         browser_download_url?: string;
       }>;
     };
+
+    if (data.draft || data.prerelease) {
+      return null;
+    }
 
     const latestVersion = (data.tag_name || '').trim();
     if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) {
@@ -133,8 +139,13 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
           a.browser_download_url.toLowerCase().endsWith('.apk'))
     );
 
+    // Only prompt for an APK update when an actual .apk binary is attached to the release
+    if (!apkAsset?.browser_download_url) {
+      return null;
+    }
+
     const releaseUrl = data.html_url || GITHUB_RELEASES_PAGE_URL;
-    const apkUrl = apkAsset?.browser_download_url || DEFAULT_FALLBACK_APK_URL;
+    const apkUrl = apkAsset.browser_download_url || DEFAULT_FALLBACK_APK_URL;
     const changelogBullets = extractBullets(data.body || '');
 
     return {
@@ -143,8 +154,8 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
       changelogBullets,
       apkUrl,
       releaseUrl,
-      hasDirectApk: Boolean(apkAsset?.browser_download_url),
-      apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : undefined,
+      hasDirectApk: true,
+      apkSizeBytes: typeof apkAsset.size === 'number' ? apkAsset.size : undefined,
       forceUpdate: false,
     };
   } catch {
