@@ -15,14 +15,16 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Pause, Play, SkipForward } from 'lucide-react-native';
+import { Check, Pause, Play, SkipForward, Snowflake } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { Colors, Typography } from '../theme/catppuccin';
 import { SongArtwork } from './SongArtwork';
 
 export const MiniPlayerPill: React.FC = () => {
   const insets = useSafeAreaInsets();
+  const { colors, isChristmas } = useAppTheme();
   const {
     playbackState,
     togglePlayPause,
@@ -97,7 +99,15 @@ export const MiniPlayerPill: React.FC = () => {
         animatedStyle,
       ]}
     >
-      <View style={styles.bar}>
+      <View
+        style={[
+          styles.bar,
+          {
+            backgroundColor: colors.surface,
+            borderColor: isChristmas ? colors.borderAccent : colors.border,
+          },
+        ]}
+      >
         <GestureDetector gesture={panGesture}>
           <TouchableOpacity
             activeOpacity={0.92}
@@ -115,16 +125,19 @@ export const MiniPlayerPill: React.FC = () => {
 
             {/* Track Meta */}
             <View style={styles.infoWrapper}>
-              <Text style={styles.title} numberOfLines={1}>
+              <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
                 {currentTrack.title}
               </Text>
               <View style={styles.subRow}>
+                {isChristmas && (
+                  <Snowflake size={10} color={colors.peach} strokeWidth={2.2} />
+                )}
                 {downloaded && (
                   <View style={styles.offlineDotWrap}>
-                    <Check size={10} color={Colors.green} strokeWidth={3} />
+                    <Check size={10} color={colors.green} strokeWidth={3} />
                   </View>
                 )}
-                <Text style={styles.artist} numberOfLines={1}>
+                <Text style={[styles.artist, { color: colors.textSecondary }]} numberOfLines={1}>
                   {isTrackLoading ? 'Loading audio...' : currentTrack.artist}
                 </Text>
               </View>
@@ -136,16 +149,16 @@ export const MiniPlayerPill: React.FC = () => {
         <View style={styles.controls}>
           <TouchableOpacity
             onPress={handlePlayPause}
-            style={styles.playBtn}
+            style={[styles.playBtn, { backgroundColor: colors.mauve }]}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
           >
             {isTrackLoading ? (
-              <ActivityIndicator size="small" color={Colors.canvas} />
+              <ActivityIndicator size="small" color={colors.canvas} />
             ) : playbackState.isPlaying ? (
-              <Pause size={18} color={Colors.canvas} fill={Colors.canvas} />
+              <Pause size={18} color={colors.canvas} fill={colors.canvas} />
             ) : (
-              <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 1.5 }} />
+              <Play size={18} color={colors.canvas} fill={colors.canvas} style={{ marginLeft: 1.5 }} />
             )}
           </TouchableOpacity>
 
@@ -155,16 +168,19 @@ export const MiniPlayerPill: React.FC = () => {
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityLabel="Skip to next track"
           >
-            <SkipForward size={20} color={Colors.textPrimary} />
+            <SkipForward size={20} color={colors.textPrimary} />
           </TouchableOpacity>
         </View>
 
-        {/* Crisp Mauve Progress Bar Along Bottom Edge */}
+        {/* Crisp Accent Progress Bar Along Bottom Edge */}
         <View style={styles.progressBarTrack} pointerEvents="none">
           <View
             style={[
               styles.progressBarFill,
-              { width: `${Math.max(progressRatio * 100, 1)}%` },
+              {
+                width: `${Math.max(progressRatio * 100, 1)}%`,
+                backgroundColor: isChristmas ? colors.peach : colors.mauve,
+              },
             ]}
           />
         </View>

@@ -19,6 +19,7 @@ export interface DownloadedTrack {
   artworkUrl: string;
   localUri: string;
   localArtworkUri?: string;
+  localLyricsUri?: string;
   durationSec: number;
   downloadedAt: number;
 }
@@ -70,6 +71,7 @@ export interface AppSettings {
   seekStep: SeekStep;
   smartAudioMatch: boolean;
   loopEnabled: boolean;
+  christmasTheme: boolean;
 }
 
 export interface PlaybackState {

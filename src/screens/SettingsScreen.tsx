@@ -23,6 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Snowflake,
   Trash2,
   Volume2,
   X,
@@ -33,15 +34,18 @@ import { usePlayer } from '../context/PlayerContext';
 import { CloudConflictModal } from '../components/CloudConflictModal';
 import { VibeLogo } from '../components/VibeLogo';
 import { getAppProfile } from '../db/database';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { clearAllDismissed } from '../services/audioService';
 import {
   CloudBackupSnapshot,
+  ensureValidCloudSession,
   inspectCloudSignInConflict,
   mergeLocalAndCloudBackups,
   pushLocalBackupToCloud,
   replaceLocalWithCloudBackup,
   signInWithGoogleCustomTab,
   signOutFromCloud,
+  syncWithCloudSafely,
 } from '../services/cloudSyncService';
 import { supabase } from '../services/supabaseClient';
 import { Colors, Typography } from '../theme/catppuccin';
@@ -72,12 +76,14 @@ interface ConfirmDialogState {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists } = usePlayer();
+  const { colors, isChristmas } = useAppTheme();
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>('idle');
   const [updateMessage, setUpdateMessage] = useState<string>('');
   const [cloudUserId, setCloudUserId] = useState<string | null>(null);
   const [cloudEmail, setCloudEmail] = useState<string | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [isCloudBusy, setIsCloudBusy] = useState<boolean>(false);
   const [conflictData, setConflictData] = useState<{
     userId: string;
@@ -91,10 +97,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         const profile = await getAppProfile();
         setLastSyncedAt(profile.lastSyncedAt);
         if (supabase) {
-          const { data } = await supabase.auth.getSession();
-          const user = data?.session?.user;
-          setCloudUserId(user?.id || profile.googleUserId || null);
-          setCloudEmail(user?.email || null);
+          try {
+            const session = await ensureValidCloudSession();
+            setCloudUserId(session.userId);
+            setCloudEmail(session.email || null);
+            setCloudError(null);
+          } catch {
+            const { data } = await supabase.auth.getSession();
+            const user = data?.session?.user;
+            if (user?.id) {
+              setCloudUserId(user.id);
+              setCloudEmail(user.email || null);
+            } else {
+              setCloudUserId(profile.googleUserId || null);
+              if (profile.googleUserId) {
+                setCloudError('Session expired — tap Sign in with Google again or Sync Now');
+              }
+            }
+          }
         }
       } catch {}
     })();
@@ -103,6 +123,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const handleCloudSignIn = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setIsCloudBusy(true);
+    setCloudError(null);
     try {
       const { userId, email } = await signInWithGoogleCustomTab();
       const resolution = await inspectCloudSignInConflict(userId);
@@ -124,7 +145,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         setConflictData({ userId, local: resolution.local, cloud: resolution.cloud });
       }
     } catch (e: any) {
-      showToast(toFriendlyErrorMessage(e, 'Could not sign in'));
+      const msg = toFriendlyErrorMessage(e, 'Could not sign in');
+      setCloudError(msg);
+      showToast(msg);
     } finally {
       setIsCloudBusy(false);
     }
@@ -134,12 +157,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     if (!cloudUserId || isCloudBusy) return;
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setIsCloudBusy(true);
+    setCloudError(null);
     try {
-      const synced = await pushLocalBackupToCloud(cloudUserId);
-      setLastSyncedAt(synced);
+      const result = await syncWithCloudSafely();
+      await refreshPlaylists();
+      setCloudUserId(result.userId);
+      if (result.email !== undefined) setCloudEmail(result.email);
+      setLastSyncedAt(result.syncedAt);
       showToast('Cloud Save synced');
     } catch (e: any) {
-      showToast(toFriendlyErrorMessage(e, 'Sync failed'));
+      const msg = toFriendlyErrorMessage(e, 'Cloud sync failed');
+      setCloudError(msg);
+      showToast(msg);
     } finally {
       setIsCloudBusy(false);
     }
@@ -223,8 +252,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   };
 
   const handleSmartAudioMatchToggle = async (val: boolean) => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     await updateSettings('smartAudioMatch', val);
+  };
+
+  const handleChristmasThemeToggle = async (val: boolean) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    await updateSettings('christmasTheme', val);
+    showToast(val ? 'Christmas Theme enabled' : 'Standard Theme restored');
   };
 
   const handleSeekStepSelect = async (step: SeekStep) => {
@@ -271,17 +306,25 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const seekOptions: SeekStep[] = [5, 10, 15];
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       {/* Top Bar */}
-      <View style={[styles.topBar, { paddingTop: Math.max(insets.top, 12) + 6 }]}>
+      <View
+        style={[
+          styles.topBar,
+          {
+            paddingTop: Math.max(insets.top, 12) + 6,
+            borderBottomColor: colors.borderSubtle,
+          },
+        ]}
+      >
         <TouchableOpacity
           onPress={onBack}
           style={styles.backBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
         >
-          <ArrowLeft size={22} color={Colors.textPrimary} />
+          <ArrowLeft size={22} color={colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={styles.topBarTitle}>Settings</Text>
+        <Text style={[styles.topBarTitle, { color: colors.textPrimary }]}>Settings</Text>
         <View style={{ width: 22 }} />
       </View>
 
@@ -292,34 +335,76 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* MUSIC & PLAYBACK SECTION */}
+        {/* APPEARANCE SECTION */}
         <View style={styles.sectionHeaderRow}>
-          <Volume2 size={18} color={Colors.mauve} />
-          <Text style={styles.sectionTitle}>Music & Playback</Text>
+          <Snowflake size={18} color={isChristmas ? colors.green : colors.mauve} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Appearance</Text>
+        </View>
+
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <View style={styles.settingMainRow}>
+            <View style={styles.settingTextGroup}>
+              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+                Christmas Theme
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
+                Winter-night pine & cranberry palette with gentle snowfall animation.
+              </Text>
+            </View>
+            <Switch
+              value={settings.christmasTheme}
+              onValueChange={handleChristmasThemeToggle}
+              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+              thumbColor={settings.christmasTheme ? colors.peach : colors.textMuted}
+            />
+          </View>
+        </View>
+
+        {/* MUSIC & PLAYBACK SECTION */}
+        <View style={[styles.sectionHeaderRow, { marginTop: 10 }]}>
+          <Volume2 size={18} color={colors.mauve} />
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Music & Playback</Text>
         </View>
 
         {/* 1. Keep Playing When Closed Toggle */}
-        <View style={styles.settingCard}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <View style={styles.settingMainRow}>
             <View style={styles.settingTextGroup}>
-              <Text style={styles.settingLabel}>Keep Playing When Closed</Text>
-              <Text style={styles.settingDesc}>
+              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+                Keep Playing When Closed
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
                 Keeps audio playing seamlessly via the background MediaSession service even when vibe is closed from Recent Apps.
               </Text>
             </View>
             <Switch
               value={settings.keepPlayingOnClose}
               onValueChange={handleKeepPlayingToggle}
-              trackColor={{ false: Colors.surfacePill, true: Colors.mauve }}
-              thumbColor={settings.keepPlayingOnClose ? Colors.canvas : Colors.textMuted}
+              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+              thumbColor={settings.keepPlayingOnClose ? colors.canvas : colors.textMuted}
             />
           </View>
         </View>
 
         {/* 2. Seek Step Selector */}
-        <View style={styles.settingCard}>
-          <Text style={styles.settingLabel}>Seek Step</Text>
-          <Text style={styles.settingDesc}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>Seek Step</Text>
+          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
             Sets the jump duration for the quick-seek forward/backward pills in Now Playing.
           </Text>
           <View style={styles.pillSelectorRow}>
@@ -331,19 +416,24 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                   onPress={() => handleSeekStepSelect(opt)}
                   style={[
                     styles.selectorPill,
-                    isSelected && styles.selectorPillActive,
+                    { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                    isSelected && {
+                      borderColor: colors.mauve,
+                      backgroundColor: colors.mauveGlow,
+                    },
                   ]}
                   activeOpacity={0.8}
                 >
                   <Text
                     style={[
                       styles.selectorPillText,
-                      isSelected && styles.selectorPillTextActive,
+                      { color: colors.textSecondary },
+                      isSelected && { color: colors.mauve, fontWeight: '700' },
                     ]}
                   >
                     ±{opt}s
                   </Text>
-                  {isSelected && <Check size={14} color={Colors.mauve} style={{ marginLeft: 4 }} />}
+                  {isSelected && <Check size={14} color={colors.mauve} style={{ marginLeft: 4 }} />}
                 </TouchableOpacity>
               );
             })}
@@ -351,19 +441,26 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         </View>
 
         {/* 3. Smart Audio Match */}
-        <View style={styles.settingCard}>
+        <View
+          style={[
+            styles.settingCard,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <View style={styles.settingMainRow}>
             <View style={styles.settingTextGroup}>
-              <Text style={styles.settingLabel}>Smart Audio Match</Text>
-              <Text style={styles.settingDesc}>
+              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
+                Smart Audio Match
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
                 Prioritizes pure official song audio tracks and studio recordings over music videos and live covers.
               </Text>
             </View>
             <Switch
               value={settings.smartAudioMatch}
               onValueChange={handleSmartAudioMatchToggle}
-              trackColor={{ false: Colors.surfacePill, true: Colors.mauve }}
-              thumbColor={settings.smartAudioMatch ? Colors.canvas : Colors.textMuted}
+              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+              thumbColor={settings.smartAudioMatch ? colors.canvas : colors.textMuted}
             />
           </View>
         </View>
@@ -494,10 +591,15 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 ? `${cloudEmail ? `${cloudEmail} • ` : ''}${
                     lastSyncedAt
                       ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
-                      : 'Ready to sync'
+                      : 'Ready to sync (auto-syncs every 2 days)'
                   }`
                 : 'Optional backup for playlists, likes & taste profile. Audio files stay local.'}
             </Text>
+            {cloudError && (
+              <Text style={[styles.settingDesc, { color: colors.red, marginTop: 6 }]}>
+                {cloudError}
+              </Text>
+            )}
           </View>
 
           {cloudUserId ? (
@@ -555,7 +657,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
         <View style={styles.settingCard}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <VibeLogo size={28} />
+            <VibeLogo size={28} santaHat={isChristmas} />
             <View>
               <Text style={styles.brandTitle}>vibe</Text>
               <Text style={styles.brandSubtitle}>Version 1.0.0</Text>

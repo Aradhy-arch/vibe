@@ -2,7 +2,12 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 import Constants from 'expo-constants';
 import { getDatabase } from '../db/database';
 
-const extra = (Constants.expoConfig?.extra || {}) as Record<string, unknown>;
+const extra = (
+  Constants.expoConfig?.extra ||
+  (Constants as unknown as { manifest2?: { extra?: { expoClient?: { extra?: Record<string, unknown> } } } })
+    .manifest2?.extra?.expoClient?.extra ||
+  {}
+) as Record<string, unknown>;
 const SUPABASE_URL =
   process.env.EXPO_PUBLIC_SUPABASE_URL ||
   (typeof extra.supabaseUrl === 'string' ? extra.supabaseUrl : '');

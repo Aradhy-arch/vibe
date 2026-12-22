@@ -6,7 +6,9 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Binder
 import android.os.IBinder
+import android.os.PowerManager
 import android.util.Log
+import android.util.LruCache
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,6 +24,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.extractor.DefaultExtractorsFactory
 import androidx.media3.session.DefaultMediaNotificationProvider
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
@@ -36,6 +39,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -61,6 +65,10 @@ class VibePlaybackService : MediaSessionService() {
     private var progressTickerJob: Job? = null
     private var loadTrackJob: Job? = null
     private var preloadNextJob: Job? = null
+    private var loadingTrackVideoId: String? = null
+    private var preloadingNextVideoId: String? = null
+    private var cpuWakeLock: PowerManager.WakeLock? = null
+    private val artworkBytesCache = LruCache<String, ByteArray>(24)
 
     private val queue = mutableListOf<TrackData>()
     private var currentIndex = 0
@@ -122,10 +130,12 @@ class VibePlaybackService : MediaSessionService() {
 
         val okHttpDataSourceFactory = OkHttpDataSource.Factory(streamOkHttpClient)
         val dataSourceFactory = DefaultDataSource.Factory(this, okHttpDataSourceFactory)
-        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val extractorsFactory = DefaultExtractorsFactory()
+            .setConstantBitrateSeekingEnabled(true)
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory, extractorsFactory)
 
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(15_000, 50_000, 1_500, 3_000)
+            .setBufferDurationsMs(15_000, 50_000, 1_500, 2_500)
             .build()
 
         val audioAttributes = AudioAttributes.Builder()
@@ -141,14 +151,19 @@ class VibePlaybackService : MediaSessionService() {
             .setHandleAudioBecomingNoisy(true)
             .build()
 
+        // Keep software AudioTrack path so DSP audio offload never stalls or drops background/local playback
         val offloadPreferences = TrackSelectionParameters.AudioOffloadPreferences.Builder()
-            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED)
-            .setIsGaplessSupportRequired(true)
+            .setAudioOffloadMode(TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED)
             .build()
         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
             .buildUpon()
             .setAudioOffloadPreferences(offloadPreferences)
             .build()
+
+        val powerManager = getSystemService(Context.POWER_SERVICE) as? PowerManager
+        cpuWakeLock = powerManager?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "Vibe::PlaybackWakeLock")?.apply {
+            setReferenceCounted(false)
+        }
 
         // ForwardingPlayer routes lock screen Play (when idle/resumed) & Next/Prev to VibePlaybackService
         val sessionPlayer = object : ForwardingPlayer(exoPlayer) {
@@ -318,11 +333,24 @@ class VibePlaybackService : MediaSessionService() {
             override fun onPlaybackStateChanged(playbackState: Int) {
                 when (playbackState) {
                     Player.STATE_READY -> {
-                        preloadNextMediaItem()
+                        val p = player
+                        val nextIdx = currentIndex + 1
+                        val nextId = if (nextIdx in queue.indices) queue[nextIdx].videoId else null
+                        val curMediaIdx = p?.currentMediaItemIndex ?: -1
+                        val alreadyQueuedNext =
+                            p != null &&
+                            curMediaIdx >= 0 &&
+                            curMediaIdx + 1 < p.mediaItemCount &&
+                            nextId != null &&
+                            p.getMediaItemAt(curMediaIdx + 1).mediaId == nextId
+                        if (nextId != null && !alreadyQueuedNext && preloadingNextVideoId != nextId) {
+                            preloadNextMediaItem()
+                        }
                         emitState()
                     }
                     Player.STATE_ENDED -> {
                         stopProgressTicker()
+                        releaseCpuWakeLock()
                         val finishedTrack = currentTrack()
                         if (finishedTrack != null) {
                             listener?.onTrackEnded(finishedTrack.videoId)
@@ -345,8 +373,10 @@ class VibePlaybackService : MediaSessionService() {
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    acquireCpuWakeLock()
                     startProgressTicker()
                 } else {
+                    releaseCpuWakeLock()
                     stopProgressTicker()
                 }
                 emitState()
@@ -362,6 +392,7 @@ class VibePlaybackService : MediaSessionService() {
 
             override fun onPlayerError(error: PlaybackException) {
                 stopProgressTicker()
+                releaseCpuWakeLock()
                 val msg = error.message ?: "Playback error: ${error.errorCodeName}"
                 Log.e(TAG, "ExoPlayer error: $msg", error)
                 listener?.onError(msg)
@@ -370,6 +401,44 @@ class VibePlaybackService : MediaSessionService() {
         })
 
         player = exoPlayer
+    }
+
+    private fun acquireCpuWakeLock() {
+        try {
+            val wl = cpuWakeLock ?: return
+            if (!wl.isHeld) {
+                wl.acquire(4 * 60 * 60 * 1000L)
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "acquireCpuWakeLock warning", t)
+        }
+    }
+
+    private fun releaseCpuWakeLock() {
+        try {
+            val wl = cpuWakeLock ?: return
+            if (wl.isHeld) {
+                wl.release()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "releaseCpuWakeLock warning", t)
+        }
+    }
+
+    private fun isLocalPathOrUri(uriString: String?): Boolean {
+        if (uriString.isNullOrBlank()) return false
+        val trimmed = uriString.trim()
+        return trimmed.startsWith("file://", ignoreCase = true) || trimmed.startsWith("/")
+    }
+
+    private fun resolveVerifiedLocalAudioUri(uriString: String?): Uri? {
+        if (!isLocalPathOrUri(uriString)) return null
+        val rawPath = uriString!!.trim().removePrefix("file://").removePrefix("FILE://")
+        val file = File(rawPath)
+        if (!file.exists() || !file.isFile || !file.canRead() || file.length() < 16_384L) {
+            return null
+        }
+        return Uri.fromFile(file)
     }
 
     private fun startProgressTicker() {
@@ -457,19 +526,25 @@ class VibePlaybackService : MediaSessionService() {
      */
     private fun fetchArtworkBytes(url: String?): ByteArray? {
         if (url.isNullOrBlank()) return null
+        val key = url.trim()
+        artworkBytesCache.get(key)?.let { return it }
         return try {
-            if (url.startsWith("file://") || url.startsWith("/")) {
-                val path = url.removePrefix("file://")
+            val bytes = if (key.startsWith("file://") || key.startsWith("/")) {
+                val path = key.removePrefix("file://")
                 val f = File(path)
-                if (f.exists()) f.readBytes() else null
-            } else if (url.startsWith("http://") || url.startsWith("https://")) {
-                val req = Request.Builder().url(url).header("User-Agent", "Mozilla/5.0").build()
+                if (f.exists() && f.canRead() && f.length() > 0L) f.readBytes() else null
+            } else if (key.startsWith("http://") || key.startsWith("https://")) {
+                val req = Request.Builder().url(key).header("User-Agent", "Mozilla/5.0").build()
                 artworkOkHttpClient.newCall(req).execute().use { res ->
                     if (res.isSuccessful) res.body?.bytes() else null
                 }
             } else {
                 null
             }
+            if (bytes != null && bytes.isNotEmpty()) {
+                artworkBytesCache.put(key, bytes)
+            }
+            bytes
         } catch (_: Exception) {
             null
         }
@@ -546,40 +621,73 @@ class VibePlaybackService : MediaSessionService() {
             p.removeMediaItems(curMediaIdx + 1, p.mediaItemCount)
         }
 
+        if (preloadNextJob?.isActive == true && preloadingNextVideoId == nextTrack.videoId) {
+            return
+        }
+
         preloadNextJob?.cancel()
+        preloadingNextVideoId = nextTrack.videoId
         preloadNextJob = serviceScope.launch {
-            val streamDeferred = async(Dispatchers.IO) {
-                var resolved = nextTrack.streamUrl
-                if (resolved.isNullOrBlank() || resolved.contains("localhost") || resolved.contains("127.0.0.1")) {
-                    val fallbackQuery = "${nextTrack.artist} - ${nextTrack.title}"
-                    resolved = NewPipeService.resolveAudioStream(nextTrack.videoId, fallbackQuery)
-                    nextTrack.streamUrl = resolved
+            try {
+                val rawUrl = nextTrack.streamUrl
+                val localUri = if (isLocalPathOrUri(rawUrl)) {
+                    resolveVerifiedLocalAudioUri(rawUrl)
+                } else {
+                    null
                 }
-                resolved
+
+                if (isLocalPathOrUri(rawUrl) && localUri == null) {
+                    Log.w(TAG, "Skipping corrupt/missing local preload for ${nextTrack.title}")
+                    return@launch
+                }
+
+                val mediaUri: Uri = if (localUri != null) {
+                    localUri
+                } else {
+                    val resolved = withContext(Dispatchers.IO) {
+                        var url = rawUrl
+                        if (url.isNullOrBlank() || url.contains("localhost") || url.contains("127.0.0.1")) {
+                            val fallbackQuery = "${nextTrack.artist} - ${nextTrack.title}"
+                            url = NewPipeService.resolveAudioStream(nextTrack.videoId, fallbackQuery)
+                            nextTrack.streamUrl = url
+                        }
+                        url
+                    }
+                    if (resolved.isNullOrBlank()) return@launch
+                    Uri.parse(resolved)
+                }
+
+                val artworkBytes = if (isLocalPathOrUri(nextTrack.artworkUrl)) {
+                    withContext(Dispatchers.IO) { fetchArtworkBytes(nextTrack.artworkUrl) }
+                } else {
+                    withTimeoutOrNull(900L) {
+                        withContext(Dispatchers.IO) { fetchArtworkBytes(nextTrack.artworkUrl) }
+                    }
+                }
+
+                val activePlayer = player ?: return@launch
+                if (currentIndex + 1 != nextIndex) return@launch
+                val activeCurIdx = activePlayer.currentMediaItemIndex
+                if (activeCurIdx >= 0 && activeCurIdx + 1 < activePlayer.mediaItemCount) {
+                    if (activePlayer.getMediaItemAt(activeCurIdx + 1).mediaId == nextTrack.videoId) {
+                        return@launch
+                    }
+                    activePlayer.removeMediaItems(activeCurIdx + 1, activePlayer.mediaItemCount)
+                }
+
+                val metadata = buildMediaMetadata(nextTrack, isRecommendationBadge = false, artworkBytes = artworkBytes)
+                val nextMediaItem = MediaItem.Builder()
+                    .setUri(mediaUri)
+                    .setMediaId(nextTrack.videoId)
+                    .setMediaMetadata(metadata)
+                    .build()
+
+                activePlayer.addMediaItem(nextMediaItem)
+            } finally {
+                if (preloadingNextVideoId == nextTrack.videoId) {
+                    preloadingNextVideoId = null
+                }
             }
-            val artworkDeferred = async(Dispatchers.IO) {
-                fetchArtworkBytes(nextTrack.artworkUrl)
-            }
-
-            val streamUrl = streamDeferred.await()
-            val artworkBytes = artworkDeferred.await()
-            if (streamUrl.isNullOrBlank()) return@launch
-
-            val activePlayer = player ?: return@launch
-            if (currentIndex + 1 != nextIndex) return@launch
-            val activeCurIdx = activePlayer.currentMediaItemIndex
-            if (activeCurIdx >= 0 && activeCurIdx + 1 < activePlayer.mediaItemCount) {
-                activePlayer.removeMediaItems(activeCurIdx + 1, activePlayer.mediaItemCount)
-            }
-
-            val metadata = buildMediaMetadata(nextTrack, isRecommendationBadge = false, artworkBytes = artworkBytes)
-            val nextMediaItem = MediaItem.Builder()
-                .setUri(Uri.parse(streamUrl))
-                .setMediaId(nextTrack.videoId)
-                .setMediaMetadata(metadata)
-                .build()
-
-            activePlayer.addMediaItem(nextMediaItem)
         }
     }
 
@@ -588,49 +696,93 @@ class VibePlaybackService : MediaSessionService() {
 
         loadTrackJob?.cancel()
         preloadNextJob?.cancel()
+        preloadingNextVideoId = null
+        loadingTrackVideoId = track.videoId
+
         loadTrackJob = serviceScope.launch {
-            val streamDeferred = async(Dispatchers.IO) {
-                var resolved = track.streamUrl
-                if (resolved.isNullOrBlank() || resolved.contains("localhost") || resolved.contains("127.0.0.1")) {
-                    val fallbackQuery = "${track.artist} - ${track.title}"
-                    resolved = NewPipeService.resolveAudioStream(track.videoId, fallbackQuery)
-                    track.streamUrl = resolved
+            try {
+                val rawUrl = track.streamUrl
+                if (isLocalPathOrUri(rawUrl)) {
+                    val localUri = withContext(Dispatchers.IO) { resolveVerifiedLocalAudioUri(rawUrl) }
+                    if (localUri == null) {
+                        Log.e(TAG, "Local offline audio file missing or incomplete for ${track.title} ($rawUrl)")
+                        listener?.onError("Offline audio file is incomplete or missing for: ${track.title}")
+                        emitState()
+                        return@launch
+                    }
+
+                    // Local artwork reads are instant; never stall local audio playback on remote artwork
+                    val artworkBytes = if (isLocalPathOrUri(track.artworkUrl)) {
+                        withContext(Dispatchers.IO) { fetchArtworkBytes(track.artworkUrl) }
+                    } else {
+                        artworkBytesCache.get(track.artworkUrl.trim())
+                    }
+
+                    val metadata = buildMediaMetadata(track, isRecommendationBadge = false, artworkBytes = artworkBytes)
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(localUri)
+                        .setMediaId(track.videoId)
+                        .setMediaMetadata(metadata)
+                        .build()
+
+                    player?.setMediaItem(mediaItem)
+                    player?.prepare()
+                    player?.play()
+                    emitState()
+                    preloadNextMediaItem()
+                    return@launch
                 }
-                resolved
-            }
-            val artworkDeferred = async(Dispatchers.IO) {
-                fetchArtworkBytes(track.artworkUrl)
-            }
 
-            val streamUrl = streamDeferred.await()
-            val artworkBytes = artworkDeferred.await()
+                val streamDeferred = async(Dispatchers.IO) {
+                    var resolved = rawUrl
+                    if (resolved.isNullOrBlank() || resolved.contains("localhost") || resolved.contains("127.0.0.1")) {
+                        val fallbackQuery = "${track.artist} - ${track.title}"
+                        resolved = NewPipeService.resolveAudioStream(track.videoId, fallbackQuery)
+                        track.streamUrl = resolved
+                    }
+                    resolved
+                }
+                val artworkDeferred = async(Dispatchers.IO) {
+                    withTimeoutOrNull(1200L) { fetchArtworkBytes(track.artworkUrl) }
+                }
 
-            if (!streamUrl.isNullOrBlank()) {
-                val metadata = buildMediaMetadata(track, isRecommendationBadge = false, artworkBytes = artworkBytes)
-                val mediaItem = MediaItem.Builder()
-                    .setUri(Uri.parse(streamUrl))
-                    .setMediaId(track.videoId)
-                    .setMediaMetadata(metadata)
-                    .build()
+                val streamUrl = streamDeferred.await()
+                val artworkBytes = artworkDeferred.await()
 
-                player?.setMediaItem(mediaItem)
-                player?.prepare()
-                player?.play()
-                emitState()
+                if (!streamUrl.isNullOrBlank()) {
+                    val metadata = buildMediaMetadata(track, isRecommendationBadge = false, artworkBytes = artworkBytes)
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(Uri.parse(streamUrl))
+                        .setMediaId(track.videoId)
+                        .setMediaMetadata(metadata)
+                        .build()
 
-                preloadNextMediaItem()
-            } else {
-                Log.e(TAG, "Failed to resolve audio stream for ${track.title} (${track.videoId})")
-                listener?.onError("Failed to resolve audio stream for: ${track.title}")
-                emitState()
+                    player?.setMediaItem(mediaItem)
+                    player?.prepare()
+                    player?.play()
+                    emitState()
+
+                    preloadNextMediaItem()
+                } else {
+                    Log.e(TAG, "Failed to resolve audio stream for ${track.title} (${track.videoId})")
+                    listener?.onError("Failed to resolve audio stream for: ${track.title}")
+                    emitState()
+                }
+            } finally {
+                if (loadingTrackVideoId == track.videoId) {
+                    loadingTrackVideoId = null
+                }
             }
         }
     }
 
     fun play() {
         val cur = currentTrack()
+        if (cur != null && loadTrackJob?.isActive == true && loadingTrackVideoId == cur.videoId) {
+            return
+        }
         val currentItem = player?.currentMediaItem
-        if (cur != null && currentItem?.localConfiguration?.uri != null) {
+        if (cur != null && currentItem?.mediaId == cur.videoId && currentItem.localConfiguration?.uri != null) {
             player?.play()
             emitState()
             return
@@ -770,6 +922,7 @@ class VibePlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         stopProgressTicker()
+        releaseCpuWakeLock()
         loadTrackJob?.cancel()
         preloadNextJob?.cancel()
         serviceJob.cancel()

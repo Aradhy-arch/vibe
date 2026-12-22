@@ -1,8 +1,6 @@
 import * as AuthSession from 'expo-auth-session';
 import * as WebBrowser from 'expo-web-browser';
 import {
-  addTrackToPlaylist,
-  createPlaylist,
   getAppProfile,
   getDatabase,
   getPlaylists,
@@ -11,9 +9,12 @@ import {
 } from '../db/database';
 import { Track } from '../types';
 import { Colors } from '../theme/catppuccin';
-import { supabase } from './supabaseClient';
+import { isSupabaseConfigured, supabase } from './supabaseClient';
 
 WebBrowser.maybeCompleteAuthSession();
+
+export const AUTO_SYNC_INTERVAL_MS = 48 * 60 * 60 * 1000; // 2 days
+const LAST_SYNC_MS_SETTINGS_KEY = 'last_cloud_synced_at_ms';
 
 export interface BackupPlaylistItem {
   name: string;
@@ -59,6 +60,106 @@ export type SignInResolution =
   | { status: 'empty' };
 
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+let isSyncInFlight = false;
+
+function formatSupabaseError(err: unknown, context: string): Error {
+  if (err instanceof Error && err.message) {
+    return err;
+  }
+  if (err && typeof err === 'object') {
+    const obj = err as Record<string, unknown>;
+    const msg =
+      (typeof obj.message === 'string' && obj.message) ||
+      (typeof obj.error_description === 'string' && obj.error_description) ||
+      '';
+    const code = typeof obj.code === 'string' ? obj.code : '';
+    const hint = typeof obj.hint === 'string' ? obj.hint : '';
+    if (code === '42501' || msg.toLowerCase().includes('row-level security')) {
+      return new Error('Cloud permission denied — please sign in again');
+    }
+    if (msg) {
+      const suffix = [code, hint].filter(Boolean).join(' • ');
+      return new Error(suffix ? `${msg} (${suffix})` : msg);
+    }
+  }
+  return new Error(context);
+}
+
+export async function recordLastSyncedAt(iso: string): Promise<void> {
+  const parsedMs = Date.parse(iso);
+  const tsMs = Number.isFinite(parsedMs) ? parsedMs : Date.now();
+  try {
+    const db = await getDatabase();
+    await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+      LAST_SYNC_MS_SETTINGS_KEY,
+      String(tsMs),
+    ]);
+  } catch (e) {
+    console.warn('Failed to persist last_cloud_synced_at_ms', e);
+  }
+}
+
+export async function getLastSyncedAtMs(): Promise<number> {
+  try {
+    const db = await getDatabase();
+    const row = await db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM settings WHERE key = ?',
+      [LAST_SYNC_MS_SETTINGS_KEY]
+    );
+    if (row?.value) {
+      const parsed = Number(row.value);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        return parsed;
+      }
+    }
+    const profile = await getAppProfile();
+    if (profile.lastSyncedAt) {
+      const parsedIso = Date.parse(profile.lastSyncedAt);
+      if (Number.isFinite(parsedIso) && parsedIso > 0) {
+        return parsedIso;
+      }
+    }
+  } catch (e) {
+    console.warn('getLastSyncedAtMs warning', e);
+  }
+  return 0;
+}
+
+export async function ensureValidCloudSession(): Promise<{
+  userId: string;
+  email?: string | null;
+}> {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new Error('Cloud sync is not configured in this build');
+  }
+
+  const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+  if (sessionError) {
+    throw formatSupabaseError(sessionError, 'Could not verify cloud session');
+  }
+
+  let session = sessionData?.session ?? null;
+  const expiresAtMs = session?.expires_at ? session.expires_at * 1000 : 0;
+  const needsRefresh = !session || (expiresAtMs > 0 && expiresAtMs <= Date.now() + 90_000);
+
+  if (needsRefresh) {
+    const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession();
+    if (refreshed?.session) {
+      session = refreshed.session;
+    } else if (refreshError && !session) {
+      throw new Error('Cloud session expired — please sign in with Google again');
+    }
+  }
+
+  if (!session?.user?.id || !session.access_token) {
+    throw new Error('Cloud session expired — please sign in with Google again');
+  }
+
+  return {
+    userId: session.user.id,
+    email: session.user.email ?? null,
+  };
+}
 
 function parseParamsFromUrl(url: string): Record<string, string> {
   const params: Record<string, string> = {};
@@ -163,7 +264,11 @@ export async function signOutFromCloud(): Promise<void> {
   if (supabase) {
     await supabase.auth.signOut().catch(() => {});
   }
-  await updateAppProfile({ googleUserId: null });
+  try {
+    const db = await getDatabase();
+    await db.runAsync('DELETE FROM settings WHERE key = ?', [LAST_SYNC_MS_SETTINGS_KEY]);
+  } catch {}
+  await updateAppProfile({ googleUserId: null, lastSyncedAt: null });
 }
 
 export async function exportLocalBackupSnapshot(): Promise<CloudBackupSnapshot> {
@@ -258,13 +363,16 @@ export async function inspectCloudSignInConflict(userId: string): Promise<SignIn
     throw new Error('Cloud sync is not configured');
   }
 
+  const sessionInfo = await ensureValidCloudSession().catch(() => null);
+  const effectiveUserId = sessionInfo?.userId || userId;
+
   const [local, cloudRes] = await Promise.all([
     exportLocalBackupSnapshot(),
-    supabase.from('user_backups').select('*').eq('user_id', userId).maybeSingle(),
+    supabase.from('user_backups').select('*').eq('user_id', effectiveUserId).maybeSingle(),
   ]);
 
   if (cloudRes.error) {
-    throw cloudRes.error;
+    throw formatSupabaseError(cloudRes.error, 'Could not fetch cloud backup');
   }
 
   const cloud = cloudRes.data as CloudBackupSnapshot | null;
@@ -289,50 +397,87 @@ async function applySnapshotToLocalSqlite(
   syncedAtIso: string
 ): Promise<void> {
   const db = await getDatabase();
-  await db.execAsync(`
-    DELETE FROM playlist_tracks;
-    DELETE FROM playlists;
-    DELETE FROM liked_tracks;
-    DELETE FROM dismissed_tracks;
-    DELETE FROM preference_weights;
-  `);
+  await db.withTransactionAsync(async () => {
+    await db.execAsync(`
+      DELETE FROM playlist_tracks;
+      DELETE FROM playlists;
+      DELETE FROM liked_tracks;
+      DELETE FROM dismissed_tracks;
+      DELETE FROM preference_weights;
+    `);
 
-  for (const pl of snap.playlists || []) {
-    const created = await createPlaylist(pl.name || 'Playlist');
-    for (const track of pl.tracks || []) {
-      await addTrackToPlaylist(created.id, track);
+    for (const pl of snap.playlists || []) {
+      const playlistId =
+        'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+      const playlistName = (pl.name || 'Playlist').trim() || 'Playlist';
+      const createdAt = Number.isFinite(Number(pl.created_at)) ? Number(pl.created_at) : Date.now();
+
+      await db.runAsync('INSERT INTO playlists (id, name, created_at) VALUES (?, ?, ?)', [
+        playlistId,
+        playlistName,
+        createdAt,
+      ]);
+
+      let position = 0;
+      for (const track of pl.tracks || []) {
+        if (!track?.videoId) continue;
+        const ptId =
+          'pt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+        const safeDuration = Number.isFinite(Number(track.durationSec))
+          ? Math.max(0, Math.round(Number(track.durationSec)))
+          : 0;
+        const res = await db.runAsync(
+          `INSERT OR IGNORE INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            ptId,
+            playlistId,
+            String(track.videoId),
+            String(track.title || 'Unknown Track'),
+            String(track.artist || 'Unknown Artist'),
+            String(track.artworkUrl || ''),
+            safeDuration,
+            position,
+          ]
+        );
+        if ((res.changes ?? 0) > 0) {
+          position++;
+        }
+      }
     }
-  }
 
-  for (const liked of snap.liked_tracks || []) {
-    await db.runAsync(
-      `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        liked.videoId,
-        liked.title || 'Unknown Track',
-        liked.artist || 'Unknown Artist',
-        liked.artworkUrl || '',
-        liked.genre || '',
-        liked.durationSec || 0,
-        liked.liked_at || Date.now(),
-      ]
-    );
-  }
+    for (const liked of snap.liked_tracks || []) {
+      if (!liked?.videoId) continue;
+      await db.runAsync(
+        `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        [
+          liked.videoId,
+          liked.title || 'Unknown Track',
+          liked.artist || 'Unknown Artist',
+          liked.artworkUrl || '',
+          liked.genre || '',
+          liked.durationSec || 0,
+          liked.liked_at || Date.now(),
+        ]
+      );
+    }
 
-  for (const d of snap.dismissed_tracks || []) {
-    await db.runAsync(
-      'INSERT OR REPLACE INTO dismissed_tracks (video_id, dismissed_at) VALUES (?, ?)',
-      [d.video_id, d.dismissed_at || Date.now()]
-    );
-  }
+    for (const d of snap.dismissed_tracks || []) {
+      if (!d?.video_id) continue;
+      await db.runAsync(
+        'INSERT OR REPLACE INTO dismissed_tracks (video_id, dismissed_at) VALUES (?, ?)',
+        [d.video_id, d.dismissed_at || Date.now()]
+      );
+    }
 
-  for (const [key, entry] of Object.entries(snap.taste_profile || {})) {
-    await db.runAsync(
-      'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
-      [key, entry.type || 'artist', entry.score || 0, entry.updated_at || Date.now()]
-    );
-  }
+    for (const [key, entry] of Object.entries(snap.taste_profile || {})) {
+      await db.runAsync(
+        'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
+        [key, entry.type || 'artist', entry.score || 0, entry.updated_at || Date.now()]
+      );
+    }
+  });
 
   await updateAppProfile({
     hasCompletedOnboarding: true,
@@ -343,16 +488,22 @@ async function applySnapshotToLocalSqlite(
     googleUserId: userId,
     lastSyncedAt: syncedAtIso,
   });
+  await recordLastSyncedAt(syncedAtIso);
 }
 
-export async function pushLocalBackupToCloud(userId: string): Promise<string> {
-  if (!supabase) throw new Error('Cloud sync is not configured');
+export async function pushLocalBackupToCloud(userId?: string): Promise<string> {
+  const { userId: authUserId } = await ensureValidCloudSession();
+  const targetUserId = authUserId || userId;
+  if (!targetUserId || !supabase) {
+    throw new Error('Cloud session expired — please sign in again');
+  }
+
   const snap = await exportLocalBackupSnapshot();
   const nowIso = new Date().toISOString();
 
   const { error } = await supabase.from('user_backups').upsert(
     {
-      user_id: userId,
+      user_id: targetUserId,
       display_name: snap.display_name,
       playlists: snap.playlists,
       liked_tracks: snap.liked_tracks,
@@ -364,12 +515,15 @@ export async function pushLocalBackupToCloud(userId: string): Promise<string> {
     { onConflict: 'user_id' }
   );
 
-  if (error) throw error;
+  if (error) {
+    throw formatSupabaseError(error, 'Cloud backup upload failed');
+  }
 
   await updateAppProfile({
-    googleUserId: userId,
+    googleUserId: targetUserId,
     lastSyncedAt: nowIso,
   });
+  await recordLastSyncedAt(nowIso);
 
   return nowIso;
 }
@@ -485,7 +639,89 @@ export async function mergeLocalAndCloudBackups(
 }
 
 /**
- * Debounced (3s) silent background upsert to user_backups when signed in.
+ * Safely merges local and cloud backups in both directions without wiping local songs or playlists.
+ * Verifies & refreshes Supabase auth session first and surfaces real errors cleanly.
+ */
+export async function syncWithCloudSafely(): Promise<{
+  syncedAt: string;
+  userId: string;
+  email?: string | null;
+}> {
+  if (isSyncInFlight) {
+    throw new Error('Sync already in progress');
+  }
+  isSyncInFlight = true;
+  try {
+    const { userId, email } = await ensureValidCloudSession();
+    if (!supabase) {
+      throw new Error('Cloud sync is not configured in this build');
+    }
+
+    const [local, cloudRes] = await Promise.all([
+      exportLocalBackupSnapshot(),
+      supabase.from('user_backups').select('*').eq('user_id', userId).maybeSingle(),
+    ]);
+
+    if (cloudRes.error) {
+      throw formatSupabaseError(cloudRes.error, 'Could not fetch cloud backup');
+    }
+
+    const cloud = cloudRes.data as CloudBackupSnapshot | null;
+    const localHasData = hasMeaningfulData(local);
+    const cloudHasData = hasMeaningfulData(cloud);
+
+    let syncedAt: string;
+    if (cloudHasData && !localHasData && cloud) {
+      syncedAt = new Date().toISOString();
+      await applySnapshotToLocalSqlite(userId, cloud, syncedAt);
+    } else if (cloudHasData && localHasData && cloud) {
+      const chosenName =
+        (local.display_name || '').trim() || (cloud.display_name || '').trim() || '';
+      syncedAt = await mergeLocalAndCloudBackups(userId, local, cloud, chosenName);
+    } else {
+      syncedAt = await pushLocalBackupToCloud(userId);
+    }
+
+    return { syncedAt, userId, email };
+  } finally {
+    isSyncInFlight = false;
+  }
+}
+
+/**
+ * Automatic 48-hour background cloud sync check for app launch & foreground resume.
+ * Silent when signed out, not yet due, or offline; updates lastSyncedAt only on success.
+ */
+export async function runAutoCloudSyncIfDue(): Promise<boolean> {
+  if (!isSupabaseConfigured || !supabase || isSyncInFlight) {
+    return false;
+  }
+  try {
+    const lastMs = await getLastSyncedAtMs();
+    if (lastMs > 0 && Date.now() - lastMs < AUTO_SYNC_INTERVAL_MS) {
+      return false;
+    }
+
+    const { data } = await supabase.auth.getSession();
+    if (!data?.session) {
+      const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({
+        data: { session: null },
+      }));
+      if (!refreshed?.session) {
+        return false;
+      }
+    }
+
+    await syncWithCloudSafely();
+    return true;
+  } catch {
+    // Offline or transient failure: skip silently without updating lastSyncedAt so it retries next launch/foreground
+    return false;
+  }
+}
+
+/**
+ * Debounced (3s) silent background sync when signed in (merges safely instead of blindly overwriting).
  */
 export function scheduleBackgroundCloudSync(): void {
   if (!supabase) return;
@@ -494,11 +730,10 @@ export function scheduleBackgroundCloudSync(): void {
   }
   syncDebounceTimer = setTimeout(async () => {
     try {
-      if (!supabase) return;
+      if (!supabase || isSyncInFlight) return;
       const { data } = await supabase.auth.getSession();
-      const userId = data?.session?.user?.id;
-      if (!userId) return;
-      await pushLocalBackupToCloud(userId);
+      if (!data?.session?.user?.id) return;
+      await syncWithCloudSafely();
     } catch {
       // Silent background sync: never interrupt offline usage
     }

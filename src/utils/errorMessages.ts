@@ -2,16 +2,36 @@
  * Converts internal native/Java/ExoPlayer/network error strings into concise,
  * user-friendly messages so raw exception codes are never surfaced in the UI.
  */
+function extractErrorString(rawError: unknown): string {
+  if (typeof rawError === 'string') return rawError;
+  if (rawError instanceof Error) return rawError.message;
+  if (rawError && typeof rawError === 'object') {
+    const obj = rawError as Record<string, unknown>;
+    const msg =
+      (typeof obj.message === 'string' && obj.message) ||
+      (typeof obj.error_description === 'string' && obj.error_description) ||
+      (typeof obj.error === 'string' && obj.error) ||
+      '';
+    const details = typeof obj.details === 'string' ? obj.details : '';
+    const code = typeof obj.code === 'string' ? obj.code : '';
+    if (msg) {
+      if (details && !msg.includes(details) && details.length < 80) {
+        return `${msg} (${details})`;
+      }
+      if (code && !msg.includes(code)) {
+        return `${msg} [${code}]`;
+      }
+      return msg;
+    }
+  }
+  return '';
+}
+
 export function toFriendlyErrorMessage(
   rawError: unknown,
   fallback: string = 'Something went wrong. Please try again.'
 ): string {
-  const raw =
-    typeof rawError === 'string'
-      ? rawError
-      : rawError instanceof Error
-        ? rawError.message
-        : '';
+  const raw = extractErrorString(rawError);
 
   if (!raw || !raw.trim()) {
     return fallback;

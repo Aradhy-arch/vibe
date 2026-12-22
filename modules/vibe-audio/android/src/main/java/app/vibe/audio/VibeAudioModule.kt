@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
-class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
+class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener, VibeDownloadService.DownloadListener {
 
     private val moduleExceptionHandler = CoroutineExceptionHandler { _, throwable ->
         Log.e("VibeAudioModule", "Unhandled coroutine error", throwable)
@@ -31,6 +31,54 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
     private var service: VibePlaybackService? = null
     private var isBound = false
     private val pendingActions = mutableListOf<(VibePlaybackService) -> Unit>()
+    private var downloadService: VibeDownloadService? = null
+    private var isDownloadBound = false
+    private val pendingDownloadActions = mutableListOf<(VibeDownloadService) -> Unit>()
+
+    private val downloadServiceConnection = object : ServiceConnection {
+        override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+            if (binder is VibeDownloadService.LocalBinder) {
+                val s = binder.getService()
+                downloadService = s
+                s.setDownloadListener(this@VibeAudioModule)
+                isDownloadBound = true
+                val queued = pendingDownloadActions.toList()
+                pendingDownloadActions.clear()
+                queued.forEach { it(s) }
+            }
+        }
+
+        override fun onServiceDisconnected(name: ComponentName?) {
+            downloadService?.setDownloadListener(null)
+            downloadService = null
+            isDownloadBound = false
+        }
+    }
+
+    private fun withDownloadService(action: (VibeDownloadService) -> Unit) {
+        val context = appContext.reactContext?.applicationContext ?: return
+        val existing = downloadService ?: VibeDownloadService.instance
+        if (existing != null) {
+            downloadService = existing
+            existing.setDownloadListener(this@VibeAudioModule)
+            action(existing)
+            return
+        }
+        pendingDownloadActions.add(action)
+        val intent = Intent(context, VibeDownloadService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "startForegroundService failed", t)
+        }
+        if (!isDownloadBound) {
+            context.bindService(intent, downloadServiceConnection, Context.BIND_AUTO_CREATE)
+        }
+    }
 
     private fun getPlaybackService(): VibePlaybackService? {
         return service ?: VibePlaybackService.instance
@@ -120,6 +168,7 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             "onTrackEnded",
             "onTrackTransition",
             "onIncomingVibeShare",
+            "onDownloadProgress",
             "onError",
             "onPlaybackError"
         )
@@ -183,6 +232,24 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
         AsyncFunction("downloadAudio") Coroutine { videoId: String, query: String, destPath: String ->
             withContext(Dispatchers.IO) {
                 NewPipeService.downloadAudioToFile(videoId, query.ifBlank { null }, destPath)
+            }
+        }
+
+        Function("enqueueBackgroundDownload") { videoId: String, query: String, destPath: String ->
+            moduleScope.launch(Dispatchers.Main) {
+                withDownloadService { it.enqueueDownload(videoId, query, destPath) }
+            }
+        }
+
+        Function("cancelBackgroundDownload") { videoId: String ->
+            moduleScope.launch(Dispatchers.Main) {
+                (downloadService ?: VibeDownloadService.instance)?.cancelDownload(videoId)
+            }
+        }
+
+        Function("cancelAllBackgroundDownloads") {
+            moduleScope.launch(Dispatchers.Main) {
+                (downloadService ?: VibeDownloadService.instance)?.cancelAllDownloads()
             }
         }
 
@@ -492,6 +559,21 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener {
             )
         } catch (t: Throwable) {
             Log.w("VibeAudioModule", "sendEvent onTrackTransition failed", t)
+        }
+    }
+
+    override fun onDownloadProgress(videoId: String, status: String, error: String?) {
+        try {
+            sendEvent(
+                "onDownloadProgress",
+                mapOf(
+                    "videoId" to videoId,
+                    "status" to status,
+                    "error" to error
+                )
+            )
+        } catch (t: Throwable) {
+            Log.w("VibeAudioModule", "sendEvent onDownloadProgress failed", t)
         }
     }
 

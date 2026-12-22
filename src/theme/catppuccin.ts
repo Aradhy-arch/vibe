@@ -1,6 +1,6 @@
 import { TextStyle, ViewStyle } from 'react-native';
 
-export const Colors = {
+export const NormalColors = {
   // Canvas & Surfaces (Catppuccin Mocha Evolved — Rich Deep Depth)
   canvas: '#11111B', // Deep Crust Canvas
   canvasAlt: '#181825', // Mantle Surface
@@ -32,6 +32,47 @@ export const Colors = {
   textSecondary: '#A6ADC8',
   textMuted: '#6C7086',
 };
+
+export type ThemeColors = typeof NormalColors;
+
+export const ChristmasColors: ThemeColors = {
+  // Winter-night pine & evergreen obsidian surfaces
+  canvas: '#0A120F',
+  canvasAlt: '#101C17',
+  surface: '#15241E',
+  surfaceElevated: '#1D3129',
+  surfacePill: '#263F35',
+  surfaceGlass: 'rgba(16, 28, 23, 0.95)',
+  surfaceOverlay: 'rgba(10, 18, 15, 0.90)',
+
+  // Pine & Frost Borders
+  border: '#2B463B',
+  borderSubtle: 'rgba(43, 70, 59, 0.72)',
+  borderAccent: 'rgba(244, 209, 122, 0.32)',
+
+  // Warm Cranberry, Pine Green & Frost Gold Accents
+  mauve: '#E65A6C',
+  mauveGlow: 'rgba(230, 90, 108, 0.28)',
+  lavender: '#F4D17A',
+  pink: '#F28B99',
+  peach: '#F4D17A',
+  sapphire: '#88D4C3',
+  teal: '#5FD38D',
+  green: '#5FD38D',
+  yellow: '#F4D17A',
+  red: '#F06A7A',
+
+  // Frost-White High Contrast Typography
+  textPrimary: '#F2F7F4',
+  textSecondary: '#B5C8BE',
+  textMuted: '#728B7E',
+};
+
+export const Colors = NormalColors;
+
+export function getThemeColors(isChristmas: boolean): ThemeColors {
+  return isChristmas ? ChristmasColors : NormalColors;
+}
 
 export const Typography = {
   heroTitle: {

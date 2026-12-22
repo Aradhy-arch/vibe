@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -109,12 +109,20 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     playTrack,
     addToQueue,
     downloadTrack,
+    isDownloaded,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     deletePlaylist,
     renamePlaylist,
     showToast,
   } = usePlayer();
+  const [downloadStatusMap, setDownloadStatusMap] = useState<
+    Record<string, 'queued' | 'downloading' | 'done' | 'failed'>
+  >({});
+  const [isBatchDownloading, setIsBatchDownloading] = useState(false);
+  const [isBatchPaused, setIsBatchPaused] = useState(false);
+  const batchCancelRef = useRef(false);
+  const batchPauseRef = useRef(false);
 
   const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -171,6 +179,99 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     const mapped = mapToTrackList(tracks);
     playTrack(mapped[0], mapped, 0);
   };
+
+  const runBatchDownload = useCallback(
+    async (targetTracks: PlaylistTrack[]) => {
+      const pending = targetTracks.filter((t) => !isDownloaded(t.videoId));
+      if (pending.length === 0) {
+        showToast('All tracks already downloaded');
+        return;
+      }
+
+      batchCancelRef.current = false;
+      batchPauseRef.current = false;
+      setIsBatchPaused(false);
+      setIsBatchDownloading(true);
+
+      const initialMap: Record<string, 'queued' | 'downloading' | 'done' | 'failed'> = {};
+      for (const t of targetTracks) {
+        initialMap[t.videoId] = isDownloaded(t.videoId) ? 'done' : 'queued';
+      }
+      setDownloadStatusMap(initialMap);
+
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < pending.length) {
+          if (batchCancelRef.current) return;
+          while (batchPauseRef.current && !batchCancelRef.current) {
+            await new Promise((r) => setTimeout(r, 300));
+          }
+          if (batchCancelRef.current) return;
+
+          const idx = cursor++;
+          const pt = pending[idx];
+          if (!pt) continue;
+
+          setDownloadStatusMap((prev) => ({ ...prev, [pt.videoId]: 'downloading' }));
+          try {
+            await downloadTrack(
+              {
+                videoId: pt.videoId,
+                title: pt.title,
+                artist: pt.artist,
+                artworkUrl: pt.artworkUrl,
+                durationSec: pt.durationSec,
+              },
+              true
+            );
+            setDownloadStatusMap((prev) => ({ ...prev, [pt.videoId]: 'done' }));
+          } catch {
+            setDownloadStatusMap((prev) => ({ ...prev, [pt.videoId]: 'failed' }));
+          }
+        }
+      };
+
+      await Promise.all([worker(), worker()]);
+      setIsBatchDownloading(false);
+      if (!batchCancelRef.current) {
+        showToast(`Finished downloading "${editedTitle}"`);
+      }
+    },
+    [downloadTrack, editedTitle, isDownloaded, showToast]
+  );
+
+  const handleDownloadPlaylist = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (isBatchDownloading) return;
+    runBatchDownload(tracks);
+  };
+
+  const handleTogglePauseBatch = () => {
+    const next = !isBatchPaused;
+    batchPauseRef.current = next;
+    setIsBatchPaused(next);
+  };
+
+  const handleCancelBatch = () => {
+    batchCancelRef.current = true;
+    batchPauseRef.current = false;
+    setIsBatchPaused(false);
+    setIsBatchDownloading(false);
+    showToast('Playlist download cancelled');
+  };
+
+  const handleRetryFailed = () => {
+    const failedTracks = tracks.filter((t) => downloadStatusMap[t.videoId] === 'failed');
+    if (failedTracks.length > 0) {
+      runBatchDownload(failedTracks);
+    }
+  };
+
+  const batchEntries = Object.values(downloadStatusMap);
+  const batchDoneCount = batchEntries.filter((s) => s === 'done').length;
+  const batchFailedCount = batchEntries.filter((s) => s === 'failed').length;
+  const showBatchBanner =
+    isBatchDownloading || (batchEntries.length > 0 && batchFailedCount > 0);
 
   const handleShufflePlay = () => {
     if (tracks.length === 0) return;
@@ -416,6 +517,19 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
               <View style={styles.heroControls}>
                 <TouchableOpacity
+                  onPress={handleDownloadPlaylist}
+                  style={[
+                    styles.shuffleBtn,
+                    (tracks.length === 0 || isBatchDownloading) && styles.btnDisabled,
+                  ]}
+                  disabled={tracks.length === 0 || isBatchDownloading}
+                  activeOpacity={0.8}
+                  accessibilityLabel="Download Playlist"
+                >
+                  <Download size={19} color={Colors.textPrimary} />
+                </TouchableOpacity>
+
+                <TouchableOpacity
                   onPress={handleShufflePlay}
                   style={[styles.shuffleBtn, tracks.length === 0 && styles.btnDisabled]}
                   disabled={tracks.length === 0}
@@ -434,6 +548,38 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                 </TouchableOpacity>
               </View>
             </View>
+
+            {showBatchBanner && (
+              <View style={styles.batchBanner}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.batchBannerTitle}>
+                    {isBatchPaused
+                      ? 'Download Paused'
+                      : isBatchDownloading
+                        ? `Downloading Playlist (${batchDoneCount}/${tracks.length})`
+                        : `Downloaded ${batchDoneCount}/${tracks.length} • ${batchFailedCount} failed`}
+                  </Text>
+                </View>
+                <View style={{ flexDirection: 'row', gap: 8 }}>
+                  {isBatchDownloading ? (
+                    <>
+                      <TouchableOpacity onPress={handleTogglePauseBatch} style={styles.batchBtn}>
+                        <Text style={styles.batchBtnText}>{isBatchPaused ? 'Resume' : 'Pause'}</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity onPress={handleCancelBatch} style={styles.batchBtn}>
+                        <Text style={[styles.batchBtnText, { color: Colors.red }]}>Cancel</Text>
+                      </TouchableOpacity>
+                    </>
+                  ) : (
+                    batchFailedCount > 0 && (
+                      <TouchableOpacity onPress={handleRetryFailed} style={styles.batchBtn}>
+                        <Text style={styles.batchBtnText}>Retry Failed</Text>
+                      </TouchableOpacity>
+                    )
+                  )}
+                </View>
+              </View>
+            )}
           </LinearGradient>
         }
         renderItem={({ item, index }) => (
@@ -913,6 +1059,35 @@ const styles = StyleSheet.create({
   },
   trackMoreBtn: {
     padding: 8,
+  },
+  batchBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: 14,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    gap: 10,
+  },
+  batchBannerTitle: {
+    color: Colors.textPrimary,
+    fontSize: 12.5,
+    fontWeight: '600',
+  },
+  batchBtn: {
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    backgroundColor: Colors.surfacePill,
+  },
+  batchBtnText: {
+    color: Colors.mauve,
+    fontSize: 12,
+    fontWeight: '700',
   },
   emptyContainer: {
     alignItems: 'center',

@@ -27,6 +27,7 @@ import {
 } from '../db/database';
 import { BUILTIN_CRATE_DISCOVERIES, getRecommendations, resolveStream } from '../services/audioService';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
+import { getTrackLyrics } from '../services/lyricsService';
 import { AppSettings, DownloadedTrack, PlaybackState, Playlist, RecentTrack, Track } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
@@ -62,10 +63,11 @@ interface PlayerContextType {
   removeFromQueue: (index: number) => void;
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
-  downloadTrack: (track: Track) => Promise<void>;
+  downloadTrack: (track: Track, silent?: boolean) => Promise<void>;
   removeDownload: (videoId: string) => Promise<void>;
   isDownloaded: (videoId: string) => boolean;
   isDownloading: (videoId: string) => boolean;
+  getDownloadedTrack: (videoId: string) => DownloadedTrack | undefined;
   updateSettings: <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => Promise<void>;
   refreshRecents: () => Promise<void>;
   clearRecentTracks: () => Promise<void>;
@@ -87,7 +89,28 @@ const defaultSettings: AppSettings = {
   seekStep: 5,
   smartAudioMatch: true,
   loopEnabled: false,
+  christmasTheme: true,
 };
+
+const MIN_VALID_AUDIO_BYTES = 16384;
+
+function isLocalUri(uri?: string | null): boolean {
+  if (!uri) return false;
+  const trimmed = uri.trim();
+  return trimmed.startsWith('file://') || trimmed.startsWith('/');
+}
+
+async function isValidLocalAudioFile(uri?: string | null): Promise<boolean> {
+  if (!isLocalUri(uri)) return false;
+  try {
+    const info = await FileSystem.getInfoAsync(uri!.trim());
+    if (!info.exists) return false;
+    const size = (info as { size?: number }).size;
+    return typeof size !== 'number' || size >= MIN_VALID_AUDIO_BYTES;
+  } catch {
+    return false;
+  }
+}
 
 const defaultPlaybackState: PlaybackState = {
   isPlaying: false,
@@ -103,6 +126,7 @@ const PlayerContext = createContext<PlayerContextType | null>(null);
 const DOWNLOADS_BASE_DIR = `${FileSystem.documentDirectory}vibe_downloads/`;
 const AUDIO_DIR = `${DOWNLOADS_BASE_DIR}audio/`;
 const COVERS_DIR = `${DOWNLOADS_BASE_DIR}covers/`;
+const LYRICS_DIR = `${DOWNLOADS_BASE_DIR}lyrics/`;
 
 async function ensureDownloadDirectories(): Promise<void> {
   try {
@@ -113,6 +137,10 @@ async function ensureDownloadDirectories(): Promise<void> {
     const coversInfo = await FileSystem.getInfoAsync(COVERS_DIR);
     if (!coversInfo.exists) {
       await FileSystem.makeDirectoryAsync(COVERS_DIR, { intermediates: true });
+    }
+    const lyricsInfo = await FileSystem.getInfoAsync(LYRICS_DIR);
+    if (!lyricsInfo.exists) {
+      await FileSystem.makeDirectoryAsync(LYRICS_DIR, { intermediates: true });
     }
   } catch (e) {
     console.warn('Failed to ensure download directories', e);
@@ -148,6 +176,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const expectedQueueIndexRef = useRef<number>(0);
   const expectedVideoIdRef = useRef<string>('');
   const loadingUntilRef = useRef<number>(0);
+  const ignoreProgressUntilRef = useRef<number>(0);
   const userPausedRef = useRef<boolean>(false);
   const lastEndedRef = useRef<{ videoId: string; at: number }>({ videoId: '', at: 0 });
   const retriedVideoIdRef = useRef<string>('');
@@ -201,13 +230,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!item || !item.videoId) continue;
         try {
           if (item.localUri) {
-            const info = await FileSystem.getInfoAsync(item.localUri);
-            if (info.exists) {
+            const validLocal = await isValidLocalAudioFile(item.localUri);
+            if (validLocal) {
               validItems.push(item);
               map.set(item.videoId, item);
               continue;
             } else {
-              // Clean up orphaned DB record if local file was removed
+              // Clean up orphaned or corrupt partial download
+              FileSystem.deleteAsync(item.localUri, { idempotent: true }).catch(() => {});
               dbDeleteDownloadedTrack(item.videoId).catch(() => {});
             }
           }
@@ -269,7 +299,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         return;
       }
 
-      if (newState.isPlaying && (newState.positionMs || 0) > 50) {
+      if (expectedId && incomingId === expectedId && (newState.isPlaying || (newState.positionMs || 0) > 50)) {
+        loadingUntilRef.current = 0;
+        setIsTrackLoading(false);
+      } else if (newState.isPlaying && (newState.positionMs || 0) > 50) {
         setIsTrackLoading(false);
       }
 
@@ -285,7 +318,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
             : Number.isFinite(newState.queueIndex)
               ? newState.queueIndex
               : prev.queueIndex,
-        positionMs: Number.isFinite(newState.positionMs) ? newState.positionMs : prev.positionMs,
+        positionMs:
+          Date.now() < ignoreProgressUntilRef.current
+            ? prev.positionMs
+            : Number.isFinite(newState.positionMs)
+              ? newState.positionMs
+              : prev.positionMs,
         durationMs:
           Number.isFinite(newState.durationMs) && newState.durationMs > 0
             ? newState.durationMs
@@ -367,6 +405,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const subError = VibeAudio.addPlaybackErrorListener(async (data) => {
       const curTrack = playbackStateRef.current.currentTrack;
       if (curTrack && curTrack.videoId && retriedVideoIdRef.current !== curTrack.videoId) {
+        const downloaded = downloadedMapRef.current.get(curTrack.videoId);
+        if (downloaded?.localUri && (await isValidLocalAudioFile(downloaded.localUri))) {
+          setIsTrackLoading(false);
+          showToast(toFriendlyErrorMessage(data?.message, 'Could not play offline file'));
+          return;
+        }
         retriedVideoIdRef.current = curTrack.videoId;
         await clearCachedStreamUrl(curTrack.videoId).catch(() => {});
         const cleanRetryTrack: Track = { ...curTrack, streamUrl: undefined };
@@ -422,44 +466,64 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           durationMs: (track.durationSec || 180) * 1000,
         }));
 
-        // Check if this track is downloaded locally for instant offline playback
-        const downloaded = downloadedMapRef.current.get(track.videoId);
-        let streamUrl = track.streamUrl;
-        let artworkUrl = track.artworkUrl;
-
-        if (downloaded && downloaded.localUri) {
-          try {
-            const fileInfo = await FileSystem.getInfoAsync(downloaded.localUri);
-            if (fileInfo.exists) {
-              streamUrl = downloaded.localUri;
-              if (downloaded.localArtworkUri) {
-                const artInfo = await FileSystem.getInfoAsync(downloaded.localArtworkUri);
-                if (artInfo.exists) {
-                  artworkUrl = downloaded.localArtworkUri;
-                }
+        // Hydrate any downloaded tracks in queue with verified local file:// URIs so native preloading stays offline
+        const hydratedQueue: Track[] = await Promise.all(
+          tracksToSet.map(async (qTrack) => {
+            const dl = downloadedMapRef.current.get(qTrack.videoId);
+            if (dl?.localUri && (await isValidLocalAudioFile(dl.localUri))) {
+              let localArt = qTrack.artworkUrl;
+              if (dl.localArtworkUri) {
+                try {
+                  const artInfo = await FileSystem.getInfoAsync(dl.localArtworkUri);
+                  if (artInfo.exists) {
+                    localArt = dl.localArtworkUri;
+                  }
+                } catch {}
               }
+              return {
+                ...qTrack,
+                streamUrl: dl.localUri,
+                localUri: dl.localUri,
+                artworkUrl: localArt,
+              };
             }
-          } catch (e) {
-            console.warn('Error checking offline file info', e);
+            return qTrack;
+          })
+        );
+
+        if (reqId !== playRequestIdRef.current) return;
+
+        const targetTrack = hydratedQueue[targetIndex] || track;
+        let streamUrl = targetTrack.streamUrl;
+        let artworkUrl = targetTrack.artworkUrl;
+        const isVerifiedLocalTarget = isLocalUri(streamUrl) && (await isValidLocalAudioFile(streamUrl));
+
+        if (!isVerifiedLocalTarget) {
+          if (
+            !streamUrl ||
+            isLocalUri(streamUrl) ||
+            streamUrl.includes('localhost') ||
+            streamUrl.includes('127.0.0.1') ||
+            streamUrl.includes('192.168.')
+          ) {
+            const queryTerm = `${track.artist || ''} - ${track.title || ''}`;
+            streamUrl = await Promise.race<string | undefined>([
+              resolveStream(track.videoId, queryTerm).then((u) => u || undefined),
+              new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 12000)),
+            ]);
           }
-        } else if (
-          !streamUrl ||
-          streamUrl.includes('localhost') ||
-          streamUrl.includes('127.0.0.1') ||
-          streamUrl.includes('192.168.')
-        ) {
-          const queryTerm = `${track.artist || ''} - ${track.title || ''}`;
-          streamUrl = await Promise.race<string | undefined>([
-            resolveStream(track.videoId, queryTerm).then((u) => u || undefined),
-            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 12000)),
-          ]);
         }
 
         // Abort if user tapped another song while stream resolution was in flight
         if (reqId !== playRequestIdRef.current) return;
 
-        const preparedTrack: Track = { ...track, streamUrl, artworkUrl };
-        const updatedQueue = [...tracksToSet];
+        const preparedTrack: Track = {
+          ...targetTrack,
+          streamUrl,
+          artworkUrl,
+          localUri: isVerifiedLocalTarget ? streamUrl || undefined : targetTrack.localUri,
+        };
+        const updatedQueue = [...hydratedQueue];
         updatedQueue[targetIndex] = preparedTrack;
         setQueue(updatedQueue);
 
@@ -470,7 +534,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           await VibeAudio.playTrack(preparedTrack);
         }
 
-        loadingUntilRef.current = Date.now() + 2500;
+        loadingUntilRef.current = isVerifiedLocalTarget ? Date.now() + 900 : Date.now() + 2500;
+        setIsTrackLoading(false);
         setPlaybackState((prev) => ({
           ...prev,
           isPlaying: true,
@@ -479,31 +544,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           positionMs: 0,
           durationMs: (preparedTrack.durationSec || 180) * 1000,
         }));
-
-        // Ensure ExoPlayer starts playing automatically without requiring manual Play tap
-        setTimeout(() => {
-          if (reqId !== playRequestIdRef.current) return;
-          setIsTrackLoading(false);
-          if (userPausedRef.current) return;
-          VibeAudio.getPlaybackState()
-            .then((st) => {
-              if (reqId === playRequestIdRef.current && !userPausedRef.current && !st.isPlaying) {
-                VibeAudio.play().catch(() => {});
-              }
-            })
-            .catch(() => {});
-        }, 450);
-
-        setTimeout(() => {
-          if (reqId !== playRequestIdRef.current || userPausedRef.current) return;
-          VibeAudio.getPlaybackState()
-            .then((st) => {
-              if (reqId === playRequestIdRef.current && !userPausedRef.current && !st.isPlaying) {
-                VibeAudio.play().catch(() => {});
-              }
-            })
-            .catch(() => {});
-        }, 1400);
 
         // Background prefetch next track stream so Next/auto-advance starts instantaneously
         const nextTrack = updatedQueue[targetIndex + 1];
@@ -556,9 +596,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const seekTo = useCallback(async (positionMs: number) => {
     const safePos = Number.isFinite(positionMs) && positionMs >= 0 ? positionMs : 0;
+    ignoreProgressUntilRef.current = Date.now() + 1200;
+    setPlaybackState((prev) => ({ ...prev, positionMs: safePos }));
     try {
       await VibeAudio.seekTo(safePos);
-      setPlaybackState((prev) => ({ ...prev, positionMs: safePos }));
     } catch (e) {
       console.warn('seekTo failed:', e);
     }
@@ -722,15 +763,25 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       if (!track || !track.videoId) return;
       const curQueue = queueRef.current;
       const curState = playbackStateRef.current;
+      const dl = downloadedMapRef.current.get(track.videoId);
+      const hydratedTrack: Track =
+        dl?.localUri
+          ? {
+              ...track,
+              streamUrl: dl.localUri,
+              localUri: dl.localUri,
+              artworkUrl: dl.localArtworkUri || track.artworkUrl,
+            }
+          : track;
       if (!curState.currentTrack || curQueue.length === 0) {
-        playTrack(track, [track], 0);
+        playTrack(hydratedTrack, [hydratedTrack], 0);
         return;
       }
       const curIdx = Math.max(0, Math.min(curState.queueIndex, curQueue.length - 1));
       // Insert right after the currently playing song so it plays next!
       setQueue((prev) => {
         const idx = Math.max(0, Math.min(curIdx, prev.length - 1));
-        const nextQueue = [...prev.slice(0, idx + 1), track, ...prev.slice(idx + 1)];
+        const nextQueue = [...prev.slice(0, idx + 1), hydratedTrack, ...prev.slice(idx + 1)];
         VibeAudio.updateUpcomingQueue(nextQueue.slice(idx + 1)).catch(() => {});
         return nextQueue;
       });
@@ -740,7 +791,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const addMultipleToQueue = useCallback(
     (tracks: Track[]) => {
-      const valid = (tracks || []).filter((t) => Boolean(t && t.videoId));
+      const valid = (tracks || [])
+        .filter((t) => Boolean(t && t.videoId))
+        .map((t) => {
+          const dl = downloadedMapRef.current.get(t.videoId);
+          return dl?.localUri
+            ? {
+                ...t,
+                streamUrl: dl.localUri,
+                localUri: dl.localUri,
+                artworkUrl: dl.localArtworkUri || t.artworkUrl,
+              }
+            : t;
+        });
       if (valid.length === 0) return;
 
       const curQueue = queueRef.current;
@@ -801,12 +864,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   // Internal offline download (Spotify-style)
   const downloadTrack = useCallback(
-    async (track: Track) => {
+    async (track: Track, silent: boolean = false) => {
       if (downloadingIds.has(track.videoId)) return;
 
       // 1. Immediately update UI state to "downloading" with a progress indicator
       setDownloadingIds((prev) => new Set(prev).add(track.videoId));
-      showToast(`Downloading "${track.title}"...`);
+      if (!silent) {
+        showToast(`Downloading "${track.title}"...`);
+      }
 
       try {
         await ensureDownloadDirectories();
@@ -846,12 +911,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
 
-        // Download thumbnail image to covers/${safeFileId}.jpg (ignoring cover failure gracefully)
+        // Download thumbnail image to covers/${safeFileId}.jpg (skip mosaic.scdn.co)
         let localArtworkPath: string | undefined = undefined;
-        if (track.artworkUrl && (track.artworkUrl.startsWith('http://') || track.artworkUrl.startsWith('https://'))) {
+        let artCandidate = track.artworkUrl || '';
+        if (artCandidate.toLowerCase().includes('mosaic.scdn.co')) {
+          artCandidate =
+            track.videoId.length === 11 && !track.videoId.startsWith('sp_')
+              ? `https://i.ytimg.com/vi/${track.videoId}/hqdefault.jpg`
+              : '';
+        }
+        if (artCandidate && (artCandidate.startsWith('http://') || artCandidate.startsWith('https://'))) {
           try {
             const coverPath = `${COVERS_DIR}${safeFileId}.jpg`;
-            const coverResumable = FileSystem.createDownloadResumable(track.artworkUrl, coverPath);
+            const coverResumable = FileSystem.createDownloadResumable(artCandidate, coverPath);
             const coverResult = await coverResumable.downloadAsync();
             if (coverResult && coverResult.uri && (!coverResult.status || coverResult.status < 400)) {
               localArtworkPath = coverResult.uri;
@@ -861,14 +933,28 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           }
         }
 
-        // 4. Persist track metadata, local_audio_uri, local_artwork_uri, and downloaded_at into SQLite
+        // Cache synced/plain lyrics locally so offline playback needs zero network calls
+        let localLyricsPath: string | undefined = undefined;
+        try {
+          const fetchedLyrics = await getTrackLyrics(track.artist, track.title, track.durationSec);
+          if (fetchedLyrics && (fetchedLyrics.synced?.length || fetchedLyrics.plain)) {
+            const lrcPath = `${LYRICS_DIR}${safeFileId}.json`;
+            await FileSystem.writeAsStringAsync(lrcPath, JSON.stringify(fetchedLyrics));
+            localLyricsPath = lrcPath;
+          }
+        } catch (lrcErr) {
+          console.warn('Failed to cache lyrics locally', lrcErr);
+        }
+
+        // 4. Persist track metadata, local_audio_uri, local_artwork_uri, local_lyrics_uri, and downloaded_at into SQLite
         const downloadedItem: DownloadedTrack = {
           videoId: track.videoId,
           title: track.title,
           artist: track.artist,
-          artworkUrl: track.artworkUrl,
+          artworkUrl: artCandidate,
           localUri: localAudioPath,
           localArtworkUri: localArtworkPath,
+          localLyricsUri: localLyricsPath,
           durationSec: track.durationSec,
           downloadedAt: Date.now(),
         };
@@ -876,10 +962,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         await dbSaveDownloadedTrack(downloadedItem);
         await refreshDownloadedTracks();
 
-        showToast(`Saved "${track.title}" for offline listening`);
+        if (!silent) {
+          showToast(`Saved "${track.title}" for offline listening`);
+        }
       } catch (err: any) {
         console.error('Download error:', err);
-        showToast(toFriendlyErrorMessage(err, 'Couldn\'t download this track right now'));
+        if (!silent) {
+          showToast(toFriendlyErrorMessage(err, 'Couldn\'t download this track right now'));
+        }
+        throw err;
       } finally {
         setDownloadingIds((prev) => {
           const next = new Set(prev);
@@ -906,6 +997,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
               await FileSystem.deleteAsync(item.localArtworkUri, { idempotent: true });
             } catch {}
           }
+          if (item.localLyricsUri) {
+            try {
+              await FileSystem.deleteAsync(item.localLyricsUri, { idempotent: true });
+            } catch {}
+          }
         }
         await dbDeleteDownloadedTrack(videoId);
         await refreshDownloadedTracks();
@@ -927,6 +1023,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     },
     [downloadingIds]
   );
+
+  const getDownloadedTrack = useCallback((videoId: string) => {
+    return downloadedMapRef.current.get(videoId);
+  }, []);
 
   const updateSettings = useCallback(
     async <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -1073,6 +1173,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         removeDownload,
         isDownloaded,
         isDownloading,
+        getDownloadedTrack,
         updateSettings,
         refreshRecents,
         clearRecentTracks,

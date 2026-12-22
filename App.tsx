@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AppState,
   BackHandler,
   PermissionsAndroid,
   Platform,
@@ -23,12 +24,15 @@ import * as Haptics from 'expo-haptics';
 import * as Linking from 'expo-linking';
 import * as VibeAudio from './modules/vibe-audio';
 
+import { ApkUpdateModal } from './src/components/ApkUpdateModal';
+import { ChristmasSnowOverlay } from './src/components/ChristmasSnowOverlay';
 import { CloudConflictModal } from './src/components/CloudConflictModal';
 import { MiniPlayerPill } from './src/components/MiniPlayerPill';
 import { NowPlayingSheet } from './src/components/NowPlayingSheet';
 import { Toast } from './src/components/Toast';
 import { PlayerProvider, usePlayer } from './src/context/PlayerContext';
 import { getAppProfile, updateAppProfile } from './src/db/database';
+import { useAppTheme } from './src/hooks/useAppTheme';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
@@ -36,14 +40,21 @@ import { PlaylistDetailScreen } from './src/screens/PlaylistDetailScreen';
 import { SearchScreen } from './src/screens/SearchScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import {
+  ApkUpdateInfo,
+  checkForApkUpdate,
+  dismissApkVersion,
+} from './src/services/apkUpdateService';
+import {
   CloudBackupSnapshot,
   inspectCloudSignInConflict,
   mergeLocalAndCloudBackups,
   pushLocalBackupToCloud,
   replaceLocalWithCloudBackup,
+  runAutoCloudSyncIfDue,
   signInWithGoogleCustomTab,
   signOutFromCloud,
 } from './src/services/cloudSyncService';
+import { supabase } from './src/services/supabaseClient';
 import {
   importResolvedVibePayload,
   importVibeFromIncomingUri,
@@ -132,6 +143,7 @@ const MainNavigator: React.FC = () => {
   } = usePlayer();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
+  const [apkUpdateInfo, setApkUpdateInfo] = useState<ApkUpdateInfo | null>(null);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const [isCheckingOnboarding, setIsCheckingOnboarding] = useState<boolean>(true);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(true);
@@ -144,6 +156,7 @@ const MainNavigator: React.FC = () => {
 
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
+  const { colors, isChristmas } = useAppTheme();
 
   useEffect(() => {
     getAppProfile()
@@ -157,6 +170,55 @@ const MainNavigator: React.FC = () => {
         setIsCheckingOnboarding(false);
       });
   }, []);
+
+  // Keep Supabase token refresh alive on foreground and run 48-hour auto cloud sync when due
+  useEffect(() => {
+    const triggerAutoSync = () => {
+      runAutoCloudSyncIfDue()
+        .then((didSync) => {
+          if (didSync) {
+            refreshPlaylists().catch(() => {});
+          }
+        })
+        .catch(() => {});
+    };
+
+    if (supabase) {
+      supabase.auth.startAutoRefresh();
+    }
+    const launchTimer = setTimeout(triggerAutoSync, 1500);
+
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        if (supabase) supabase.auth.startAutoRefresh();
+        triggerAutoSync();
+        checkForApkUpdate()
+          .then((info) => {
+            if (info) setApkUpdateInfo(info);
+          })
+          .catch(() => {});
+      } else {
+        if (supabase) supabase.auth.stopAutoRefresh();
+      }
+    });
+
+    const apkTimer = setTimeout(() => {
+      checkForApkUpdate()
+        .then((info) => {
+          if (info) setApkUpdateInfo(info);
+        })
+        .catch(() => {});
+    }, 2500);
+
+    return () => {
+      clearTimeout(launchTimer);
+      clearTimeout(apkTimer);
+      sub.remove();
+      if (supabase) {
+        supabase.auth.stopAutoRefresh();
+      }
+    };
+  }, [refreshPlaylists]);
 
   // Handle cold & warm incoming .vibe files from WhatsApp / Files / Share Sheet
   const lastHandledIncomingRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -363,7 +425,7 @@ const MainNavigator: React.FC = () => {
   }
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       <StatusBar style="light" />
 
       <SafeAreaView style={styles.safeArea} edges={['top']}>
@@ -391,63 +453,114 @@ const MainNavigator: React.FC = () => {
 
       {/* Atmospheric Bottom Gradient Backdrop */}
       <LinearGradient
-        colors={['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', Colors.canvas]}
+        colors={
+          isChristmas
+            ? ['rgba(10, 18, 15, 0)', 'rgba(10, 18, 15, 0.92)', colors.canvas]
+            : ['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', colors.canvas]
+        }
         style={[styles.bottomFadeGradient, { height: bottomInset + 96 }]}
         pointerEvents="none"
       />
+
+      {/* Lightweight Seasonal Snowfall Overlay */}
+      <ChristmasSnowOverlay />
 
       {/* Persistent Docked Mini-Player */}
       <MiniPlayerPill />
 
       {/* Sleek Compact 3-Tab Bottom Navigation Bar */}
-      <View style={[styles.bottomBar, { paddingBottom: Math.max(bottomInset - 2, 4) }]}>
+      <View
+        style={[
+          styles.bottomBar,
+          {
+            paddingBottom: Math.max(bottomInset - 2, 4),
+            backgroundColor: colors.surfaceGlass,
+            borderTopColor: colors.borderSubtle,
+          },
+        ]}
+      >
         <TouchableOpacity
           onPress={() => handleTabSwitch('home')}
-          style={[styles.tabItem, activeTab === 'home' && !selectedPlaylist && styles.tabItemActive]}
+          style={[
+            styles.tabItem,
+            activeTab === 'home' &&
+              !selectedPlaylist && {
+                backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+              },
+          ]}
           activeOpacity={0.75}
         >
           <View style={styles.tabIconWrap}>
             <HomeIcon
               size={19}
-              color={activeTab === 'home' && !selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              color={activeTab === 'home' && !selectedPlaylist ? colors.mauve : colors.textSecondary}
               strokeWidth={activeTab === 'home' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, activeTab === 'home' && !selectedPlaylist && styles.tabLabelActive]}>
+          <Text
+            style={[
+              styles.tabLabel,
+              { color: colors.textSecondary },
+              activeTab === 'home' && !selectedPlaylist && { color: colors.mauve, fontWeight: '700' },
+            ]}
+          >
             Home
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => handleTabSwitch('search')}
-          style={[styles.tabItem, activeTab === 'search' && !selectedPlaylist && styles.tabItemActive]}
+          style={[
+            styles.tabItem,
+            activeTab === 'search' &&
+              !selectedPlaylist && {
+                backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+              },
+          ]}
           activeOpacity={0.75}
         >
           <View style={styles.tabIconWrap}>
             <SearchIcon
               size={19}
-              color={activeTab === 'search' && !selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              color={activeTab === 'search' && !selectedPlaylist ? colors.mauve : colors.textSecondary}
               strokeWidth={activeTab === 'search' && !selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, activeTab === 'search' && !selectedPlaylist && styles.tabLabelActive]}>
+          <Text
+            style={[
+              styles.tabLabel,
+              { color: colors.textSecondary },
+              activeTab === 'search' && !selectedPlaylist && { color: colors.mauve, fontWeight: '700' },
+            ]}
+          >
             Search
           </Text>
         </TouchableOpacity>
 
         <TouchableOpacity
           onPress={() => handleTabSwitch('library')}
-          style={[styles.tabItem, (activeTab === 'library' || !!selectedPlaylist) && styles.tabItemActive]}
+          style={[
+            styles.tabItem,
+            (activeTab === 'library' || !!selectedPlaylist) && {
+              backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.16)' : 'rgba(203, 166, 247, 0.14)',
+            },
+          ]}
           activeOpacity={0.75}
         >
           <View style={styles.tabIconWrap}>
             <LibraryIcon
               size={19}
-              color={activeTab === 'library' || !!selectedPlaylist ? Colors.mauve : Colors.textSecondary}
+              color={activeTab === 'library' || !!selectedPlaylist ? colors.mauve : colors.textSecondary}
               strokeWidth={activeTab === 'library' || !!selectedPlaylist ? 2.4 : 1.9}
             />
           </View>
-          <Text style={[styles.tabLabel, (activeTab === 'library' || !!selectedPlaylist) && styles.tabLabelActive]}>
+          <Text
+            style={[
+              styles.tabLabel,
+              { color: colors.textSecondary },
+              (activeTab === 'library' || !!selectedPlaylist) && { color: colors.mauve, fontWeight: '700' },
+            ]}
+          >
             Library
           </Text>
         </TouchableOpacity>
@@ -458,13 +571,28 @@ const MainNavigator: React.FC = () => {
 
       {/* Settings In-Tree Overlay (avoids nested Modals & keeps Toast visible) */}
       {isSettingsOpen && (
-        <View style={styles.settingsOverlay}>
+        <View style={[styles.settingsOverlay, { backgroundColor: colors.canvas }]}>
           <SettingsScreen onBack={() => setIsSettingsOpen(false)} />
         </View>
       )}
 
       {/* Tactile Toast (rendered last so it floats above sheets & overlays) */}
       <AppToast />
+
+      {/* OTA-Safe New APK Available Modal */}
+      <ApkUpdateModal
+        visible={!!apkUpdateInfo}
+        updateInfo={apkUpdateInfo}
+        onDismiss={() => {
+          if (apkUpdateInfo?.latestVersion) {
+            dismissApkVersion(`v${apkUpdateInfo.latestVersion}`).catch(() => {});
+          }
+          setApkUpdateInfo(null);
+        }}
+        onCopyLink={(url) => {
+          showToast(`Update link: ${url}`);
+        }}
+      />
     </View>
   );
 };

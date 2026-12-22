@@ -265,10 +265,18 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
   return results.filter((t) => t.durationSec >= 60 && t.durationSec <= 600);
 }
 
+const STREAM_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
+const streamMemoryCache = new Map<string, { url: string; expiresAt: number }>();
+
 /**
- * Resolves high-bitrate audio stream URL, checking the 2-hour SQLite cache first.
+ * Resolves high-bitrate audio stream URL, checking in-memory cache and 4-hour SQLite cache first.
  */
 export async function resolveStream(videoId: string, query?: string): Promise<string | null> {
+  const mem = streamMemoryCache.get(videoId);
+  if (mem && mem.expiresAt > Date.now()) {
+    return mem.url;
+  }
+
   const cachedUrl = await getCachedStreamUrl(videoId);
   if (
     cachedUrl &&
@@ -276,6 +284,7 @@ export async function resolveStream(videoId: string, query?: string): Promise<st
     !cachedUrl.includes('127.0.0.1') &&
     !cachedUrl.includes('192.168.')
   ) {
+    streamMemoryCache.set(videoId, { url: cachedUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
     return cachedUrl;
   }
 
@@ -285,7 +294,8 @@ export async function resolveStream(videoId: string, query?: string): Promise<st
     !resolvedUrl.includes('localhost') &&
     !resolvedUrl.includes('127.0.0.1')
   ) {
-    await setCachedStreamUrl(videoId, resolvedUrl);
+    streamMemoryCache.set(videoId, { url: resolvedUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
+    await setCachedStreamUrl(videoId, resolvedUrl, STREAM_CACHE_TTL_MS);
   }
   return resolvedUrl;
 }

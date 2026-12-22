@@ -78,6 +78,7 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
       artwork_url TEXT,
       local_uri TEXT NOT NULL,
       local_artwork_uri TEXT,
+      local_lyrics_uri TEXT,
       duration_sec INTEGER NOT NULL,
       downloaded_at INTEGER NOT NULL
     );
@@ -112,6 +113,13 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
     INSERT OR IGNORE INTO app_profile (id, has_completed_onboarding) VALUES (1, 0);
   `);
 
+  // Safely add local_lyrics_uri column to existing downloaded_tracks tables
+  try {
+    await database.execAsync('ALTER TABLE downloaded_tracks ADD COLUMN local_lyrics_uri TEXT;');
+  } catch {
+    // Column already exists
+  }
+
   // Safely deduplicate existing playlist_tracks before enforcing unique (playlist_id, video_id)
   try {
     await database.execAsync(`
@@ -137,6 +145,7 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
     seek_step: '5',
     smart_audio_match: 'true',
     loop_enabled: 'false',
+    christmas_theme: 'true',
   };
 
   for (const [key, val] of Object.entries(defaults)) {
@@ -584,12 +593,14 @@ export async function getSettings(): Promise<AppSettings> {
   const seekStep: SeekStep = (seekStepVal === 10 || seekStepVal === 15 ? seekStepVal : 5) as SeekStep;
   const smartAudioMatch = map.get('smart_audio_match') !== 'false';
   const loopEnabled = map.get('loop_enabled') === 'true';
+  const christmasTheme = map.get('christmas_theme') !== 'false';
 
   return {
     keepPlayingOnClose: keepPlaying,
     seekStep,
     smartAudioMatch,
     loopEnabled,
+    christmasTheme,
   };
 }
 
@@ -605,6 +616,8 @@ export async function updateSetting<K extends keyof AppSettings>(
       ? 'seek_step'
       : key === 'smartAudioMatch'
       ? 'smart_audio_match'
+      : key === 'christmasTheme'
+      ? 'christmas_theme'
       : 'loop_enabled';
 
   await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
@@ -694,8 +707,8 @@ export async function saveDownloadedTrack(track: DownloadedTrack): Promise<void>
     : 0;
   await db.runAsync(
     `INSERT OR REPLACE INTO downloaded_tracks 
-     (video_id, title, artist, artwork_url, local_uri, local_artwork_uri, duration_sec, downloaded_at) 
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+     (video_id, title, artist, artwork_url, local_uri, local_artwork_uri, local_lyrics_uri, duration_sec, downloaded_at) 
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       String(track.videoId),
       String(track.title || 'Unknown Track'),
@@ -703,6 +716,7 @@ export async function saveDownloadedTrack(track: DownloadedTrack): Promise<void>
       String(track.artworkUrl || ''),
       String(track.localUri),
       track.localArtworkUri || null,
+      track.localLyricsUri || null,
       safeDuration,
       Number.isFinite(Number(track.downloadedAt)) ? Number(track.downloadedAt) : Date.now(),
     ]
@@ -719,6 +733,7 @@ export async function getDownloadedTracks(): Promise<DownloadedTrack[]> {
       artwork_url: string;
       local_uri: string;
       local_artwork_uri: string | null;
+      local_lyrics_uri: string | null;
       duration_sec: number;
       downloaded_at: number;
     }>('SELECT * FROM downloaded_tracks ORDER BY downloaded_at DESC');
@@ -730,6 +745,7 @@ export async function getDownloadedTracks(): Promise<DownloadedTrack[]> {
       artworkUrl: r.artwork_url ?? '',
       localUri: r.local_uri,
       localArtworkUri: r.local_artwork_uri || undefined,
+      localLyricsUri: r.local_lyrics_uri || undefined,
       durationSec: r.duration_sec ?? 0,
       downloadedAt: r.downloaded_at ?? Date.now(),
     }));

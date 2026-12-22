@@ -34,13 +34,19 @@ export interface PlaybackState {
 
 function sanitizeTrack(track: Track): Track {
   const safeDuration = Number(track?.durationSec);
+  const rawStream =
+    typeof track?.streamUrl === 'string' && track.streamUrl.length > 0
+      ? track.streamUrl
+      : typeof (track as any)?.localUri === 'string' && (track as any).localUri.length > 0
+        ? (track as any).localUri
+        : null;
   return {
     videoId: String(track?.videoId || '').trim(),
     title: String(track?.title || 'Unknown Track'),
     artist: String(track?.artist || 'Unknown Artist'),
     artworkUrl: typeof track?.artworkUrl === 'string' ? track.artworkUrl : '',
     durationSec: Number.isFinite(safeDuration) && safeDuration > 0 ? Math.round(safeDuration) : 0,
-    streamUrl: typeof track?.streamUrl === 'string' && track.streamUrl.length > 0 ? track.streamUrl : null,
+    streamUrl: rawStream,
   };
 }
 
@@ -660,13 +666,66 @@ export async function consumePendingShareIntent(): Promise<IncomingVibeResolutio
   return null;
 }
 
-export async function getPendingSharedVibeContent(): Promise<string | null> {
+export function getPendingSharedVibeContent(): Promise<string | null> {
   if (VibeAudioNative?.getPendingSharedVibeContent) {
     try {
-      return await VibeAudioNative.getPendingSharedVibeContent();
+      return VibeAudioNative.getPendingSharedVibeContent();
     } catch (e) {
       console.warn('Native getPendingSharedVibeContent error', e);
     }
   }
-  return null;
+  return Promise.resolve(null);
+}
+
+export interface DownloadProgressEvent {
+  videoId: string;
+  status: 'queued' | 'downloading' | 'done' | 'failed';
+  error?: string | null;
+}
+
+export function enqueueBackgroundDownload(videoId: string, query: string, destPath: string): void {
+  if (VibeAudioNative?.enqueueBackgroundDownload) {
+    try {
+      VibeAudioNative.enqueueBackgroundDownload(videoId, query, destPath);
+    } catch (e) {
+      console.warn('Native enqueueBackgroundDownload error', e);
+    }
+  }
+}
+
+export function cancelBackgroundDownload(videoId: string): void {
+  if (VibeAudioNative?.cancelBackgroundDownload) {
+    try {
+      VibeAudioNative.cancelBackgroundDownload(videoId);
+    } catch (e) {
+      console.warn('Native cancelBackgroundDownload error', e);
+    }
+  }
+}
+
+export function cancelAllBackgroundDownloads(): void {
+  if (VibeAudioNative?.cancelAllBackgroundDownloads) {
+    try {
+      VibeAudioNative.cancelAllBackgroundDownloads();
+    } catch (e) {
+      console.warn('Native cancelAllBackgroundDownloads error', e);
+    }
+  }
+}
+
+export function addDownloadProgressListener(
+  listener: (event: DownloadProgressEvent) => void
+): Subscription {
+  if (nativeEventEmitter) {
+    return nativeEventEmitter.addListener('onDownloadProgress', (raw: any) => {
+      if (raw && raw.videoId) {
+        listener({
+          videoId: String(raw.videoId),
+          status: raw.status || 'queued',
+          error: raw.error ?? null,
+        });
+      }
+    });
+  }
+  return { remove: () => {} };
 }

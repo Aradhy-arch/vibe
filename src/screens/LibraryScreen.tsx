@@ -29,6 +29,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { Colors, Typography } from '../theme/catppuccin';
 import { DownloadedTrack, Playlist, Track } from '../types';
 import { importPlaylistFromUrl, pickAndParseVibePlaylist } from '../services/vibePlaylistService';
@@ -53,6 +54,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     removeDownload,
     showToast,
   } = usePlayer();
+  const { colors, isChristmas } = useAppTheme();
 
   const [activeTab, setActiveTab] = useState<'playlists' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -203,26 +205,33 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       {/* Top Gradient Header */}
       <LinearGradient
-        colors={['rgba(137, 180, 250, 0.16)', Colors.canvas]}
+        colors={
+          isChristmas
+            ? ['rgba(95, 211, 141, 0.18)', colors.canvas]
+            : ['rgba(137, 180, 250, 0.16)', colors.canvas]
+        }
         style={styles.topGradient}
       >
         <View style={styles.headerRow}>
-          <Text style={styles.headerTitle}>Your Library</Text>
+          <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Your Library</Text>
           <View style={styles.headerActions}>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 setIsImportModalOpen(true);
               }}
-              style={styles.pillBtn}
+              style={[
+                styles.pillBtn,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
               activeOpacity={0.8}
               accessibilityLabel="Import playlist"
             >
-              <FileDown size={15} color={Colors.mauve} />
-              <Text style={styles.pillBtnText}>Import</Text>
+              <FileDown size={15} color={colors.mauve} />
+              <Text style={[styles.pillBtnText, { color: colors.mauve }]}>Import</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -230,11 +239,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 setIsCreateModalOpen(true);
               }}
-              style={styles.iconCircle}
+              style={[
+                styles.iconCircle,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
               activeOpacity={0.8}
               accessibilityLabel="Create new playlist"
             >
-              <Plus size={19} color={Colors.textPrimary} />
+              <Plus size={19} color={colors.textPrimary} />
             </TouchableOpacity>
 
             {onOpenSettings && (
@@ -243,28 +255,43 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                   onOpenSettings();
                 }}
-                style={styles.iconCircle}
+                style={[
+                  styles.iconCircle,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                ]}
                 activeOpacity={0.8}
                 accessibilityLabel="Settings"
               >
-                <SettingsIcon size={18} color={Colors.textPrimary} />
+                <SettingsIcon size={18} color={colors.textPrimary} />
               </TouchableOpacity>
             )}
           </View>
         </View>
 
         {/* Tabs: Playlists | Offline */}
-        <View style={styles.tabBar}>
+        <View
+          style={[
+            styles.tabBar,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
               setActiveTab('playlists');
             }}
-            style={[styles.tabButton, activeTab === 'playlists' && styles.tabButtonActive]}
+            style={[
+              styles.tabButton,
+              activeTab === 'playlists' && { backgroundColor: colors.mauve },
+            ]}
             activeOpacity={0.8}
           >
             <Text
-              style={[styles.tabButtonText, activeTab === 'playlists' && styles.tabButtonTextActive]}
+              style={[
+                styles.tabButtonText,
+                { color: colors.textSecondary },
+                activeTab === 'playlists' && { color: colors.canvas, fontWeight: '700' },
+              ]}
             >
               Playlists ({playlists.length})
             </Text>
@@ -275,11 +302,18 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
               setActiveTab('downloaded');
             }}
-            style={[styles.tabButton, activeTab === 'downloaded' && styles.tabButtonActive]}
+            style={[
+              styles.tabButton,
+              activeTab === 'downloaded' && { backgroundColor: colors.mauve },
+            ]}
             activeOpacity={0.8}
           >
             <Text
-              style={[styles.tabButtonText, activeTab === 'downloaded' && styles.tabButtonTextActive]}
+              style={[
+                styles.tabButtonText,
+                { color: colors.textSecondary },
+                activeTab === 'downloaded' && { color: colors.canvas, fontWeight: '700' },
+              ]}
             >
               Downloaded ({downloadedTracks.length})
             </Text>

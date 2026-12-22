@@ -421,6 +421,8 @@ object NewPipeService {
                     downloadHttpClient.newCall(reqBuilder.build()).execute().use { res ->
                         if (res.isSuccessful) {
                             val body = res.body ?: return@use
+                            val expectedLength = body.contentLength()
+                            var totalWritten = 0L
                             body.byteStream().use { input ->
                                 FileOutputStream(tempFile).use { output ->
                                     val buffer = ByteArray(16 * 1024)
@@ -428,15 +430,22 @@ object NewPipeService {
                                         val read = input.read(buffer)
                                         if (read == -1) break
                                         output.write(buffer, 0, read)
+                                        totalWritten += read
                                     }
                                     output.flush()
                                 }
                             }
-                            if (tempFile.exists() && tempFile.length() > 16 * 1024) {
+                            val isComplete = expectedLength <= 0L || totalWritten >= expectedLength
+                            if (isComplete && tempFile.exists() && tempFile.length() >= 16 * 1024) {
                                 if (destFile.exists()) destFile.delete()
                                 if (tempFile.renameTo(destFile)) {
                                     return@withContext true
                                 }
+                            } else {
+                                Log.w(
+                                    TAG,
+                                    "Discarding incomplete download for $targetId (written=$totalWritten, expected=$expectedLength)"
+                                )
                             }
                         }
                     }

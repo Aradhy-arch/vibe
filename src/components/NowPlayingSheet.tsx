@@ -16,9 +16,12 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
+  withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -38,10 +41,13 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
+  Snowflake,
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import * as FileSystem from 'expo-file-system/legacy';
 import { usePlayer } from '../context/PlayerContext';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { getTrackLyrics, LyricLine, TrackLyrics } from '../services/lyricsService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { AddToPlaylistModal } from './AddToPlaylistModal';
@@ -53,13 +59,14 @@ const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 56, 336);
 const AnimatedLyricLine: React.FC<{
   text: string;
   isActive: boolean;
+  isChristmas: boolean;
   onPress: () => void;
-}> = React.memo(({ text, isActive, onPress }) => {
-  const opacity = useSharedValue(isActive ? 1.0 : 0.42);
+}> = React.memo(({ text, isActive, isChristmas, onPress }) => {
+  const opacity = useSharedValue(isActive ? 1.0 : 0.48);
   const scale = useSharedValue(isActive ? 1.05 : 1.0);
 
   useEffect(() => {
-    opacity.value = withTiming(isActive ? 1.0 : 0.42, { duration: 240 });
+    opacity.value = withTiming(isActive ? 1.0 : 0.48, { duration: 240 });
     scale.value = withSpring(isActive ? 1.05 : 1.0, { damping: 14, stiffness: 120 });
   }, [isActive, opacity, scale]);
 
@@ -77,7 +84,9 @@ const AnimatedLyricLine: React.FC<{
       <Animated.Text
         style={[
           styles.lyricLineText,
+          isChristmas && { color: '#A9B4AF' },
           isActive && styles.lyricLineActive,
+          isActive && isChristmas && { color: '#F2EFE9', textShadowColor: 'rgba(230, 192, 123, 0.45)', textShadowRadius: 8 },
           animatedStyle,
         ]}
       >
@@ -89,6 +98,7 @@ const AnimatedLyricLine: React.FC<{
 
 export const NowPlayingSheet: React.FC = () => {
   const insets = useSafeAreaInsets();
+  const { colors, isChristmas } = useAppTheme();
   const {
     playbackState,
     queue,
@@ -107,6 +117,7 @@ export const NowPlayingSheet: React.FC = () => {
     removeDownload,
     isDownloaded,
     isDownloading,
+    getDownloadedTrack,
     clearQueue,
     sleepTimerMode,
     sleepTimerRemainingSec,
@@ -169,6 +180,18 @@ export const NowPlayingSheet: React.FC = () => {
       }
       setIsLoadingLyrics(true);
       try {
+        const dl = getDownloadedTrack(currentTrack.videoId);
+        if (dl?.localLyricsUri) {
+          try {
+            const raw = await FileSystem.readAsStringAsync(dl.localLyricsUri);
+            const parsed = JSON.parse(raw) as TrackLyrics;
+            if (!isCancelled && parsed && (parsed.synced?.length || parsed.plain)) {
+              setLyrics(parsed);
+              return;
+            }
+          } catch {}
+        }
+
         const result = await getTrackLyrics(
           currentTrack.artist,
           currentTrack.title,
@@ -238,12 +261,32 @@ export const NowPlayingSheet: React.FC = () => {
   }, [setIsNowPlayingExpanded]);
 
   const sheetTranslateY = useSharedValue(0);
+  const festiveTwinkle = useSharedValue(0.82);
 
   useEffect(() => {
     if (isNowPlayingExpanded) {
       sheetTranslateY.value = 0;
     }
   }, [isNowPlayingExpanded, sheetTranslateY]);
+
+  useEffect(() => {
+    if (isNowPlayingExpanded && isChristmas) {
+      festiveTwinkle.value = withRepeat(
+        withSequence(
+          withTiming(1.0, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
+          withTiming(0.55, { duration: 1800, easing: Easing.inOut(Easing.ease) })
+        ),
+        -1,
+        true
+      );
+    } else {
+      festiveTwinkle.value = 0.85;
+    }
+  }, [isNowPlayingExpanded, isChristmas, festiveTwinkle]);
+
+  const ambientTwinkleStyle = useAnimatedStyle(() => ({
+    opacity: festiveTwinkle.value,
+  }));
 
   const dismissGesture = Gesture.Pan()
     .activeOffsetY([12, 9999])
@@ -331,81 +374,91 @@ export const NowPlayingSheet: React.FC = () => {
   if (!currentTrack || !isNowPlayingExpanded) return null;
 
   return (
-    <View style={styles.fullscreenOverlay}>
-        <LinearGradient
-          colors={['#2E224A', '#1B192B', Colors.canvas]}
-          locations={[0, 0.48, 1]}
-          style={StyleSheet.absoluteFill}
-        />
+    <View style={[styles.fullscreenOverlay, { backgroundColor: colors.canvas }]}>
+      <LinearGradient
+        colors={
+          isChristmas
+            ? ['#141A18', '#1C2522', '#2A1F20']
+            : ['#2E224A', '#1B192B', colors.canvas]
+        }
+        locations={[0, 0.48, 1]}
+        style={StyleSheet.absoluteFill}
+      />
 
-        <Animated.View
-          style={[
-            styles.content,
-            {
-              paddingTop: Math.max(insets.top, 12) + 4,
-              paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 20,
-            },
-            sheetAnimatedStyle,
-          ]}
-        >
-          {/* Header with dedicated center swipe-to-dismiss area so side buttons never get blocked */}
-          <View style={styles.header}>
+      <Animated.View
+        style={[
+          styles.content,
+          {
+            paddingTop: Math.max(insets.top, 12) + 4,
+            paddingBottom: insets.bottom > 0 ? insets.bottom + 8 : 20,
+          },
+          sheetAnimatedStyle,
+        ]}
+      >
+        {/* Header with dedicated center swipe-to-dismiss area so side buttons never get blocked */}
+        <View style={styles.header}>
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              closeSheet();
+            }}
+            style={styles.headerIconBtn}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityLabel="Collapse player"
+          >
+            <ChevronDown size={26} color={colors.textPrimary} />
+          </TouchableOpacity>
+
+          <GestureDetector gesture={dismissGesture}>
+            <View style={styles.headerCenterAbs} pointerEvents="box-none">
+              <View style={styles.headerGrabber} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
+                {isChristmas && <Snowflake size={10} color="#E6C07B" />}
+                <Text style={[styles.headerOverline, { color: isChristmas ? '#A9B4AF' : colors.textSecondary }]}>
+                  PLAYING NOW
+                </Text>
+                {isChristmas && <Snowflake size={10} color="#E6C07B" />}
+              </View>
+              <Text style={[styles.headerSource, { color: isChristmas ? '#E6C07B' : colors.mauve }]}>
+                {isTrackLoading
+                  ? 'Loading audio...'
+                  : downloaded
+                    ? 'Offline Library'
+                    : 'Studio Audio'}
+              </Text>
+            </View>
+          </GestureDetector>
+
+          <View style={styles.headerRightActions}>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                closeSheet();
+                setIsQueueVisible(false);
+                setIsLyricsVisible((prev) => !prev);
               }}
-              style={styles.headerIconBtn}
-              hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-              accessibilityLabel="Collapse player"
+              style={[
+                styles.headerIconBtn,
+                isLyricsVisible && { backgroundColor: colors.mauveGlow },
+              ]}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
+              accessibilityLabel="Toggle lyrics"
             >
-              <ChevronDown size={26} color={Colors.textPrimary} />
+              <Mic2 size={20} color={isLyricsVisible ? colors.mauve : colors.textSecondary} />
             </TouchableOpacity>
 
-            <GestureDetector gesture={dismissGesture}>
-              <View style={styles.headerCenter}>
-                <View style={styles.headerGrabber} />
-                <Text style={styles.headerOverline}>PLAYING NOW</Text>
-                <Text style={styles.headerSource}>
-                  {isTrackLoading
-                    ? 'Loading audio...'
-                    : downloaded
-                      ? 'Offline Library'
-                      : 'Studio Audio'}
-                </Text>
-              </View>
-            </GestureDetector>
-
-            <View style={styles.headerRightActions}>
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setIsQueueVisible(false);
-                  setIsLyricsVisible((prev) => !prev);
-                }}
-                style={[
-                  styles.headerIconBtn,
-                  isLyricsVisible && styles.headerIconBtnActive,
-                ]}
-                hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
-                accessibilityLabel="Toggle lyrics"
-              >
-                <Mic2 size={20} color={isLyricsVisible ? Colors.mauve : Colors.textSecondary} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setIsAddToPlaylistVisible(true);
-                }}
-                style={styles.headerIconBtn}
-                hitSlop={{ top: 10, bottom: 10, left: 8, right: 10 }}
-                accessibilityLabel="Add to playlist"
-              >
-                <ListPlus size={22} color={Colors.mauve} />
-              </TouchableOpacity>
-            </View>
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                setIsAddToPlaylistVisible(true);
+              }}
+              style={styles.headerIconBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 8, right: 10 }}
+              accessibilityLabel="Add to playlist"
+            >
+              <ListPlus size={22} color={colors.mauve} />
+            </TouchableOpacity>
           </View>
+        </View>
 
           {/* Main Showcase: Queue / Synced Lyrics / Hero Artwork */}
           {isQueueVisible ? (
@@ -463,44 +516,95 @@ export const NowPlayingSheet: React.FC = () => {
               )}
             </View>
           ) : isLyricsVisible ? (
-            <View style={styles.panelBox}>
+            <View
+              style={[
+                styles.panelBox,
+                isChristmas && {
+                  backgroundColor: 'rgba(20, 26, 24, 0.55)',
+                  borderColor: '#2A3631',
+                },
+              ]}
+            >
               {isLoadingLyrics ? (
                 <View style={styles.lyricsLoadingCenter}>
-                  <ActivityIndicator size="large" color={Colors.mauve} />
-                  <Text style={styles.lyricsLoadingText}>Fetching synced lyrics...</Text>
+                  <ActivityIndicator size="large" color={isChristmas ? '#E6C07B' : colors.mauve} />
+                  <Text style={[styles.lyricsLoadingText, isChristmas && { color: '#A9B4AF' }]}>
+                    Fetching synced lyrics...
+                  </Text>
                 </View>
               ) : lyrics?.synced && lyrics.synced.length > 0 ? (
-                <FlatList
-                  ref={lyricsListRef}
-                  data={lyrics.synced}
-                  keyExtractor={(_, i) => String(i)}
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={styles.lyricsListContent}
-                  onScrollToIndexFailed={() => {}}
-                  renderItem={({ item, index }) => (
-                    <AnimatedLyricLine
-                      text={item.text}
-                      isActive={index === activeLyricIndex}
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        seekTo(item.timeMs);
-                      }}
-                    />
-                  )}
-                />
+                <View style={{ flex: 1, position: 'relative' }}>
+                  <FlatList
+                    ref={lyricsListRef}
+                    data={lyrics.synced}
+                    keyExtractor={(_, i) => String(i)}
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.lyricsListContent}
+                    onScrollToIndexFailed={() => {}}
+                    renderItem={({ item, index }) => (
+                      <AnimatedLyricLine
+                        text={item.text}
+                        isActive={index === activeLyricIndex}
+                        isChristmas={isChristmas}
+                        onPress={() => {
+                          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                          seekTo(item.timeMs);
+                        }}
+                      />
+                    )}
+                  />
+                  <LinearGradient
+                    colors={[
+                      isChristmas ? 'rgba(20, 26, 24, 0.92)' : 'rgba(24, 24, 37, 0.9)',
+                      'transparent',
+                    ]}
+                    style={styles.lyricsFadeTop}
+                    pointerEvents="none"
+                  />
+                  <LinearGradient
+                    colors={[
+                      'transparent',
+                      isChristmas ? 'rgba(20, 26, 24, 0.92)' : 'rgba(24, 24, 37, 0.9)',
+                    ]}
+                    style={styles.lyricsFadeBottom}
+                    pointerEvents="none"
+                  />
+                </View>
               ) : lyrics?.plain ? (
-                <ScrollView
-                  showsVerticalScrollIndicator={false}
-                  contentContainerStyle={styles.plainLyricsContent}
-                  style={{ flex: 1, width: '100%' }}
-                >
-                  <Text style={styles.plainLyricsText}>{lyrics.plain}</Text>
-                </ScrollView>
+                <View style={{ flex: 1, position: 'relative' }}>
+                  <ScrollView
+                    showsVerticalScrollIndicator={false}
+                    contentContainerStyle={styles.plainLyricsContent}
+                    style={{ flex: 1, width: '100%' }}
+                  >
+                    <Text style={[styles.plainLyricsText, isChristmas && { color: '#F2EFE9' }]}>
+                      {lyrics.plain}
+                    </Text>
+                  </ScrollView>
+                  <LinearGradient
+                    colors={[
+                      isChristmas ? 'rgba(20, 26, 24, 0.92)' : 'rgba(24, 24, 37, 0.9)',
+                      'transparent',
+                    ]}
+                    style={styles.lyricsFadeTop}
+                    pointerEvents="none"
+                  />
+                  <LinearGradient
+                    colors={[
+                      'transparent',
+                      isChristmas ? 'rgba(20, 26, 24, 0.92)' : 'rgba(24, 24, 37, 0.9)',
+                    ]}
+                    style={styles.lyricsFadeBottom}
+                    pointerEvents="none"
+                  />
+                </View>
               ) : (
                 <View style={styles.lyricsLoadingCenter}>
-                  <Mic2 size={36} color={Colors.textMuted} />
-                  <Text style={styles.noLyricsTitle}>No Lyrics Found</Text>
-                  <Text style={styles.noLyricsSubtitle}>
+                  <Mic2 size={36} color={isChristmas ? '#A9B4AF' : Colors.textMuted} />
+                  <Text style={[styles.noLyricsTitle, isChristmas && { color: '#F2EFE9' }]}>
+                    No Lyrics Found
+                  </Text>
+                  <Text style={[styles.noLyricsSubtitle, isChristmas && { color: '#A9B4AF' }]}>
                     Lyrics for "{currentTrack.title}" are not cataloged yet.
                   </Text>
                 </View>
@@ -508,7 +612,16 @@ export const NowPlayingSheet: React.FC = () => {
             </View>
           ) : (
             <View style={styles.artworkContainer}>
-              <View style={styles.ambientGlow} />
+              <Animated.View
+                style={[
+                  styles.ambientGlow,
+                  {
+                    backgroundColor: isChristmas ? 'rgba(95, 211, 141, 0.24)' : colors.mauveGlow,
+                    shadowColor: isChristmas ? colors.peach : colors.mauve,
+                  },
+                  ambientTwinkleStyle,
+                ]}
+              />
               <SongArtwork
                 uri={currentTrack.artworkUrl}
                 size={ARTWORK_SIZE}
@@ -533,7 +646,8 @@ export const NowPlayingSheet: React.FC = () => {
               onPress={handleDownloadToggle}
               style={[
                 styles.downloadCircle,
-                downloaded && styles.downloadCircleActive,
+                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
+                downloaded && (isChristmas ? { borderColor: '#E6C07B', backgroundColor: 'rgba(230, 192, 123, 0.14)' } : styles.downloadCircleActive),
               ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel={
@@ -541,11 +655,11 @@ export const NowPlayingSheet: React.FC = () => {
               }
             >
               {downloading ? (
-                <ActivityIndicator size="small" color={Colors.mauve} />
+                <ActivityIndicator size="small" color={isChristmas ? '#E6C07B' : Colors.mauve} />
               ) : downloaded ? (
-                <Check size={20} color={Colors.green} strokeWidth={2.5} />
+                <Check size={20} color={isChristmas ? '#E6C07B' : Colors.green} strokeWidth={2.5} />
               ) : (
-                <Download size={20} color={Colors.textSecondary} />
+                <Download size={20} color={isChristmas ? '#A9B4AF' : Colors.textSecondary} />
               )}
             </TouchableOpacity>
           </View>
@@ -564,7 +678,10 @@ export const NowPlayingSheet: React.FC = () => {
                 <View
                   style={[
                     styles.scrubberFill,
-                    { width: `${progressRatio * 100}%` },
+                    {
+                      width: `${progressRatio * 100}%`,
+                      backgroundColor: isChristmas ? colors.peach : colors.mauve,
+                    },
                   ]}
                 />
                 <View
@@ -613,15 +730,18 @@ export const NowPlayingSheet: React.FC = () => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                 togglePlayPause();
               }}
-              style={styles.playPauseButton}
+              style={[
+                styles.playPauseButton,
+                { backgroundColor: isChristmas ? colors.peach : '#CDD6F4' },
+              ]}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
               {isTrackLoading ? (
-                <ActivityIndicator size="small" color={Colors.canvas} />
+                <ActivityIndicator size="small" color={colors.canvas} />
               ) : playbackState.isPlaying ? (
-                <Pause size={32} color={Colors.canvas} fill={Colors.canvas} />
+                <Pause size={32} color={colors.canvas} fill={colors.canvas} />
               ) : (
-                <Play size={32} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 3 }} />
+                <Play size={32} color={colors.canvas} fill={colors.canvas} style={{ marginLeft: 3 }} />
               )}
             </TouchableOpacity>
 
@@ -660,7 +780,11 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.utilityPill,
-                sleepTimerMode !== 'off' && styles.utilityPillActive,
+                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
+                sleepTimerMode !== 'off' &&
+                  (isChristmas
+                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
+                    : styles.utilityPillActive),
               ]}
               activeOpacity={0.8}
               accessibilityLabel="Sleep timer"
@@ -858,6 +982,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'center',
     paddingVertical: 6,
+    position: 'relative',
+    minHeight: 48,
+  },
+  headerCenterAbs: {
+    position: 'absolute',
+    left: 52,
+    right: 84,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   headerIconBtn: {
     width: 38,
@@ -918,15 +1051,29 @@ const styles = StyleSheet.create({
   },
   panelBox: {
     width: ARTWORK_SIZE,
-    height: ARTWORK_SIZE,
+    height: ARTWORK_SIZE - 10,
     alignSelf: 'center',
     backgroundColor: 'rgba(24, 24, 37, 0.78)',
     borderColor: Colors.border,
     borderWidth: 1,
     borderRadius: 20,
     overflow: 'hidden',
-    marginVertical: 8,
+    marginVertical: 6,
     padding: 14,
+  },
+  lyricsFadeTop: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 26,
+  },
+  lyricsFadeBottom: {
+    position: 'absolute',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    height: 26,
   },
   panelHeader: {
     flexDirection: 'row',
@@ -1154,7 +1301,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    marginTop: 2,
+    marginTop: 4,
+    marginBottom: 4,
   },
   utilityPill: {
     flex: 1,

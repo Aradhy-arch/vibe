@@ -20,6 +20,7 @@ import {
   RefreshCw,
   Search as SearchIcon,
   Settings as SettingsIcon,
+  Snowflake,
   Sparkles,
   X,
 } from 'lucide-react-native';
@@ -31,6 +32,7 @@ import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { VibeLogo } from '../components/VibeLogo';
 import { usePlayer } from '../context/PlayerContext';
 import { getAppProfile, removeLikedTrack, saveLikedTrack } from '../db/database';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
 import { getRotatingGreeting } from '../utils/greetings';
 import {
@@ -63,6 +65,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     recents,
     showToast,
   } = usePlayer();
+  const { colors, isChristmas } = useAppTheme();
 
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
@@ -253,7 +256,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.canvas }]}
       contentContainerStyle={styles.scrollContent}
       showsVerticalScrollIndicator={false}
       refreshControl={
@@ -267,24 +270,41 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               .catch(() => {});
             loadRecommendations();
           }}
-          tintColor={Colors.mauve}
-          colors={[Colors.mauve]}
+          tintColor={colors.mauve}
+          colors={[colors.mauve]}
         />
       }
     >
-      {/* Atmospheric Spotify-Inspired Greeting Header */}
+      {/* Atmospheric Holiday / Spotify-Inspired Greeting Header */}
       <LinearGradient
-        colors={['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', Colors.canvas]}
+        colors={
+          isChristmas
+            ? ['rgba(95, 211, 141, 0.20)', 'rgba(230, 90, 108, 0.10)', colors.canvas]
+            : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
+        }
         locations={[0, 0.55, 1]}
         style={styles.heroGradient}
       >
         <View style={styles.headerRow}>
           <View style={{ flex: 1, marginRight: 12 }}>
-            <View style={styles.brandBadge}>
-              <VibeLogo size={13} />
-              <Text style={styles.brandBadgeText}>vibe</Text>
+            <View
+              style={[
+                styles.brandBadge,
+                {
+                  backgroundColor: isChristmas
+                    ? 'rgba(95, 211, 141, 0.16)'
+                    : 'rgba(203, 166, 247, 0.14)',
+                  borderColor: colors.borderAccent,
+                },
+              ]}
+            >
+              <VibeLogo size={17} santaHat={isChristmas} />
+              <Text style={[styles.brandBadgeText, { color: isChristmas ? colors.peach : colors.mauve }]}>
+                vibe
+              </Text>
+              {isChristmas && <Snowflake size={11} color={colors.peach} />}
             </View>
-            <Text style={styles.greetingText} numberOfLines={2}>
+            <Text style={[styles.greetingText, { color: colors.textPrimary }]} numberOfLines={2}>
               {getRotatingGreeting(displayName, greetingSeed)}
             </Text>
           </View>
@@ -295,10 +315,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenSearch();
               }}
-              style={styles.iconCircle}
+              style={[styles.iconCircle, { backgroundColor: colors.surface, borderColor: colors.border }]}
               accessibilityLabel="Search music"
             >
-              <SearchIcon size={19} color={Colors.textPrimary} />
+              <SearchIcon size={19} color={colors.textPrimary} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -306,10 +326,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenSettings();
               }}
-              style={styles.iconCircle}
+              style={[styles.iconCircle, { backgroundColor: colors.surface, borderColor: colors.border }]}
               accessibilityLabel="Settings"
             >
-              <SettingsIcon size={19} color={Colors.textPrimary} />
+              <SettingsIcon size={19} color={colors.textPrimary} />
             </TouchableOpacity>
           </View>
         </View>
@@ -331,10 +351,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                   setActiveFilter(tab);
                 }}
-                style={[styles.filterChip, active && styles.filterChipActive]}
+                style={[
+                  styles.filterChip,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  active && { backgroundColor: colors.mauveGlow, borderColor: colors.mauve },
+                ]}
                 activeOpacity={0.8}
               >
-                <Text style={[styles.filterChipText, active && styles.filterChipTextActive]}>
+                <Text
+                  style={[
+                    styles.filterChipText,
+                    { color: colors.textSecondary },
+                    active && { color: colors.mauve, fontWeight: '700' },
+                  ]}
+                >
                   {label}
                 </Text>
               </TouchableOpacity>
@@ -707,7 +737,7 @@ const styles = StyleSheet.create({
   },
   heroGradient: {
     paddingHorizontal: 18,
-    paddingTop: 12,
+    paddingTop: 18,
     paddingBottom: 10,
   },
   headerRow: {
@@ -727,6 +757,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 9,
     paddingVertical: 3,
     marginBottom: 4,
+    overflow: 'visible',
   },
   brandBadgeText: {
     color: Colors.mauve,

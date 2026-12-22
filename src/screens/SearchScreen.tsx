@@ -16,6 +16,7 @@ import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
+import { useAppTheme } from '../hooks/useAppTheme';
 import { searchTracks as searchMusicTracks } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
@@ -41,6 +42,7 @@ export const SearchScreen: React.FC = () => {
     showToast,
     settings,
   } = usePlayer();
+  const { colors } = useAppTheme();
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -102,15 +104,8 @@ export const SearchScreen: React.FC = () => {
     async (selectedTrack: Track) => {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
       await playTrack(selectedTrack, [selectedTrack], 0);
-
-      try {
-        const related = await VibeAudio.getRelatedTracks(selectedTrack.videoId);
-        if (Array.isArray(related) && related.length > 0) {
-          addMultipleToQueue(related.slice(0, 4));
-        }
-      } catch {}
     },
-    [playTrack, addMultipleToQueue]
+    [playTrack]
   );
 
   const formatDuration = (sec: number) => {
@@ -121,18 +116,23 @@ export const SearchScreen: React.FC = () => {
   };
 
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       {/* Top Search Header */}
       <View style={styles.header}>
-        <Text style={styles.headerTitle}>Search</Text>
-        <View style={styles.searchBox}>
-          <SearchIcon size={18} color={Colors.textSecondary} />
+        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Search</Text>
+        <View
+          style={[
+            styles.searchBox,
+            { backgroundColor: colors.surface, borderColor: colors.border },
+          ]}
+        >
+          <SearchIcon size={18} color={colors.textSecondary} />
           <TextInput
             ref={searchInputRef}
             autoFocus
-            style={styles.input}
+            style={[styles.input, { color: colors.textPrimary }]}
             placeholder="What do you want to listen to?"
-            placeholderTextColor={Colors.textMuted}
+            placeholderTextColor={colors.textMuted}
             value={query}
             onChangeText={setQuery}
             returnKeyType="search"
@@ -149,7 +149,7 @@ export const SearchScreen: React.FC = () => {
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               style={styles.clearBtn}
             >
-              <X size={16} color={Colors.textSecondary} />
+              <X size={16} color={colors.textSecondary} />
             </TouchableOpacity>
           )}
         </View>
