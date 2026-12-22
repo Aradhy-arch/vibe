@@ -27,20 +27,6 @@ function withApkSizeOptimizations(config) {
         config.modResults.push({ type: 'property', key, value });
       }
     }
-    const downloadServiceName = 'app.vibe.audio.VibeDownloadService';
-    const downloadServiceExists = app.service.some(
-      (s) => s.$ && s.$['android:name'] === downloadServiceName
-    );
-    if (!downloadServiceExists) {
-      app.service.push({
-        $: {
-          'android:name': downloadServiceName,
-          'android:exported': 'false',
-          'android:foregroundServiceType': 'dataSync',
-        },
-      });
-    }
-
     return config;
   });
 }
@@ -53,20 +39,6 @@ function withJitpackRepository(config) {
         `allprojects {\n    repositories {\n        maven { url 'https://www.jitpack.io' }`
       );
     }
-    const downloadServiceName = 'app.vibe.audio.VibeDownloadService';
-    const downloadServiceExists = app.service.some(
-      (s) => s.$ && s.$['android:name'] === downloadServiceName
-    );
-    if (!downloadServiceExists) {
-      app.service.push({
-        $: {
-          'android:name': downloadServiceName,
-          'android:exported': 'false',
-          'android:foregroundServiceType': 'dataSync',
-        },
-      });
-    }
-
     return config;
   });
 }
@@ -97,20 +69,6 @@ function withCoreLibraryDesugaring(config) {
     }
 
     config.modResults.contents = contents;
-    const downloadServiceName = 'app.vibe.audio.VibeDownloadService';
-    const downloadServiceExists = app.service.some(
-      (s) => s.$ && s.$['android:name'] === downloadServiceName
-    );
-    if (!downloadServiceExists) {
-      app.service.push({
-        $: {
-          'android:name': downloadServiceName,
-          'android:exported': 'false',
-          'android:foregroundServiceType': 'dataSync',
-        },
-      });
-    }
-
     return config;
   });
 }

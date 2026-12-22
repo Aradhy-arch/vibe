@@ -196,7 +196,9 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener, VibeDown
 
         OnDestroy {
             pendingActions.clear()
+            pendingDownloadActions.clear()
             service?.setPlaybackListener(null)
+            downloadService?.setDownloadListener(null)
             val context = appContext.reactContext?.applicationContext
             if (isBound && context != null) {
                 try {
@@ -205,6 +207,14 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener, VibeDown
                     e.printStackTrace()
                 }
                 isBound = false
+            }
+            if (isDownloadBound && context != null) {
+                try {
+                    context.unbindService(downloadServiceConnection)
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                }
+                isDownloadBound = false
             }
             moduleScope.cancel()
         }
