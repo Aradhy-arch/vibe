@@ -26,11 +26,15 @@ Builds:
   - versionName: 1.0.0
     versionCode: 1
     commit: v1.0.0
-    nodejs: 20
-    subdir: android
+    subdir: android/app
     gradle:
-      - assembleRelease
+      - yes
     prebuild:
-      - npm ci
-      - printf "EXPO_PUBLIC_SUPABASE_URL=https://muzeoievccmchfluovrd.supabase.co\nEXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_4wA3HkVyZmZKEk_vR8wwNA_rfFplPBs\n" > .env
-      - npx expo prebuild --platform android --no-install
+      - cd ../.. && npm ci
+      - printf "EXPO_PUBLIC_SUPABASE_URL=https://muzeoievccmchfluovrd.supabase.co\nEXPO_PUBLIC_SUPABASE_ANON_KEY=sb_publishable_4wA3HkVyZmZKEk_vR8wwNA_rfFplPBs\n" > ../../.env
+      - cd ../.. && npx expo prebuild --platform android --no-install
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 1.0.0
+CurrentVersionCode: 1
