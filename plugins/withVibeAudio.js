@@ -96,6 +96,7 @@ module.exports = function withVibeAudio(config) {
       'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
       'android.permission.WAKE_LOCK',
       'android.permission.POST_NOTIFICATIONS',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
     ];
 
     requiredPermissions.forEach((permissionName) => {

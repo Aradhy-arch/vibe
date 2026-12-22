@@ -28,6 +28,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       'android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK',
       'android.permission.WAKE_LOCK',
       'android.permission.POST_NOTIFICATIONS',
+      'android.permission.REQUEST_INSTALL_PACKAGES',
     ],
   },
   plugins: [

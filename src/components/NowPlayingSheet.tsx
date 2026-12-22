@@ -63,12 +63,12 @@ const AnimatedLyricLine: React.FC<{
   isChristmas: boolean;
   onPress: () => void;
 }> = React.memo(({ text, isActive, isChristmas, onPress }) => {
-  const opacity = useSharedValue(isActive ? 1.0 : 0.48);
-  const scale = useSharedValue(isActive ? 1.05 : 1.0);
+  const opacity = useSharedValue(isActive ? 1.0 : 0.55);
+  const scale = useSharedValue(isActive ? 1.04 : 1.0);
 
   useEffect(() => {
-    opacity.value = withTiming(isActive ? 1.0 : 0.48, { duration: 240 });
-    scale.value = withSpring(isActive ? 1.05 : 1.0, { damping: 14, stiffness: 120 });
+    opacity.value = withTiming(isActive ? 1.0 : 0.55, { duration: 240 });
+    scale.value = withSpring(isActive ? 1.04 : 1.0, { damping: 14, stiffness: 120 });
   }, [isActive, opacity, scale]);
 
   const animatedStyle = useAnimatedStyle(() => ({
@@ -89,13 +89,7 @@ const AnimatedLyricLine: React.FC<{
           isActive && styles.lyricLineActive,
           isActive &&
             isChristmas && {
-              color: '#F2EFE9',
-              backgroundColor: 'rgba(230, 192, 123, 0.14)',
-              borderRadius: 10,
-              paddingHorizontal: 10,
-              paddingVertical: 4,
-              textShadowColor: 'rgba(230, 192, 123, 0.5)',
-              textShadowRadius: 8,
+              color: '#E6C07B',
             },
           animatedStyle,
         ]}

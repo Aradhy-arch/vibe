@@ -1,17 +1,30 @@
 import Constants from 'expo-constants';
+import * as FileSystem from 'expo-file-system/legacy';
 import { getDatabase } from '../db/database';
 
 const GITHUB_LATEST_RELEASE_URL =
   'https://api.github.com/repos/Aradhy-arch/vibe/releases/latest';
+const GITHUB_RELEASES_PAGE_URL =
+  'https://github.com/Aradhy-arch/vibe/releases/latest';
 const DEFAULT_FALLBACK_APK_URL = 'https://try-vibe.pages.dev';
 const DISMISSED_APK_KEY = 'dismissed_apk_update_version';
+const APK_CACHE_FILENAME = 'vibe-update.apk';
 
 export interface ApkUpdateInfo {
   currentVersion: string;
   latestVersion: string;
   changelogBullets: string[];
   apkUrl: string;
+  releaseUrl: string;
+  hasDirectApk: boolean;
+  apkSizeBytes?: number;
   forceUpdate: boolean;
+}
+
+export interface ApkDownloadProgress {
+  writtenBytes: number;
+  totalBytes: number;
+  progress: number;
 }
 
 function parseSemver(raw: string): number[] {
@@ -95,7 +108,12 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
     const data = (await res.json()) as {
       tag_name?: string;
       body?: string;
-      assets?: Array<{ name?: string; browser_download_url?: string }>;
+      html_url?: string;
+      assets?: Array<{
+        name?: string;
+        size?: number;
+        browser_download_url?: string;
+      }>;
     };
 
     const latestVersion = (data.tag_name || '').trim();
@@ -115,6 +133,7 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
           a.browser_download_url.toLowerCase().endsWith('.apk'))
     );
 
+    const releaseUrl = data.html_url || GITHUB_RELEASES_PAGE_URL;
     const apkUrl = apkAsset?.browser_download_url || DEFAULT_FALLBACK_APK_URL;
     const changelogBullets = extractBullets(data.body || '');
 
@@ -123,9 +142,79 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
       latestVersion: latestVersion.replace(/^v/i, ''),
       changelogBullets,
       apkUrl,
+      releaseUrl,
+      hasDirectApk: Boolean(apkAsset?.browser_download_url),
+      apkSizeBytes: typeof apkAsset?.size === 'number' ? apkAsset.size : undefined,
       forceUpdate: false,
     };
   } catch {
     return null;
   }
+}
+
+export function createApkDownloadTask(
+  apkUrl: string,
+  expectedSizeBytes: number | undefined,
+  onProgress: (progress: ApkDownloadProgress) => void
+) {
+  const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
+  const destUri = `${baseDir}${APK_CACHE_FILENAME}`;
+
+  const downloadResumable = FileSystem.createDownloadResumable(
+    apkUrl,
+    destUri,
+    {
+      headers: {
+        'User-Agent': 'VibeMusic/1.0',
+      },
+    },
+    (event) => {
+      const total =
+        event.totalBytesExpectedToWrite > 0
+          ? event.totalBytesExpectedToWrite
+          : expectedSizeBytes || 0;
+      const written = event.totalBytesWritten || 0;
+      const ratio = total > 0 ? Math.max(0, Math.min(written / total, 1)) : 0;
+      onProgress({
+        writtenBytes: written,
+        totalBytes: total,
+        progress: ratio,
+      });
+    }
+  );
+
+  return {
+    destUri,
+    start: async (): Promise<string> => {
+      try {
+        await FileSystem.deleteAsync(destUri, { idempotent: true });
+      } catch {}
+
+      const result = await downloadResumable.downloadAsync();
+      if (!result || !result.uri) {
+        throw new Error('Download was cancelled or returned no file.');
+      }
+      if (result.status && (result.status < 200 || result.status >= 300)) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+        throw new Error(`GitHub returned HTTP ${result.status}`);
+      }
+
+      const info = await FileSystem.getInfoAsync(result.uri);
+      const fileSize = info.exists && 'size' in info && typeof info.size === 'number' ? info.size : 0;
+      if (!info.exists || fileSize < 1_000_000) {
+        await FileSystem.deleteAsync(destUri, { idempotent: true }).catch(() => {});
+        throw new Error('Downloaded APK file looks incomplete.');
+      }
+
+      return result.uri;
+    },
+    cancel: async () => {
+      try {
+        await downloadResumable.pauseAsync();
+      } catch {}
+      try {
+        await FileSystem.deleteAsync(destUri, { idempotent: true });
+      } catch {}
+    },
+  };
 }

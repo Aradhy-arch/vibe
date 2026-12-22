@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Linking,
   Modal,
@@ -8,10 +8,15 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Download } from 'lucide-react-native';
+import { CheckCircle2, Download, ExternalLink, PackageCheck, ShieldAlert, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import * as VibeAudio from '../../modules/vibe-audio';
 import { useAppTheme } from '../hooks/useAppTheme';
-import { ApkUpdateInfo } from '../services/apkUpdateService';
+import {
+  ApkDownloadProgress,
+  ApkUpdateInfo,
+  createApkDownloadTask,
+} from '../services/apkUpdateService';
 import { VibeLogo } from './VibeLogo';
 
 interface ApkUpdateModalProps {
@@ -21,6 +26,12 @@ interface ApkUpdateModalProps {
   onCopyLink?: (url: string) => void;
 }
 
+type InstallStage = 'idle' | 'downloading' | 'ready' | 'permission_needed' | 'error';
+
+function formatMb(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
 export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   visible,
   updateInfo,
@@ -28,6 +39,28 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   onCopyLink,
 }) => {
   const { colors, isChristmas } = useAppTheme();
+  const [stage, setStage] = useState<InstallStage>('idle');
+  const [progressState, setProgressState] = useState<ApkDownloadProgress>({
+    writtenBytes: 0,
+    totalBytes: 0,
+    progress: 0,
+  });
+  const [downloadedUri, setDownloadedUri] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const downloadTaskRef = useRef<ReturnType<typeof createApkDownloadTask> | null>(null);
+  const cancelledRef = useRef(false);
+
+  useEffect(() => {
+    if (!visible) {
+      cancelledRef.current = true;
+      downloadTaskRef.current?.cancel().catch(() => {});
+      downloadTaskRef.current = null;
+      setStage('idle');
+      setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
+      setDownloadedUri(null);
+      setErrorMsg(null);
+    }
+  }, [visible]);
 
   if (!visible || !updateInfo) return null;
 
@@ -36,20 +69,90 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   const borderCol = isChristmas ? '#2A3631' : '#313244';
   const accentCol = isChristmas ? '#E05A5A' : '#CBA6F7';
   const pillCol = isChristmas ? '#E6C07B' : '#CBA6F7';
+  const successCol = isChristmas ? '#4A9E74' : '#A6E3A1';
 
-  const handleDownload = () => {
+  const canInstallInApp = updateInfo.hasDirectApk && VibeAudio.hasNativeApkInstaller();
+
+  const triggerNativeInstall = async (localUri: string) => {
+    const res = await VibeAudio.installApk(localUri);
+    if (res === 'launched') {
+      setStage('ready');
+    } else if (res === 'permission_required') {
+      setStage('permission_needed');
+    } else if (res === 'unsupported') {
+      Linking.openURL(updateInfo.apkUrl).catch(() => {});
+    } else {
+      setErrorMsg('Could not open Android package installer. Use the browser link below.');
+      setStage('error');
+    }
+  };
+
+  const handlePrimaryAction = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    Linking.openURL(updateInfo.apkUrl).catch(() => {
-      onCopyLink?.(updateInfo.apkUrl);
+
+    if (stage === 'ready' || stage === 'permission_needed') {
+      if (downloadedUri) {
+        await triggerNativeInstall(downloadedUri);
+        return;
+      }
+    }
+
+    if (!canInstallInApp) {
+      Linking.openURL(updateInfo.apkUrl).catch(() => {
+        onCopyLink?.(updateInfo.apkUrl);
+      });
+      return;
+    }
+
+    cancelledRef.current = false;
+    setErrorMsg(null);
+    setProgressState({
+      writtenBytes: 0,
+      totalBytes: updateInfo.apkSizeBytes || 0,
+      progress: 0,
     });
+    setStage('downloading');
+
+    const task = createApkDownloadTask(
+      updateInfo.apkUrl,
+      updateInfo.apkSizeBytes,
+      (prog) => setProgressState(prog)
+    );
+    downloadTaskRef.current = task;
+
+    try {
+      const localUri = await task.start();
+      downloadTaskRef.current = null;
+      if (cancelledRef.current) return;
+      setDownloadedUri(localUri);
+      setStage('ready');
+      await triggerNativeInstall(localUri);
+    } catch (e: any) {
+      downloadTaskRef.current = null;
+      if (cancelledRef.current) return;
+      setErrorMsg(e?.message || 'Download interrupted. Try opening in browser.');
+      setStage('error');
+    }
+  };
+
+  const handleCancelDownload = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    cancelledRef.current = true;
+    await downloadTaskRef.current?.cancel().catch(() => {});
+    downloadTaskRef.current = null;
+    setStage('idle');
+    setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
   };
 
   const handleOpenWebsite = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    Linking.openURL(updateInfo.apkUrl || 'https://try-vibe.pages.dev').catch(() => {
-      onCopyLink?.(updateInfo.apkUrl || 'https://try-vibe.pages.dev');
+    const targetUrl = updateInfo.apkUrl || updateInfo.releaseUrl || 'https://try-vibe.pages.dev';
+    Linking.openURL(targetUrl).catch(() => {
+      onCopyLink?.(targetUrl);
     });
   };
+
+  const pct = Math.round(progressState.progress * 100);
 
   return (
     <Modal
@@ -57,14 +160,18 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
       transparent
       animationType="fade"
       onRequestClose={() => {
-        if (!updateInfo.forceUpdate) onDismiss();
+        if (stage === 'downloading') {
+          handleCancelDownload();
+        } else if (!updateInfo.forceUpdate) {
+          onDismiss();
+        }
       }}
     >
       <View style={styles.backdrop}>
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={() => {
-            if (!updateInfo.forceUpdate) onDismiss();
+            if (!updateInfo.forceUpdate && stage !== 'downloading') onDismiss();
           }}
         />
         <View
@@ -121,16 +228,121 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
             ))}
           </View>
 
-          <TouchableOpacity
-            onPress={handleDownload}
-            style={[styles.ctaBtn, { backgroundColor: accentCol }]}
-            activeOpacity={0.85}
-          >
-            <Download size={17} color="#11111B" strokeWidth={2.5} />
-            <Text style={styles.ctaText}>Download New APK</Text>
-          </TouchableOpacity>
+          {stage === 'downloading' ? (
+            <View
+              style={[
+                styles.progressCard,
+                { backgroundColor: innerBg, borderColor: borderCol },
+              ]}
+            >
+              <View style={styles.progressTopRow}>
+                <Text style={[styles.progressLabel, { color: colors.textPrimary }]}>
+                  Downloading v{updateInfo.latestVersion}...
+                </Text>
+                <Text style={[styles.progressPct, { color: pillCol }]}>{pct}%</Text>
+              </View>
 
-          {!updateInfo.forceUpdate && (
+              <View
+                style={[
+                  styles.progressTrack,
+                  { backgroundColor: isChristmas ? '#141A18' : '#181825' },
+                ]}
+              >
+                <View
+                  style={[
+                    styles.progressFill,
+                    {
+                      width: `${Math.max(4, pct)}%`,
+                      backgroundColor: pillCol,
+                    },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.progressBottomRow}>
+                <Text style={[styles.progressBytes, { color: colors.textSecondary }]}>
+                  {progressState.totalBytes > 0
+                    ? `${formatMb(progressState.writtenBytes)} / ${formatMb(progressState.totalBytes)}`
+                    : formatMb(progressState.writtenBytes)}
+                </Text>
+                <TouchableOpacity
+                  onPress={handleCancelDownload}
+                  style={styles.cancelDownloadBtn}
+                  activeOpacity={0.75}
+                >
+                  <X size={13} color={colors.textMuted} />
+                  <Text style={[styles.cancelDownloadText, { color: colors.textMuted }]}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <>
+              {stage === 'ready' && (
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: innerBg, borderColor: successCol },
+                  ]}
+                >
+                  <PackageCheck size={16} color={successCol} />
+                  <Text style={[styles.statusText, { color: colors.textPrimary }]}>
+                    APK downloaded — tap below to install update
+                  </Text>
+                </View>
+              )}
+
+              {stage === 'permission_needed' && (
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: innerBg, borderColor: pillCol },
+                  ]}
+                >
+                  <ShieldAlert size={16} color={pillCol} />
+                  <Text style={[styles.statusText, { color: colors.textPrimary }]}>
+                    Allow "Install unknown apps" for vibe, then tap Install Now.
+                  </Text>
+                </View>
+              )}
+
+              {stage === 'error' && errorMsg && (
+                <View
+                  style={[
+                    styles.statusPill,
+                    { backgroundColor: innerBg, borderColor: accentCol },
+                  ]}
+                >
+                  <Text style={[styles.statusText, { color: accentCol }]}>{errorMsg}</Text>
+                </View>
+              )}
+
+              <TouchableOpacity
+                onPress={handlePrimaryAction}
+                style={[
+                  styles.ctaBtn,
+                  { backgroundColor: stage === 'ready' ? successCol : accentCol },
+                ]}
+                activeOpacity={0.85}
+              >
+                {stage === 'ready' || stage === 'permission_needed' ? (
+                  <CheckCircle2 size={17} color="#11111B" strokeWidth={2.5} />
+                ) : (
+                  <Download size={17} color="#11111B" strokeWidth={2.5} />
+                )}
+                <Text style={styles.ctaText}>
+                  {stage === 'ready' || stage === 'permission_needed'
+                    ? 'Install Now'
+                    : canInstallInApp
+                      ? 'Download & Install'
+                      : 'Download New APK'}
+                </Text>
+              </TouchableOpacity>
+            </>
+          )}
+
+          {!updateInfo.forceUpdate && stage !== 'downloading' && (
             <TouchableOpacity
               onPress={onDismiss}
               style={styles.laterBtn}
@@ -147,12 +359,15 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
             activeOpacity={0.7}
             style={styles.urlWrap}
           >
-            <Text style={[styles.urlHint, { color: colors.textSecondary }]}>
-              Download in browser:{' '}
-              <Text style={[styles.urlLinkText, { color: pillCol }]}>
-                {updateInfo.apkUrl}
+            <View style={styles.urlRow}>
+              <ExternalLink size={11} color={pillCol} />
+              <Text style={[styles.urlHint, { color: colors.textSecondary }]}>
+                GitHub / browser download:{' '}
+                <Text style={[styles.urlLinkText, { color: pillCol }]}>
+                  {updateInfo.apkUrl}
+                </Text>
               </Text>
-            </Text>
+            </View>
           </TouchableOpacity>
         </View>
       </View>
@@ -226,6 +441,71 @@ const styles = StyleSheet.create({
     fontSize: 12.5,
     lineHeight: 18,
   },
+  progressCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 14,
+    gap: 10,
+  },
+  progressTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressLabel: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  progressPct: {
+    fontSize: 13,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: 4,
+    overflow: 'hidden',
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: 4,
+  },
+  progressBottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  progressBytes: {
+    fontSize: 11.5,
+    fontVariant: ['tabular-nums'],
+  },
+  cancelDownloadBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingVertical: 2,
+    paddingHorizontal: 6,
+  },
+  cancelDownloadText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  statusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderRadius: 12,
+    borderWidth: 1,
+    paddingVertical: 9,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  statusText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '500',
+  },
   ctaBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -252,6 +532,13 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginTop: 6,
     paddingVertical: 4,
+  },
+  urlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexWrap: 'wrap',
+    justifyContent: 'center',
   },
   urlHint: {
     fontSize: 11.5,

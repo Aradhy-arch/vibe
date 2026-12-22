@@ -729,3 +729,25 @@ export function addDownloadProgressListener(
   }
   return { remove: () => {} };
 }
+
+export type ApkInstallResult = 'launched' | 'permission_required' | 'unsupported' | 'failed';
+
+export function hasNativeApkInstaller(): boolean {
+  return Platform.OS === 'android' && typeof VibeAudioNative?.installApk === 'function';
+}
+
+export async function installApk(filePath: string): Promise<ApkInstallResult> {
+  if (Platform.OS !== 'android' || typeof VibeAudioNative?.installApk !== 'function') {
+    return 'unsupported';
+  }
+  try {
+    const res = await VibeAudioNative.installApk(String(filePath || ''));
+    if (res === 'launched' || res === 'permission_required' || res === 'failed') {
+      return res;
+    }
+    return 'failed';
+  } catch (e) {
+    console.warn('Native installApk failed', e);
+    return 'failed';
+  }
+}

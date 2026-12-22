@@ -8,7 +8,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Log
+import androidx.core.content.FileProvider
 import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
@@ -375,6 +377,48 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener, VibeDown
 
         AsyncFunction("getPendingSharedVibeContent") {
             extractSharedVibeContentFromActivity()
+        }
+
+        AsyncFunction("installApk") { filePath: String ->
+            launchApkInstaller(filePath)
+        }
+    }
+
+    private fun launchApkInstaller(rawPath: String): String {
+        val context = appContext.reactContext ?: return "failed"
+        return try {
+            val cleanPath = rawPath.removePrefix("file://").trim()
+            if (cleanPath.isEmpty()) return "failed"
+            val apkFile = java.io.File(cleanPath)
+            if (!apkFile.exists() || apkFile.length() < 100_000L) {
+                return "failed"
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                !context.packageManager.canRequestPackageInstalls()
+            ) {
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                (appContext.currentActivity ?: context).startActivity(permIntent)
+                return "permission_required"
+            }
+
+            val authority = "${context.packageName}.FileSystemFileProvider"
+            val contentUri = FileProvider.getUriForFile(context, authority, apkFile)
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(contentUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (appContext.currentActivity ?: context).startActivity(installIntent)
+            "launched"
+        } catch (t: Throwable) {
+            Log.e("VibeAudioModule", "launchApkInstaller failed for $rawPath", t)
+            "failed"
         }
     }
 
