@@ -524,7 +524,7 @@ export async function removeLikedTrack(videoId: string): Promise<void> {
   await db.runAsync('DELETE FROM liked_tracks WHERE video_id = ?', [videoId]);
 }
 
-export async function getLikedTracks(limit: number = 50): Promise<Track[]> {
+export async function getLikedTracks(limit: number = 500): Promise<Track[]> {
   const db = await getDatabase();
   const rows = await db.getAllAsync<{
     video_id: string;

@@ -60,7 +60,7 @@ import {
   importVibeFromIncomingUri,
 } from './src/services/vibePlaylistService';
 import { Colors } from './src/theme/catppuccin';
-import { Playlist } from './src/types';
+import { LIKED_SONGS_PLAYLIST_ID, Playlist } from './src/types';
 import { toFriendlyErrorMessage } from './src/utils/errorMessages';
 
 export type PrimaryTab = 'home' | 'search' | 'library';
@@ -439,6 +439,13 @@ const MainNavigator: React.FC = () => {
             <HomeScreen
               onOpenSettings={() => setIsSettingsOpen(true)}
               onOpenSearch={() => handleTabSwitch('search')}
+              onOpenLikedSongs={() =>
+                setSelectedPlaylist({
+                  id: LIKED_SONGS_PLAYLIST_ID,
+                  name: 'Liked Songs',
+                  createdAt: 0,
+                })
+              }
             />
           ) : activeTab === 'search' ? (
             <SearchScreen />

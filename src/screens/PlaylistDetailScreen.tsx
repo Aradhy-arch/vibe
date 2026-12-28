@@ -22,6 +22,7 @@ import {
   Edit2,
   FileDown,
   FolderOpen,
+  Heart,
   Link2,
   ListMusic,
   MoreVertical,
@@ -40,7 +41,8 @@ import {
   reorderPlaylistTracks,
 } from '../db/database';
 import { Colors, Typography } from '../theme/catppuccin';
-import { Playlist, PlaylistTrack, Track } from '../types';
+import { LIKED_SONGS_PLAYLIST_ID, Playlist, PlaylistTrack, Track } from '../types';
+import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { SongArtwork } from '../components/SongArtwork';
 import {
   exportPlaylistAsVibe,
@@ -110,12 +112,16 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     addToQueue,
     downloadTrack,
     isDownloaded,
+    likedTracks,
+    isLiked,
+    toggleLike,
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     deletePlaylist,
     renamePlaylist,
     showToast,
   } = usePlayer();
+  const isLikedSongs = playlist.id === LIKED_SONGS_PLAYLIST_ID;
   const [downloadStatusMap, setDownloadStatusMap] = useState<
     Record<string, 'queued' | 'downloading' | 'done' | 'failed'>
   >({});
@@ -138,13 +144,28 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   } | null>(null);
 
   const loadTracks = useCallback(async () => {
+    if (isLikedSongs) {
+      setTracks(
+        likedTracks.map((t, idx) => ({
+          id: `liked_${t.videoId}`,
+          playlistId: LIKED_SONGS_PLAYLIST_ID,
+          videoId: t.videoId,
+          title: t.title,
+          artist: t.artist,
+          artworkUrl: t.artworkUrl,
+          durationSec: t.durationSec,
+          position: idx,
+        }))
+      );
+      return;
+    }
     try {
       const items = await getTracksForPlaylist(playlist.id);
       setTracks(items);
     } catch (e) {
       console.warn('Error loading playlist tracks', e);
     }
-  }, [playlist.id]);
+  }, [isLikedSongs, likedTracks, playlist.id]);
 
   useEffect(() => {
     loadTracks();
@@ -302,11 +323,21 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     await reorderPlaylistTracks(playlist.id, newTracks.map((t) => t.id));
   };
 
-  const handleRemoveTrack = async (trackId: string, trackTitle: string) => {
+  const handleRemoveTrack = async (item: PlaylistTrack) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-    await removeTrackFromPlaylist(trackId);
-    setTracks((prev) => prev.filter((t) => t.id !== trackId));
-    showToast(`Removed "${trackTitle}"`);
+    if (isLikedSongs) {
+      await toggleLike({
+        videoId: item.videoId,
+        title: item.title,
+        artist: item.artist,
+        artworkUrl: item.artworkUrl,
+        durationSec: item.durationSec,
+      });
+      return;
+    }
+    await removeTrackFromPlaylist(item.id);
+    setTracks((prev) => prev.filter((t) => t.id !== item.id));
+    showToast(`Removed "${item.title}"`);
   };
 
   const handleDeletePlaylist = () => {
@@ -460,7 +491,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
             {/* Centered Hero Cover Mosaic */}
             <View style={styles.heroArtContainer}>
-              {heroArtworks.length === 0 ? (
+              {isLikedSongs ? (
+                <LikedSongsBadge size={172} borderRadius={16} iconSize={68} />
+              ) : heroArtworks.length === 0 ? (
                 <View style={styles.heroPlaceholder}>
                   <ListMusic size={54} color={Colors.textMuted} />
                 </View>
@@ -488,7 +521,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
             {/* Editable Playlist Title & Actions Row */}
             <View style={styles.heroInfoRow}>
               <View style={styles.heroTextCol}>
-                {isEditingTitle ? (
+                {!isLikedSongs && isEditingTitle ? (
                   <TextInput
                     style={styles.editTitleInput}
                     value={editedTitle}
@@ -497,6 +530,12 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     onBlur={handleSaveTitle}
                     onSubmitEditing={handleSaveTitle}
                   />
+                ) : isLikedSongs ? (
+                  <View style={styles.titleRow}>
+                    <Text style={styles.playlistTitle} numberOfLines={2}>
+                      Liked Songs
+                    </Text>
+                  </View>
                 ) : (
                   <TouchableOpacity
                     onPress={() => setIsEditingTitle(true)}
@@ -511,7 +550,8 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                 )}
 
                 <Text style={styles.playlistSubtitle}>
-                  {tracks.length} {tracks.length === 1 ? 'song' : 'songs'} • Custom playlist
+                  {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'} •{' '}
+                  {isLikedSongs ? 'Liked collection' : 'Custom playlist'}
                 </Text>
               </View>
 
@@ -594,10 +634,18 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         )}
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
-            <ListMusic size={48} color={Colors.textMuted} />
-            <Text style={styles.emptyText}>This playlist has no songs yet.</Text>
+            {isLikedSongs ? (
+              <Heart size={48} color={Colors.mauve} />
+            ) : (
+              <ListMusic size={48} color={Colors.textMuted} />
+            )}
+            <Text style={styles.emptyText}>
+              {isLikedSongs ? 'No liked songs yet.' : 'This playlist has no songs yet.'}
+            </Text>
             <Text style={styles.emptySubtext}>
-              Search for tracks or tap the menu icon above to import a .vibe playlist.
+              {isLikedSongs
+                ? 'Tap the heart icon on any track to save it here.'
+                : 'Search for tracks or tap the menu icon above to import a .vibe playlist.'}
             </Text>
           </View>
         }
@@ -670,7 +718,37 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     <Text style={styles.menuItemTitle}>Download for Offline</Text>
                   </TouchableOpacity>
 
-                  {trackMenuTarget.index > 0 && (
+                  {!isLikedSongs && (
+                    <TouchableOpacity
+                      style={styles.menuItem}
+                      onPress={() => {
+                        const t = trackMenuTarget.track;
+                        setTrackMenuTarget(null);
+                        void toggleLike({
+                          videoId: t.videoId,
+                          title: t.title,
+                          artist: t.artist,
+                          artworkUrl: t.artworkUrl,
+                          durationSec: t.durationSec,
+                        });
+                      }}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                        <Heart
+                          size={18}
+                          color={Colors.mauve}
+                          fill={isLiked(trackMenuTarget.track.videoId) ? Colors.mauve : 'none'}
+                        />
+                      </View>
+                      <Text style={styles.menuItemTitle}>
+                        {isLiked(trackMenuTarget.track.videoId)
+                          ? 'Remove from Liked Songs'
+                          : 'Add to Liked Songs'}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
+
+                  {!isLikedSongs && trackMenuTarget.index > 0 && (
                     <TouchableOpacity
                       style={styles.menuItem}
                       onPress={() => {
@@ -686,7 +764,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
                   )}
 
-                  {trackMenuTarget.index < tracks.length - 1 && (
+                  {!isLikedSongs && trackMenuTarget.index < tracks.length - 1 && (
                     <TouchableOpacity
                       style={styles.menuItem}
                       onPress={() => {
@@ -707,14 +785,14 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     onPress={() => {
                       const t = trackMenuTarget.track;
                       setTrackMenuTarget(null);
-                      handleRemoveTrack(t.id, t.title);
+                      void handleRemoveTrack(t);
                     }}
                   >
                     <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
                       <Trash2 size={18} color={Colors.red} />
                     </View>
                     <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
-                      Remove from Playlist
+                      {isLikedSongs ? 'Remove from Liked Songs' : 'Remove from Playlist'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -759,39 +837,61 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </View>
 
                     <TouchableOpacity
-                      onPress={() => setMenuView('load')}
-                      style={styles.menuItem}
-                      activeOpacity={0.7}
-                    >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        <FolderOpen size={18} color={Colors.mauve} />
-                      </View>
-                      <View style={styles.menuItemTextGroup}>
-                        <Text style={styles.menuItemTitle}>Load</Text>
-                        <Text style={styles.menuItemSubtitle}>Import or export .vibe & public links</Text>
-                      </View>
-                      <ChevronRight size={18} color={Colors.textMuted} />
-                    </TouchableOpacity>
-
-                    <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
-
-                    <TouchableOpacity
                       onPress={() => {
-                        setIsMenuOpen(false);
-                        setMenuView('main');
-                        handleDeletePlaylist();
+                        if (isLikedSongs) {
+                          void handleExportVibe();
+                        } else {
+                          setMenuView('load');
+                        }
                       }}
                       style={styles.menuItem}
                       activeOpacity={0.7}
                     >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
-                        <Trash2 size={18} color={Colors.red} />
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                        {isLikedSongs ? (
+                          <Share2 size={18} color={Colors.mauve} />
+                        ) : (
+                          <FolderOpen size={18} color={Colors.mauve} />
+                        )}
                       </View>
                       <View style={styles.menuItemTextGroup}>
-                        <Text style={[styles.menuItemTitle, { color: Colors.red }]}>Delete Playlist</Text>
-                        <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
+                        <Text style={styles.menuItemTitle}>
+                          {isLikedSongs ? 'Export as .vibe' : 'Load'}
+                        </Text>
+                        <Text style={styles.menuItemSubtitle}>
+                          {isLikedSongs
+                            ? 'Share Liked Songs as cross-platform .vibe file'
+                            : 'Import or export .vibe & public links'}
+                        </Text>
                       </View>
+                      {!isLikedSongs && <ChevronRight size={18} color={Colors.textMuted} />}
                     </TouchableOpacity>
+
+                    {!isLikedSongs && (
+                      <>
+                        <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
+
+                        <TouchableOpacity
+                          onPress={() => {
+                            setIsMenuOpen(false);
+                            setMenuView('main');
+                            handleDeletePlaylist();
+                          }}
+                          style={styles.menuItem}
+                          activeOpacity={0.7}
+                        >
+                          <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
+                            <Trash2 size={18} color={Colors.red} />
+                          </View>
+                          <View style={styles.menuItemTextGroup}>
+                            <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
+                              Delete Playlist
+                            </Text>
+                            <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
+                          </View>
+                        </TouchableOpacity>
+                      </>
+                    )}
                   </>
                 ) : (
                   <>

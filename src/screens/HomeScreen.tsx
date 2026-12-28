@@ -27,6 +27,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { VibeLogo } from '../components/VibeLogo';
@@ -46,6 +47,7 @@ import { RecentTrack, Track } from '../types';
 interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenSearch: () => void;
+  onOpenLikedSongs: () => void;
 }
 
 type HomeFilter = 'all' | 'discover' | 'queue';
@@ -53,6 +55,7 @@ type HomeFilter = 'all' | 'discover' | 'queue';
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenSettings,
   onOpenSearch,
+  onOpenLikedSongs,
 }) => {
   const {
     playbackState,
@@ -63,6 +66,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     clearQueue,
     queue,
     recents,
+    likedTracks,
+    toggleLike,
     showToast,
   } = usePlayer();
   const { colors, isChristmas } = useAppTheme();
@@ -199,16 +204,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         prev.some((t) => t.videoId === track.videoId) ? prev : [track, ...prev]
       );
 
-      saveLikedTrack(track).catch(() => {});
+      void toggleLike(track, true);
       recordSwipeAction(track, true).catch(() => {});
-      scheduleBackgroundCloudSync();
       showToast(`Liked "${track.title}"`, 'Undo', () => {
-        removeLikedTrack(track.videoId).catch(() => {});
+        void toggleLike(track, true);
         setLikedThisSession((prev) => prev.filter((t) => t.videoId !== track.videoId));
         setRecommendations((prev) => [track, ...prev]);
       });
     },
-    [showToast, prefetchMoreRecommendations]
+    [showToast, prefetchMoreRecommendations, toggleLike]
   );
 
   const handlePreview10s = useCallback(
@@ -373,16 +377,57 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       </LinearGradient>
 
-      {/* 1. Spotify-Style 2-Column Jump Back In Grid (explicit 2x3 columns for all screen widths) */}
-      {activeFilter === 'all' && recents.length > 0 && (
+      {/* 1. Spotify-Style 2-Column Jump Back In Grid (Liked Songs + Recents) */}
+      {activeFilter === 'all' && (
         <View style={styles.section}>
           <View style={styles.quickGrid}>
             {[0, 1].map((colIdx) => {
-              const colItems = recents.slice(0, 6).filter((_, idx) => idx % 2 === colIdx);
+              const tileItems: Array<
+                | { kind: 'liked' }
+                | { kind: 'recent'; item: RecentTrack; keyIdx: number }
+              > = [
+                { kind: 'liked' },
+                ...recents.slice(0, 5).map((item, idx) => ({
+                  kind: 'recent' as const,
+                  item,
+                  keyIdx: idx,
+                })),
+              ];
+              const colItems = tileItems.filter((_, idx) => idx % 2 === colIdx);
               if (colItems.length === 0) return <View key={colIdx} style={styles.quickColumn} />;
               return (
                 <View key={colIdx} style={styles.quickColumn}>
-                  {colItems.map((item, rowIdx) => {
+                  {colItems.map((entry, rowIdx) => {
+                    if (entry.kind === 'liked') {
+                      return (
+                        <TouchableOpacity
+                          key="liked_songs_quick"
+                          onPress={onOpenLikedSongs}
+                          style={[
+                            styles.quickTile,
+                            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                          ]}
+                          activeOpacity={0.82}
+                        >
+                          <LikedSongsBadge size={54} borderRadius={0} iconSize={21} />
+                          <View style={styles.quickTileMeta}>
+                            <Text
+                              style={[styles.quickTileTitle, { color: colors.textPrimary }]}
+                              numberOfLines={1}
+                            >
+                              Liked Songs
+                            </Text>
+                            <Text
+                              style={{ color: colors.textSecondary, fontSize: 10.5, marginTop: 1 }}
+                              numberOfLines={1}
+                            >
+                              {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
+                            </Text>
+                          </View>
+                        </TouchableOpacity>
+                      );
+                    }
+                    const { item } = entry;
                     const isPlayingThis = playbackState.currentTrack?.videoId === item.videoId;
                     return (
                       <TouchableOpacity

@@ -30,6 +30,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  Heart,
   ListMusic,
   ListPlus,
   Mic2,
@@ -122,6 +123,8 @@ export const NowPlayingSheet: React.FC = () => {
     isDownloaded,
     isDownloading,
     getDownloadedTrack,
+    isLiked,
+    toggleLike,
     clearQueue,
     sleepTimerMode,
     sleepTimerRemainingSec,
@@ -171,6 +174,7 @@ export const NowPlayingSheet: React.FC = () => {
 
   const downloaded = currentTrack ? isDownloaded(currentTrack.videoId) : false;
   const downloading = currentTrack ? isDownloading(currentTrack.videoId) : false;
+  const liked = currentTrack ? isLiked(currentTrack.videoId) : false;
   const safeQueueIndex = Math.max(0, playbackState.queueIndex || 0);
   const upNextTracks = queue.slice(safeQueueIndex + 1);
 
@@ -714,6 +718,38 @@ export const NowPlayingSheet: React.FC = () => {
                 {currentTrack.artist}
               </Text>
             </View>
+
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                void toggleLike(currentTrack);
+              }}
+              style={[
+                styles.downloadCircle,
+                { marginRight: 8 },
+                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
+                liked &&
+                  (isChristmas
+                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
+                    : { borderColor: colors.mauve, backgroundColor: colors.mauveGlow }),
+              ]}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              accessibilityLabel={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+            >
+              <Heart
+                size={20}
+                color={
+                  liked
+                    ? isChristmas
+                      ? '#E05A5A'
+                      : colors.mauve
+                    : isChristmas
+                      ? '#A9B4AF'
+                      : Colors.textSecondary
+                }
+                fill={liked ? (isChristmas ? '#E05A5A' : colors.mauve) : 'none'}
+              />
+            </TouchableOpacity>
 
             <TouchableOpacity
               onPress={handleDownloadToggle}

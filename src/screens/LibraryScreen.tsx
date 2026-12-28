@@ -27,11 +27,12 @@ import {
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { Colors, Typography } from '../theme/catppuccin';
-import { DownloadedTrack, Playlist, Track } from '../types';
+import { DownloadedTrack, LIKED_SONGS_PLAYLIST_ID, Playlist, Track } from '../types';
 import { importPlaylistFromUrl, pickAndParseVibePlaylist } from '../services/vibePlaylistService';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
@@ -46,6 +47,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 }) => {
   const {
     playlists,
+    likedTracks,
     downloadedTracks,
     playbackState,
     createPlaylist,
@@ -55,6 +57,19 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     showToast,
   } = usePlayer();
   const { colors, isChristmas } = useAppTheme();
+
+  const likedTotalDurationSec = likedTracks.reduce(
+    (sum, t) => sum + (Number.isFinite(t.durationSec) ? t.durationSec : 0),
+    0
+  );
+  const likedSongsPlaylist: Playlist = {
+    id: LIKED_SONGS_PLAYLIST_ID,
+    name: 'Liked Songs',
+    createdAt: 0,
+    trackCount: likedTracks.length,
+    totalDurationSec: likedTotalDurationSec,
+  };
+  const playlistsWithLiked: Playlist[] = [likedSongsPlaylist, ...playlists];
 
   const [activeTab, setActiveTab] = useState<'playlists' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -325,7 +340,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {activeTab === 'playlists' ? (
         <FlatList
           key="library-playlists-grid"
-          data={playlists}
+          data={playlistsWithLiked}
           keyExtractor={(item) => item.id}
           numColumns={2}
           initialNumToRender={8}
@@ -333,29 +348,39 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           windowSize={7}
           columnWrapperStyle={styles.columnWrapper}
           contentContainerStyle={styles.listContent}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                onOpenPlaylist(item);
-              }}
-              style={[
-                styles.card,
-                { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
-              ]}
-              activeOpacity={0.82}
-            >
-              <View style={styles.coverWrapper} pointerEvents="none">
-                {renderCoverMosaic(item.artworkPreviews)}
-              </View>
-              <Text style={[styles.playlistName, { color: colors.textPrimary }]} numberOfLines={1}>
-                {item.name}
-              </Text>
-              <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>
-                {item.trackCount || 0} songs • {formatTotalDuration(item.totalDurationSec || 0)}
-              </Text>
-            </TouchableOpacity>
-          )}
+          renderItem={({ item }) => {
+            const isLikedEntry = item.id === LIKED_SONGS_PLAYLIST_ID;
+            return (
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onOpenPlaylist(item);
+                }}
+                style={[
+                  styles.card,
+                  { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                ]}
+                activeOpacity={0.82}
+              >
+                <View style={styles.coverWrapper} pointerEvents="none">
+                  {isLikedEntry ? (
+                    <LikedSongsBadge size={160} borderRadius={10} iconSize={52} />
+                  ) : (
+                    renderCoverMosaic(item.artworkPreviews)
+                  )}
+                </View>
+                <Text style={[styles.playlistName, { color: colors.textPrimary }]} numberOfLines={1}>
+                  {item.name}
+                </Text>
+                <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>
+                  {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
+                  {(item.totalDurationSec || 0) > 0
+                    ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
+                    : ''}
+                </Text>
+              </TouchableOpacity>
+            );
+          }}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
               <FolderPlus size={48} color={Colors.textMuted} />

@@ -16,13 +16,16 @@ import {
   deleteDownloadedTrack as dbDeleteDownloadedTrack,
   deletePlaylist as dbDeletePlaylist,
   getDownloadedTracks as dbGetDownloadedTracks,
+  getLikedTracks as dbGetLikedTracks,
   getPlaylists as dbGetPlaylists,
   getRecentTracks as dbGetRecentTracks,
   getSettings as dbGetSettings,
   recordRecentTrack as dbRecordRecentTrack,
+  removeLikedTrack as dbRemoveLikedTrack,
   removeTrackFromPlaylist as dbRemoveTrackFromPlaylist,
   renamePlaylist as dbRenamePlaylist,
   saveDownloadedTrack as dbSaveDownloadedTrack,
+  saveLikedTrack as dbSaveLikedTrack,
   updateSetting as dbUpdateSetting,
 } from '../db/database';
 import { BUILTIN_CRATE_DISCOVERIES, getRecommendations, resolveStream } from '../services/audioService';
@@ -43,6 +46,10 @@ interface PlayerContextType {
   settings: AppSettings;
   recents: RecentTrack[];
   playlists: Playlist[];
+  likedTracks: Track[];
+  isLiked: (videoId: string) => boolean;
+  toggleLike: (track: Track, silent?: boolean) => Promise<void>;
+  refreshLikedTracks: () => Promise<void>;
   downloadedTracks: DownloadedTrack[];
   downloadingIds: Set<string>;
   isTrackLoading: boolean;
@@ -153,6 +160,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [recents, setRecents] = useState<RecentTrack[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [likedTracks, setLikedTracks] = useState<Track[]>([]);
   const [downloadedTracks, setDownloadedTracks] = useState<DownloadedTrack[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
   const [isTrackLoading, setIsTrackLoading] = useState<boolean>(false);
@@ -211,14 +219,23 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     }
   }, []);
 
+  const refreshLikedTracks = useCallback(async () => {
+    try {
+      const items = await dbGetLikedTracks(500);
+      setLikedTracks(items);
+    } catch (e) {
+      console.warn('Failed to load liked tracks', e);
+    }
+  }, []);
+
   const refreshPlaylists = useCallback(async () => {
     try {
-      const items = await dbGetPlaylists();
+      const [items] = await Promise.all([dbGetPlaylists(), refreshLikedTracks()]);
       setPlaylists(items);
     } catch (e) {
       console.warn('Failed to load playlists', e);
     }
-  }, []);
+  }, [refreshLikedTracks]);
 
   const refreshDownloadedTracks = useCallback(async () => {
     try {
@@ -1043,6 +1060,31 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     []
   );
 
+  const isLiked = useCallback(
+    (videoId: string) => likedTracks.some((t) => t.videoId === videoId),
+    [likedTracks]
+  );
+
+  const toggleLike = useCallback(
+    async (track: Track, silent: boolean = false) => {
+      if (!track?.videoId) return;
+      const alreadyLiked = likedTracks.some((t) => t.videoId === track.videoId);
+      if (alreadyLiked) {
+        setLikedTracks((prev) => prev.filter((t) => t.videoId !== track.videoId));
+        await dbRemoveLikedTrack(track.videoId).catch(() => {});
+        if (!silent) showToast(`Removed "${track.title}" from Liked Songs`);
+      } else {
+        setLikedTracks((prev) =>
+          prev.some((t) => t.videoId === track.videoId) ? prev : [track, ...prev]
+        );
+        await dbSaveLikedTrack(track).catch(() => {});
+        if (!silent) showToast(`Added "${track.title}" to Liked Songs`);
+      }
+      scheduleBackgroundCloudSync();
+    },
+    [likedTracks, showToast]
+  );
+
   const createPlaylist = useCallback(
     async (name: string): Promise<Playlist> => {
       const pl = await dbCreatePlaylist(name);
@@ -1149,6 +1191,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         settings,
         recents,
         playlists,
+        likedTracks,
+        isLiked,
+        toggleLike,
+        refreshLikedTracks,
         downloadedTracks,
         downloadingIds,
         isTrackLoading,

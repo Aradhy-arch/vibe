@@ -15,7 +15,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Pause, Play, SkipForward, Snowflake } from 'lucide-react-native';
+import { Check, Heart, Pause, Play, SkipForward, Snowflake } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
@@ -32,6 +32,8 @@ export const MiniPlayerPill: React.FC = () => {
     setIsNowPlayingExpanded,
     isDownloaded,
     isTrackLoading,
+    isLiked,
+    toggleLike,
   } = usePlayer();
 
   const currentTrack = playbackState.currentTrack;
@@ -87,6 +89,7 @@ export const MiniPlayerPill: React.FC = () => {
   }
 
   const downloaded = isDownloaded(currentTrack.videoId);
+  const liked = isLiked(currentTrack.videoId);
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
   const bottomPosition = bottomInset + 54;
 
@@ -147,6 +150,22 @@ export const MiniPlayerPill: React.FC = () => {
 
         {/* Controls kept outside GestureDetector so Play/Pause & Next taps never conflict with drag */}
         <View style={styles.controls}>
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              void toggleLike(currentTrack);
+            }}
+            style={styles.nextBtn}
+            hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+            accessibilityLabel={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+          >
+            <Heart
+              size={18}
+              color={liked ? colors.mauve : colors.textSecondary}
+              fill={liked ? colors.mauve : 'none'}
+            />
+          </TouchableOpacity>
+
           <TouchableOpacity
             onPress={handlePlayPause}
             style={[styles.playBtn, { backgroundColor: colors.mauve }]}

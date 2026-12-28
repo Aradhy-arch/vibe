@@ -24,6 +24,8 @@ export interface DownloadedTrack {
   downloadedAt: number;
 }
 
+export const LIKED_SONGS_PLAYLIST_ID = '__liked_songs__';
+
 export interface Playlist {
   id: string;
   name: string;

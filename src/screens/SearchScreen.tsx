@@ -10,7 +10,7 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
-import { Disc3, ListPlus, Plus, Search as SearchIcon, X } from 'lucide-react-native';
+import { Disc3, Heart, ListPlus, Plus, Search as SearchIcon, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
@@ -39,6 +39,8 @@ export const SearchScreen: React.FC = () => {
     playTrack,
     addToQueue,
     addMultipleToQueue,
+    isLiked,
+    toggleLike,
     showToast,
     settings,
   } = usePlayer();
@@ -213,6 +215,7 @@ export const SearchScreen: React.FC = () => {
           keyboardDismissMode="on-drag"
           renderItem={({ item }) => {
             const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
+            const liked = isLiked(item.videoId);
             return (
               <View
                 style={[
@@ -248,6 +251,22 @@ export const SearchScreen: React.FC = () => {
                 </TouchableOpacity>
 
                 <View style={styles.trackActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      void toggleLike(item);
+                    }}
+                    style={styles.actionBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+                  >
+                    <Heart
+                      size={18}
+                      color={liked ? colors.mauve : colors.textSecondary}
+                      fill={liked ? colors.mauve : 'none'}
+                    />
+                  </TouchableOpacity>
+
                   <TouchableOpacity
                     onPress={() => {
                       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
