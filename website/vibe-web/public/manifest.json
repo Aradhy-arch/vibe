@@ -1,6 +1,6 @@
 {
-  "name": "Vibe",
-  "short_name": "Vibe",
+  "name": "Vibe Web",
+  "short_name": "Vibe Web",
   "description": "Pure music without compromise.",
   "start_url": "/",
   "scope": "/",
