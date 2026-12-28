@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useRef } from 'react';
 import { ChristmasSnowOverlay } from './components/ChristmasSnowOverlay';
 import { CloudConflictModal } from './components/CloudConflictModal';
 import { InstallPromptBanner } from './components/InstallPromptBanner';
@@ -11,6 +11,7 @@ import { QueueDrawer } from './components/QueueDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { PlayerProvider, usePlayer } from './context/PlayerContext';
+import { ActiveTab } from './types';
 import { HomeView } from './views/HomeView';
 import { LibraryView } from './views/LibraryView';
 import { PlaylistDetailView } from './views/PlaylistDetailView';
@@ -38,8 +39,153 @@ const AppToast: React.FC = () => {
   );
 };
 
+interface VibeHistoryState {
+  __vibeNav: true;
+  tab: ActiveTab;
+  playlistId: string | null;
+  nowPlaying: boolean;
+  settings: boolean;
+  lyrics: boolean;
+  queue: boolean;
+}
+
 const AppShell: React.FC = () => {
-  const { hasCompletedOnboarding, activeTab, selectedPlaylistId, playback } = usePlayer();
+  const {
+    hasCompletedOnboarding,
+    activeTab,
+    setActiveTab,
+    selectedPlaylistId,
+    openPlaylist,
+    isNowPlayingOpen,
+    setNowPlayingOpen,
+    isSettingsOpen,
+    setSettingsOpen,
+    isLyricsOpen,
+    setLyricsOpen,
+    isQueueOpen,
+    setQueueOpen,
+    playback,
+  } = usePlayer();
+
+  const isPoppingRef = useRef(false);
+  const wasOnboardedRef = useRef(hasCompletedOnboarding);
+  const initializedHistoryRef = useRef(false);
+  const prevNavRef = useRef<VibeHistoryState>({
+    __vibeNav: true,
+    tab: activeTab,
+    playlistId: selectedPlaylistId,
+    nowPlaying: isNowPlayingOpen,
+    settings: isSettingsOpen,
+    lyrics: isLyricsOpen,
+    queue: isQueueOpen,
+  });
+
+  useEffect(() => {
+    const cleanUrl = window.location.pathname + window.location.search;
+    const hasPendingOAuthHash =
+      window.location.hash.includes('access_token=') ||
+      window.location.hash.includes('refresh_token=');
+
+    const currentState: VibeHistoryState = {
+      __vibeNav: true,
+      tab: activeTab,
+      playlistId: selectedPlaylistId,
+      nowPlaying: isNowPlayingOpen,
+      settings: isSettingsOpen,
+      lyrics: isLyricsOpen,
+      queue: isQueueOpen,
+    };
+
+    if (!hasCompletedOnboarding) {
+      wasOnboardedRef.current = false;
+      prevNavRef.current = currentState;
+      return;
+    }
+
+    // Just finished onboarding/sign-in restore, or initial onboarded boot: replace entry (never leave onboarding/OAuth in back stack)
+    if (!wasOnboardedRef.current || !initializedHistoryRef.current) {
+      wasOnboardedRef.current = true;
+      initializedHistoryRef.current = true;
+      prevNavRef.current = currentState;
+      if (!hasPendingOAuthHash) {
+        window.history.replaceState(currentState, '', cleanUrl);
+      }
+      return;
+    }
+
+    if (isPoppingRef.current) {
+      isPoppingRef.current = false;
+      prevNavRef.current = currentState;
+      return;
+    }
+
+    const prev = prevNavRef.current;
+    const viewChanged =
+      prev.tab !== currentState.tab || prev.playlistId !== currentState.playlistId;
+    const overlayOpened =
+      (!prev.nowPlaying && currentState.nowPlaying) ||
+      (!prev.settings && currentState.settings) ||
+      (!prev.lyrics && currentState.lyrics) ||
+      (!prev.queue && currentState.queue);
+    const overlayClosed =
+      (prev.nowPlaying && !currentState.nowPlaying) ||
+      (prev.settings && !currentState.settings) ||
+      (prev.lyrics && !currentState.lyrics) ||
+      (prev.queue && !currentState.queue);
+
+    prevNavRef.current = currentState;
+
+    if (viewChanged || overlayOpened) {
+      window.history.pushState(currentState, '', cleanUrl);
+    } else if (overlayClosed) {
+      window.history.replaceState(currentState, '', cleanUrl);
+    }
+  }, [
+    hasCompletedOnboarding,
+    activeTab,
+    selectedPlaylistId,
+    isNowPlayingOpen,
+    isSettingsOpen,
+    isLyricsOpen,
+    isQueueOpen,
+  ]);
+
+  useEffect(() => {
+    const handlePopState = (event: PopStateEvent) => {
+      if (!wasOnboardedRef.current) return;
+      isPoppingRef.current = true;
+      const state = event.state as Partial<VibeHistoryState> | null;
+      if (state && state.__vibeNav) {
+        if (state.playlistId) {
+          openPlaylist(state.playlistId);
+        } else {
+          openPlaylist(null);
+          setActiveTab(state.tab || 'home');
+        }
+        setNowPlayingOpen(Boolean(state.nowPlaying));
+        setSettingsOpen(Boolean(state.settings));
+        setLyricsOpen(Boolean(state.lyrics));
+        setQueueOpen(Boolean(state.queue));
+      } else {
+        openPlaylist(null);
+        setActiveTab('home');
+        setNowPlayingOpen(false);
+        setSettingsOpen(false);
+        setLyricsOpen(false);
+        setQueueOpen(false);
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [
+    openPlaylist,
+    setActiveTab,
+    setNowPlayingOpen,
+    setSettingsOpen,
+    setLyricsOpen,
+    setQueueOpen,
+  ]);
 
   if (!hasCompletedOnboarding) {
     return (

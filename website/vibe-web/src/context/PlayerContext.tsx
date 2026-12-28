@@ -633,8 +633,22 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!supabase) return;
     let mounted = true;
 
+    const stripOAuthUrlHash = () => {
+      if (typeof window === 'undefined') return;
+      const hash = window.location.hash || '';
+      if (
+        hash.includes('access_token=') ||
+        hash.includes('refresh_token=') ||
+        hash.includes('expires_in=') ||
+        hash.includes('error_description=')
+      ) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    };
+
     supabase.auth.getSession().then(({ data }) => {
       if (!mounted) return;
+      stripOAuthUrlHash();
       const user = data?.session?.user;
       if (user) {
         setCloudUser({ id: user.id, email: user.email ?? null });
@@ -654,6 +668,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
+      stripOAuthUrlHash();
       if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
         if (session?.user) {
           setCloudUser({ id: session.user.id, email: session.user.email ?? null });

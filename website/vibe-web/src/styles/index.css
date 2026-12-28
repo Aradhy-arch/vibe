@@ -1336,24 +1336,16 @@ button {
 .detail-top-bar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 10px;
-  flex-wrap: wrap;
-}
-
-.detail-top-actions {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
 }
 
 .detail-hero-layout {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 18px;
-  margin-top: 16px;
+  gap: 16px;
+  margin-top: 8px;
 }
 
 @media (min-width: 760px) {
@@ -1400,6 +1392,59 @@ button {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-shrink: 0;
+}
+
+.detail-more-wrap {
+  position: relative;
+}
+
+.detail-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 196px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.52);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 45;
+}
+
+.detail-dropdown-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: 13.5px;
+  font-weight: 600;
+  text-align: left;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+
+.detail-dropdown-item:hover {
+  background: var(--surface-pill);
+}
+
+.detail-dropdown-item.danger {
+  color: var(--red);
+}
+
+.detail-dropdown-item.danger:hover {
+  background: rgba(243, 139, 168, 0.14);
+}
+
+.detail-dropdown-divider {
+  height: 1px;
+  margin: 4px 6px;
+  background: var(--border-subtle);
 }
 
 .detail-track-list {

@@ -403,14 +403,24 @@ async function resolveViaFallback(base: string, videoId: string, queryText: stri
   return audioStreams[0]?.url || null;
 }
 
-export function buildProxyStreamUrl(track: Track): string | null {
+function isIpLockedAudioHost(url: string): boolean {
+  return /(googlevideo\.com|c\.youtube\.com)/i.test(url);
+}
+
+export function buildProxyStreamUrl(track: Track, bustCache = false): string | null {
   if (!INTERNAL_API_BASE) return null;
   const queryText = `${track.artist} - ${track.title}`.trim();
   const params = new URLSearchParams();
   params.set('id', track.videoId);
   if (queryText) params.set('q', queryText);
   params.set('proxy', '1');
+  if (bustCache) params.set('t', String(Date.now()));
   return `${INTERNAL_API_BASE}/stream?${params.toString()}`;
+}
+
+export function invalidateCachedStream(track: Track): void {
+  const cacheKey = `${track.videoId}::${track.artist}::${track.title}`;
+  streamMemoryCache.delete(cacheKey);
 }
 
 export async function resolveStreamUrl(track: Track, useProxy = false): Promise<string | null> {
@@ -432,19 +442,31 @@ export async function resolveStreamUrl(track: Track, useProxy = false): Promise<
     if (queryText) params.set('q', queryText);
     const endpoint = `${INTERNAL_API_BASE}/stream?${params.toString()}`;
 
-    const json = await fetchJsonWithTimeout<{ url?: string; streamUrl?: string }>(endpoint, 9500);
+    const json = await fetchJsonWithTimeout<{ url?: string; streamUrl?: string }>(endpoint, 13000);
     const resolved = json?.url || json?.streamUrl;
     if (resolved) {
-      streamMemoryCache.set(cacheKey, { url: resolved, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
-      return resolved;
+      const preferredUrl = isIpLockedAudioHost(resolved)
+        ? buildProxyStreamUrl(track) || resolved
+        : resolved;
+      streamMemoryCache.set(cacheKey, {
+        url: preferredUrl,
+        expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+      });
+      return preferredUrl;
     }
   }
 
   for (const base of DEFAULT_FALLBACK_INSTANCES) {
     const pipedUrl = await resolveViaFallback(base, track.videoId, queryText);
     if (pipedUrl) {
-      streamMemoryCache.set(cacheKey, { url: pipedUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
-      return pipedUrl;
+      const preferredUrl = isIpLockedAudioHost(pipedUrl)
+        ? buildProxyStreamUrl(track) || pipedUrl
+        : pipedUrl;
+      streamMemoryCache.set(cacheKey, {
+        url: preferredUrl,
+        expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
+      });
+      return preferredUrl;
     }
   }
 

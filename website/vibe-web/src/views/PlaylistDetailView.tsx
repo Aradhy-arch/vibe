@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -49,10 +49,35 @@ export const PlaylistDetailView: React.FC = () => {
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(playlist?.name || '');
   const [menuTarget, setMenuTarget] = useState<{ track: Track; index: number } | null>(null);
+  const [isPlaylistMenuOpen, setIsPlaylistMenuOpen] = useState(false);
   const [isLinkModalOpen, setIsLinkModalOpen] = useState(false);
   const [importLink, setImportLink] = useState('');
   const [isImportingLink, setIsImportingLink] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const playlistMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!isPlaylistMenuOpen) return;
+    const handleOutside = (event: MouseEvent | TouchEvent) => {
+      if (
+        playlistMenuRef.current &&
+        !playlistMenuRef.current.contains(event.target as Node)
+      ) {
+        setIsPlaylistMenuOpen(false);
+      }
+    };
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setIsPlaylistMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('touchstart', handleOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('touchstart', handleOutside);
+      document.removeEventListener('keydown', handleEscape);
+    };
+  }, [isPlaylistMenuOpen]);
 
   if (!isLikedView && !playlist) {
     return (
@@ -140,60 +165,6 @@ export const PlaylistDetailView: React.FC = () => {
           >
             <ArrowLeft size={20} />
           </button>
-
-          <div className="detail-top-actions">
-            <button
-              type="button"
-              className="library-pill-btn"
-              onClick={() => {
-                exportPlaylistAsVibeJson({ name: displayTitle, tracks });
-                showToast(`Exported "${displayTitle}.vibe"`);
-              }}
-            >
-              <Download size={14} />
-              <span>Export .vibe</span>
-            </button>
-
-            {!isLikedView && playlist && (
-              <>
-                <input
-                  ref={importInputRef}
-                  type="file"
-                  accept=".vibe,.json,application/json"
-                  style={{ display: 'none' }}
-                  onChange={(e) => void handleImportIntoPlaylist(e)}
-                />
-                <button
-                  type="button"
-                  className="library-pill-btn"
-                  onClick={() => importInputRef.current?.click()}
-                >
-                  <Upload size={14} />
-                  <span>Import .vibe</span>
-                </button>
-                <button
-                  type="button"
-                  className="library-pill-btn"
-                  onClick={() => setIsLinkModalOpen(true)}
-                >
-                  <Link2 size={14} />
-                  <span>Import Link</span>
-                </button>
-                <button
-                  type="button"
-                  className="icon-circle danger-circle"
-                  onClick={() => {
-                    deletePlaylist(playlist.id);
-                    openPlaylist(null);
-                  }}
-                  title="Delete playlist"
-                  aria-label="Delete playlist"
-                >
-                  <Trash2 size={16} />
-                </button>
-              </>
-            )}
-          </div>
         </div>
 
         {/* Hero Cover Mosaic (single cover vs 2x2 deduplicated collage) */}
@@ -259,6 +230,83 @@ export const PlaylistDetailView: React.FC = () => {
               >
                 <Play size={22} fill="currentColor" style={{ marginLeft: 2 }} />
               </button>
+
+              <div className="detail-more-wrap" ref={playlistMenuRef}>
+                <button
+                  type="button"
+                  className="icon-circle"
+                  onClick={() => setIsPlaylistMenuOpen((prev) => !prev)}
+                  aria-label="Playlist actions"
+                  aria-haspopup="menu"
+                  aria-expanded={isPlaylistMenuOpen}
+                >
+                  <MoreVertical size={19} />
+                </button>
+
+                {isPlaylistMenuOpen && (
+                  <div className="detail-dropdown-menu" role="menu">
+                    <button
+                      type="button"
+                      className="detail-dropdown-item"
+                      role="menuitem"
+                      onClick={() => {
+                        setIsPlaylistMenuOpen(false);
+                        exportPlaylistAsVibeJson({ name: displayTitle, tracks });
+                        showToast(`Exported "${displayTitle}.vibe"`);
+                      }}
+                    >
+                      <Download size={15} />
+                      <span>Export .vibe</span>
+                    </button>
+
+                    {!isLikedView && playlist && (
+                      <>
+                        <button
+                          type="button"
+                          className="detail-dropdown-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsPlaylistMenuOpen(false);
+                            importInputRef.current?.click();
+                          }}
+                        >
+                          <Upload size={15} />
+                          <span>Import .vibe</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          className="detail-dropdown-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsPlaylistMenuOpen(false);
+                            setIsLinkModalOpen(true);
+                          }}
+                        >
+                          <Link2 size={15} />
+                          <span>Import Link</span>
+                        </button>
+
+                        <div className="detail-dropdown-divider" />
+
+                        <button
+                          type="button"
+                          className="detail-dropdown-item danger"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsPlaylistMenuOpen(false);
+                            deletePlaylist(playlist.id);
+                            openPlaylist(null);
+                          }}
+                        >
+                          <Trash2 size={15} />
+                          <span>Delete Playlist</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                )}
+              </div>
             </div>
           </div>
         </div>
@@ -312,6 +360,16 @@ export const PlaylistDetailView: React.FC = () => {
           </div>
         )}
       </div>
+
+      {!isLikedView && playlist && (
+        <input
+          ref={importInputRef}
+          type="file"
+          accept=".vibe,.json,application/json"
+          style={{ display: 'none' }}
+          onChange={(e) => void handleImportIntoPlaylist(e)}
+        />
+      )}
 
       {/* Append from Link Modal */}
       {isLinkModalOpen && (
