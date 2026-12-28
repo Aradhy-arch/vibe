@@ -25,6 +25,7 @@ const KEYS = {
   DISMISSED: 'vibe_web_dismissed_tracks',
   TASTE_PROFILE: 'vibe_web_taste_profile',
   ONBOARDING_PREFS: 'vibe_web_onboarding_prefs',
+  CLOUD_CONFLICT_RESOLVED_PREFIX: 'vibe_web_cloud_conflict_resolved_',
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -110,7 +111,7 @@ export function saveVolume(volume: number): void {
 }
 
 export function loadChristmasTheme(): boolean {
-  return readJson<boolean>(KEYS.CHRISTMAS, false);
+  return readJson<boolean>(KEYS.CHRISTMAS, true);
 }
 
 export function saveChristmasTheme(enabled: boolean): void {
@@ -152,6 +153,42 @@ export function saveLastSyncedAt(iso: string | null): void {
   try {
     if (iso) localStorage.setItem(KEYS.LAST_SYNCED_AT, iso);
     else localStorage.removeItem(KEYS.LAST_SYNCED_AT);
+  } catch {}
+}
+
+export interface CloudConflictResolutionRecord {
+  resolvedAt: number;
+  cloudUpdatedAt: string | null;
+}
+
+export function getCloudConflictResolved(userId: string): CloudConflictResolutionRecord | null {
+  try {
+    const raw = localStorage.getItem(`${KEYS.CLOUD_CONFLICT_RESOLVED_PREFIX}${userId}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CloudConflictResolutionRecord;
+    if (typeof parsed?.resolvedAt !== 'number') return null;
+    return {
+      resolvedAt: parsed.resolvedAt,
+      cloudUpdatedAt: typeof parsed.cloudUpdatedAt === 'string' ? parsed.cloudUpdatedAt : null,
+    };
+  } catch {
+    return null;
+  }
+}
+
+export function markCloudConflictResolved(userId: string, cloudUpdatedAt?: string | null): void {
+  try {
+    const payload: CloudConflictResolutionRecord = {
+      resolvedAt: Date.now(),
+      cloudUpdatedAt: cloudUpdatedAt ?? null,
+    };
+    localStorage.setItem(`${KEYS.CLOUD_CONFLICT_RESOLVED_PREFIX}${userId}`, JSON.stringify(payload));
+  } catch {}
+}
+
+export function clearCloudConflictResolved(userId: string): void {
+  try {
+    localStorage.removeItem(`${KEYS.CLOUD_CONFLICT_RESOLVED_PREFIX}${userId}`);
   } catch {}
 }
 

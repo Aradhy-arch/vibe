@@ -9,10 +9,12 @@ import {
   Track,
 } from '../types';
 import {
+  getCloudConflictResolved,
   loadDisplayName,
   loadLikedTracks,
   loadPlaylists,
   loadSyncExtras,
+  markCloudConflictResolved,
   saveDisplayName,
   saveLastSyncedAt,
   saveLikedTracks,
@@ -25,6 +27,8 @@ export type SignInResolution =
   | { status: 'restore_cloud'; cloud: CloudBackupSnapshot }
   | { status: 'upload_local'; local: CloudBackupSnapshot }
   | { status: 'conflict'; local: CloudBackupSnapshot; cloud: CloudBackupSnapshot }
+  | { status: 'already_synced'; syncedAt: string }
+  | { status: 'already_resolved' }
   | { status: 'empty' };
 
 export async function signInWithGoogleOAuth(): Promise<void> {
@@ -248,10 +252,49 @@ export function mergeSnapshots(
   };
 }
 
+export function snapshotsEquivalent(
+  local: CloudBackupSnapshot,
+  cloud: CloudBackupSnapshot
+): boolean {
+  const normalizePlaylists = (items: BackupPlaylistItem[] = []) =>
+    items
+      .map((pl) => ({
+        name: (pl.name || 'Playlist').trim().toLowerCase(),
+        trackIds: (pl.tracks || []).map((t) => String(t?.videoId || '')).filter(Boolean),
+      }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+  const localPlaylists = normalizePlaylists(local.playlists);
+  const cloudPlaylists = normalizePlaylists(cloud.playlists);
+  if (localPlaylists.length !== cloudPlaylists.length) return false;
+  for (let i = 0; i < localPlaylists.length; i += 1) {
+    if (localPlaylists[i].name !== cloudPlaylists[i].name) return false;
+    const aTracks = localPlaylists[i].trackIds;
+    const bTracks = cloudPlaylists[i].trackIds;
+    if (aTracks.length !== bTracks.length) return false;
+    for (let j = 0; j < aTracks.length; j += 1) {
+      if (aTracks[j] !== bTracks[j]) return false;
+    }
+  }
+
+  const normalizeLiked = (items: BackupLikedTrack[] = []) =>
+    Array.from(new Set(items.map((t) => String(t?.videoId || '')).filter(Boolean))).sort();
+
+  const localLiked = normalizeLiked(local.liked_tracks);
+  const cloudLiked = normalizeLiked(cloud.liked_tracks);
+  if (localLiked.length !== cloudLiked.length) return false;
+  for (let i = 0; i < localLiked.length; i += 1) {
+    if (localLiked[i] !== cloudLiked[i]) return false;
+  }
+
+  return true;
+}
+
 let isSyncInFlight = false;
 
 export async function inspectCloudConflict(userId: string): Promise<SignInResolution> {
   if (!supabase) throw new Error('Supabase is not configured');
+  const resolved = getCloudConflictResolved(userId);
   const local = exportLocalSnapshot();
   const { data, error } = await supabase
     .from('user_backups')
@@ -265,7 +308,18 @@ export async function inspectCloudConflict(userId: string): Promise<SignInResolu
   const cloudHas = hasMeaningfulData(cloud);
   if (cloudHas && !localHas && cloud) return { status: 'restore_cloud', cloud };
   if (localHas && !cloudHas) return { status: 'upload_local', local };
-  if (localHas && cloudHas && cloud) return { status: 'conflict', local, cloud };
+  if (localHas && cloudHas && cloud) {
+    const syncedAt = cloud.updated_at || new Date().toISOString();
+    if (snapshotsEquivalent(local, cloud)) {
+      markCloudConflictResolved(userId, cloud.updated_at ?? null);
+      saveLastSyncedAt(syncedAt);
+      return { status: 'already_synced', syncedAt };
+    }
+    if (resolved) {
+      return { status: 'already_resolved' };
+    }
+    return { status: 'conflict', local, cloud };
+  }
   return { status: 'empty' };
 }
 

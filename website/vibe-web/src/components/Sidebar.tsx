@@ -1,13 +1,10 @@
 import React from 'react';
 import {
-  Cloud,
   Heart,
   Home,
   Library,
   ListMusic,
-  RefreshCw,
   Search,
-  Settings,
   Snowflake,
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
@@ -24,11 +21,6 @@ export const Sidebar: React.FC = () => {
     openPlaylist,
     christmasTheme,
     toggleChristmasTheme,
-    cloudUser,
-    isSyncing,
-    signInWithGoogle,
-    triggerCloudSync,
-    setSettingsOpen,
   } = usePlayer();
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -77,7 +69,7 @@ export const Sidebar: React.FC = () => {
         <span>Collections</span>
       </div>
 
-      <div className="sidebar-playlists">
+      <div className="sidebar-playlists custom-scrollbar">
         <button
           type="button"
           className={`sidebar-pl-item ${selectedPlaylistId === '__liked__' ? 'active' : ''}`}
@@ -100,37 +92,6 @@ export const Sidebar: React.FC = () => {
             <span className="pl-count">{pl.tracks.length}</span>
           </button>
         ))}
-      </div>
-
-      <div className="sidebar-footer">
-        {cloudUser ? (
-          <div className="cloud-card">
-            <div className="cloud-info">
-              <Cloud size={15} className="accent-icon" />
-              <span className="truncate">{cloudUser.email || 'Cloud Synced'}</span>
-            </div>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => void triggerCloudSync('merge')}
-              disabled={isSyncing}
-              title="Sync with Vibe Cloud"
-              aria-label="Sync with Vibe Cloud"
-            >
-              <RefreshCw size={14} className={isSyncing ? 'spin' : ''} />
-            </button>
-          </div>
-        ) : (
-          <button type="button" className="btn-outline-cloud" onClick={() => void signInWithGoogle()}>
-            <Cloud size={15} />
-            <span>Sign in with Google</span>
-          </button>
-        )}
-
-        <button type="button" className="sidebar-settings-btn" onClick={() => setSettingsOpen(true)}>
-          <Settings size={15} />
-          <span>Settings</span>
-        </button>
       </div>
     </aside>
   );

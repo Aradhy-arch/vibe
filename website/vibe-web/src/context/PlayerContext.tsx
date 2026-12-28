@@ -10,9 +10,11 @@ import {
   syncWithCloud,
 } from '../services/cloudSyncService';
 import {
+  clearCloudConflictResolved,
   clearDismissedTracksLocally,
   clearStoredRecentTracks,
   dismissTrackLocally,
+  getCloudConflictResolved,
   isOnboardingDone,
   loadChristmasTheme,
   loadDisplayName,
@@ -24,6 +26,7 @@ import {
   loadSeekStep,
   loadSmartAudioMatch,
   loadVolume,
+  markCloudConflictResolved,
   markOnboardingDone,
   recordSwipePreferenceLocally,
   saveChristmasTheme,
@@ -197,6 +200,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
   const syncTimerRef = useRef<number | null>(null);
+  const checkedConflictUserRef = useRef<string | null>(null);
 
   const hideToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -547,14 +551,29 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const handleSignedInSession = useCallback(
     async (userId: string, email: string | null) => {
       setCloudUser({ id: userId, email });
+      if (checkedConflictUserRef.current === userId) return;
+      checkedConflictUserRef.current = userId;
       try {
         const res = await inspectCloudConflict(userId);
         if (res.status === 'conflict') {
           setCloudConflict({ userId, local: res.local, cloud: res.cloud });
           return;
         }
+        if (res.status === 'already_synced') {
+          setLastSyncedAt(res.syncedAt);
+          return;
+        }
+        if (res.status === 'already_resolved') {
+          return;
+        }
+        markCloudConflictResolved(
+          userId,
+          res.status === 'restore_cloud' ? (res.cloud.updated_at ?? null) : null
+        );
         await triggerCloudSync('merge');
-      } catch {}
+      } catch {
+        checkedConflictUserRef.current = null;
+      }
     },
     [triggerCloudSync]
   );
@@ -571,6 +590,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setLikedTracks(applied.likedTracks);
         if (applied.displayName) setDisplayNameState(applied.displayName);
         setLastSyncedAt(nowIso);
+        markCloudConflictResolved(cloudConflict.userId, nowIso);
         setCloudConflict(null);
         markOnboardingDone();
         setHasCompletedOnboarding(true);
@@ -592,6 +612,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setLikedTracks(applied.likedTracks);
       if (applied.displayName) setDisplayNameState(applied.displayName);
       setLastSyncedAt(nowIso);
+      markCloudConflictResolved(cloudConflict.userId, cloudConflict.cloud.updated_at ?? nowIso);
       setCloudConflict(null);
       markOnboardingDone();
       setHasCompletedOnboarding(true);
@@ -602,8 +623,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [cloudConflict, showToast]);
 
   const cancelCloudConflict = useCallback(async () => {
+    if (cloudConflict) {
+      markCloudConflictResolved(cloudConflict.userId, cloudConflict.cloud.updated_at ?? null);
+    }
     setCloudConflict(null);
-  }, []);
+  }, [cloudConflict]);
 
   useEffect(() => {
     if (!supabase) return;
@@ -619,12 +643,23 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           saveDisplayName(name);
           setDisplayNameState(name);
         }
-        void triggerCloudSync('merge');
+        if (getCloudConflictResolved(user.id)) {
+          checkedConflictUserRef.current = user.id;
+          void triggerCloudSync('merge');
+        } else {
+          void handleSignedInSession(user.id, user.email ?? null);
+        }
       }
     });
 
     const { data: sub } = supabase.auth.onAuthStateChange((event, session) => {
       if (!mounted) return;
+      if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
+        if (session?.user) {
+          setCloudUser({ id: session.user.id, email: session.user.email ?? null });
+        }
+        return;
+      }
       if (session?.user) {
         if (event === 'SIGNED_IN') {
           void handleSignedInSession(session.user.id, session.user.email ?? null);
@@ -632,6 +667,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           setCloudUser({ id: session.user.id, email: session.user.email ?? null });
         }
       } else {
+        checkedConflictUserRef.current = null;
+        setCloudConflict(null);
         setCloudUser(null);
       }
     });
@@ -849,11 +886,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [showToast]);
 
   const signOut = useCallback(async () => {
+    const uid = cloudUser?.id;
     await signOutFromCloud();
+    if (uid) clearCloudConflictResolved(uid);
+    checkedConflictUserRef.current = null;
+    setCloudConflict(null);
     setCloudUser(null);
     setLastSyncedAt(null);
     showToast('Signed out — local data kept');
-  }, [showToast]);
+  }, [cloudUser?.id, showToast]);
 
   return (
     <PlayerContext.Provider
