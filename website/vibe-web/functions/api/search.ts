@@ -35,5 +35,13 @@ export const onRequest: PagesFunction = async ({ request }) => {
   }
 
   const results = await searchTracksAcrossProviders(query);
-  return jsonResponse(results, 200, 'public, max-age=300');
+  return jsonResponse(
+    {
+      query,
+      resultsCount: results.length,
+      results,
+    },
+    200,
+    'public, max-age=300'
+  );
 };

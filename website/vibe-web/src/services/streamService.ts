@@ -321,12 +321,16 @@ export async function searchTracks(query: string, smartAudioMatch = true): Promi
   if (!clean) return [];
 
   if (INTERNAL_API_BASE) {
-    const remote = await fetchJsonWithTimeout<RemoteSearchTrack[]>(
-      `${INTERNAL_API_BASE}/search?q=${encodeURIComponent(clean)}`,
-      8500
-    );
-    if (Array.isArray(remote) && remote.length > 0) {
-      return remote
+    const remote = await fetchJsonWithTimeout<
+      RemoteSearchTrack[] | { results?: RemoteSearchTrack[] }
+    >(`${INTERNAL_API_BASE}/search?q=${encodeURIComponent(clean)}`, 8500);
+    const items = Array.isArray(remote)
+      ? remote
+      : Array.isArray(remote?.results)
+        ? remote.results
+        : [];
+    if (items.length > 0) {
+      return items
         .filter((t) => Boolean(t && (t.videoId || t.id) && t.title))
         .map((t) => {
           const vid = String(t.videoId || t.id);

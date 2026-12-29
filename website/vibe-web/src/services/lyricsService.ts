@@ -8,7 +8,7 @@ export interface TrackLyrics {
   plain: string | null;
 }
 
-const lyricsCache = new Map<string, TrackLyrics>();
+const lyricsCache = new Map<string, TrackLyrics | null>();
 
 export function parseLrcLyrics(lrcText: string): LyricLine[] {
   if (!lrcText) return [];
@@ -79,7 +79,9 @@ export async function getTrackLyrics(
       url += `&duration=${Math.round(durationSec)}`;
     }
     const res = await fetchWithTimeout(url, 8000);
-    if (res.ok) {
+    if (res.status === 404) {
+      // Quietly treat missing track lyrics as not found before falling back to search
+    } else if (res.ok) {
       const data = await res.json();
       const parsedSynced = data.syncedLyrics ? parseLrcLyrics(data.syncedLyrics) : null;
       const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
@@ -97,6 +99,10 @@ export async function getTrackLyrics(
   try {
     const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`)}`;
     const res = await fetchWithTimeout(searchUrl, 8000);
+    if (res.status === 404) {
+      lyricsCache.set(cacheKey, null);
+      return null;
+    }
     if (res.ok) {
       const results = await res.json();
       if (Array.isArray(results) && results.length > 0) {
@@ -120,5 +126,6 @@ export async function getTrackLyrics(
     // Ignore
   }
 
+  lyricsCache.set(cacheKey, null);
   return null;
 }
