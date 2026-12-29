@@ -36,22 +36,48 @@ export interface MultiStreamResolution extends StreamResolution {
   candidates: StreamCandidate[];
 }
 
+export interface ProviderAttempt {
+  provider: 'piped' | 'invidious';
+  kind: 'search' | 'stream';
+  url: string;
+  status: number | null;
+  ok: boolean;
+  durationMs: number;
+  count?: number;
+  error?: string;
+  bodyPreview?: string;
+}
+
+export interface SearchDebugResult {
+  results: SearchTrackResult[];
+  attempts: ProviderAttempt[];
+}
+
+export interface StreamDebugResult {
+  resolved: MultiStreamResolution | null;
+  targetVideoId: string | null;
+  cacheHit: boolean;
+  searchAttempts: ProviderAttempt[];
+  streamAttempts: ProviderAttempt[];
+}
+
 export const PIPED_INSTANCES = [
   'https://pipedapi.kavin.rocks',
   'https://api.piped.private.coffee',
+  'https://api.piped.yt',
+  'https://pipedapi.leptons.xyz',
   'https://pipedapi.adminforge.de',
-  'https://pipedapi.in.projectsegfau.lt',
-  'https://pipedapi.us.projectsegfau.lt',
-  'https://pipedapi.smnz.de',
 ];
 
 export const INVIDIOUS_INSTANCES = [
   'https://inv.nadeko.net',
   'https://invidious.nerdvpn.de',
+  'https://invidious.tiekoetter.com',
   'https://yewtu.be',
-  'https://invidious.jing.rocks',
-  'https://invidious.privacyredirect.com',
 ];
+
+const BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 const STREAM_MEMORY_CACHE_TTL_MS = 15 * 60 * 1000;
 const streamMemoryCache = new Map<
@@ -134,24 +160,80 @@ export function extractYtId(input: string): string | null {
   return match?.[1] || null;
 }
 
-export async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 4500): Promise<T | null> {
+interface FetchJsonResult<T> {
+  data: T | null;
+  status: number | null;
+  ok: boolean;
+  durationMs: number;
+  error?: string;
+  bodyPreview?: string;
+}
+
+async function fetchJsonDetailed<T>(
+  url: string,
+  timeoutMs = 5000
+): Promise<FetchJsonResult<T>> {
+  const startedAt = Date.now();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
       signal: controller.signal,
+      redirect: 'follow',
       headers: {
-        'User-Agent': 'VibeMusic/1.0 (+https://web-vibe.pages.dev)',
-        Accept: 'application/json',
+        'User-Agent': BROWSER_USER_AGENT,
+        Accept: 'application/json, text/plain, */*',
+        'Accept-Language': 'en-US,en;q=0.9',
       },
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
-  } catch {
-    return null;
+    const durationMs = Date.now() - startedAt;
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      return {
+        data: null,
+        status: res.status,
+        ok: false,
+        durationMs,
+        error: `HTTP ${res.status}`,
+        bodyPreview: text.slice(0, 180).replace(/\s+/g, ' ').trim() || undefined,
+      };
+    }
+    const text = await res.text();
+    try {
+      const data = JSON.parse(text) as T;
+      return { data, status: res.status, ok: true, durationMs };
+    } catch (parseErr) {
+      return {
+        data: null,
+        status: res.status,
+        ok: false,
+        durationMs,
+        error: parseErr instanceof Error ? `Invalid JSON: ${parseErr.message}` : 'Invalid JSON',
+        bodyPreview: text.slice(0, 180).replace(/\s+/g, ' ').trim() || undefined,
+      };
+    }
+  } catch (err) {
+    const durationMs = Date.now() - startedAt;
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      data: null,
+      status: null,
+      ok: false,
+      durationMs,
+      error: isAbort
+        ? `Timeout after ${timeoutMs}ms`
+        : err instanceof Error
+          ? err.message
+          : 'Network error',
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+export async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 5000): Promise<T | null> {
+  const res = await fetchJsonDetailed<T>(url, timeoutMs);
+  return res.data;
 }
 
 function resolveAbsoluteUrl(rawUrl: string | undefined, base: string): string | null {
@@ -188,89 +270,151 @@ function isJunkResult(title: string, artist: string): boolean {
   );
 }
 
-export async function searchTracksAcrossProviders(query: string): Promise<SearchTrackResult[]> {
+function parsePipedSearchItems(
+  items: Array<{
+    url?: string;
+    title?: string;
+    uploaderName?: string;
+    thumbnail?: string;
+    duration?: number;
+  }> = []
+): SearchTrackResult[] {
+  const tracks: SearchTrackResult[] = [];
+  for (const item of items) {
+    const vid = item.url ? extractYtId(item.url) : null;
+    const dur = Number(item.duration) || 0;
+    if (!vid || dur < 60 || dur > 600) continue;
+    const title = cleanTrackTitle(item.title || 'Unknown Track');
+    const artist = (item.uploaderName || 'Unknown Artist').replace(' - Topic', '').trim();
+    if (isJunkResult(title, artist)) continue;
+    const thumb = item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+    tracks.push({
+      id: vid,
+      videoId: vid,
+      title,
+      artist,
+      duration: dur,
+      durationSec: dur,
+      thumbnail: thumb,
+      artworkUrl: thumb,
+    });
+  }
+  return tracks.slice(0, 20);
+}
+
+function parseInvidiousSearchItems(
+  items: Array<{
+    videoId?: string;
+    title?: string;
+    author?: string;
+    lengthSeconds?: number;
+    videoThumbnails?: Array<{ url?: string; quality?: string }>;
+  }> = []
+): SearchTrackResult[] {
+  const tracks: SearchTrackResult[] = [];
+  for (const item of items) {
+    const vid = item.videoId ? extractYtId(item.videoId) : null;
+    const dur = Number(item.lengthSeconds) || 0;
+    if (!vid || dur < 60 || dur > 600) continue;
+    const title = cleanTrackTitle(item.title || 'Unknown Track');
+    const artist = (item.author || 'Unknown Artist').replace(' - Topic', '').trim();
+    if (isJunkResult(title, artist)) continue;
+    const thumb =
+      item.videoThumbnails?.find((t) => t.quality === 'high')?.url ||
+      `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
+    tracks.push({
+      id: vid,
+      videoId: vid,
+      title,
+      artist,
+      duration: dur,
+      durationSec: dur,
+      thumbnail: thumb,
+      artworkUrl: thumb,
+    });
+  }
+  return tracks.slice(0, 20);
+}
+
+export async function searchTracksWithDebug(
+  query: string,
+  collectAll = false
+): Promise<SearchDebugResult> {
   const cleanQ = query.trim();
-  if (!cleanQ) return [];
+  if (!cleanQ) return { results: [], attempts: [] };
 
-  const pipedResult = await raceFirstTruthy(
-    PIPED_INSTANCES.map((base) => async () => {
-      const data = await fetchJsonWithTimeout<{
-        items?: Array<{
-          url?: string;
-          title?: string;
-          uploaderName?: string;
-          thumbnail?: string;
-          duration?: number;
-        }>;
-      }>(`${base}/search?q=${encodeURIComponent(cleanQ)}&filter=music_songs`, 4500);
+  const attempts: ProviderAttempt[] = [];
 
-      if (!data?.items || data.items.length === 0) return null;
-      const tracks: SearchTrackResult[] = [];
-      for (const item of data.items) {
-        const vid = item.url ? extractYtId(item.url) : null;
-        const dur = Number(item.duration) || 0;
-        if (!vid || dur < 60 || dur > 600) continue;
-        const title = cleanTrackTitle(item.title || 'Unknown Track');
-        const artist = (item.uploaderName || 'Unknown Artist').replace(' - Topic', '').trim();
-        if (isJunkResult(title, artist)) continue;
-        const thumb = item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
-        tracks.push({
-          id: vid,
-          videoId: vid,
-          title,
-          artist,
-          duration: dur,
-          durationSec: dur,
-          thumbnail: thumb,
-          artworkUrl: thumb,
-        });
-      }
-      return tracks.length > 0 ? tracks.slice(0, 20) : null;
-    })
-  );
+  const runPiped = (base: string) => async (): Promise<SearchTrackResult[] | null> => {
+    const url = `${base}/search?q=${encodeURIComponent(cleanQ)}&filter=music_songs`;
+    const res = await fetchJsonDetailed<{
+      items?: Array<{
+        url?: string;
+        title?: string;
+        uploaderName?: string;
+        thumbnail?: string;
+        duration?: number;
+      }>;
+    }>(url, 5500);
+    const tracks = res.data?.items ? parsePipedSearchItems(res.data.items) : [];
+    attempts.push({
+      provider: 'piped',
+      kind: 'search',
+      url,
+      status: res.status,
+      ok: res.ok && tracks.length > 0,
+      durationMs: res.durationMs,
+      count: tracks.length,
+      error: res.error || (tracks.length === 0 ? '0 usable tracks' : undefined),
+      bodyPreview: res.bodyPreview,
+    });
+    return tracks.length > 0 ? tracks : null;
+  };
 
-  if (pipedResult && pipedResult.length > 0) return pipedResult;
+  const runInvidious = (base: string) => async (): Promise<SearchTrackResult[] | null> => {
+    const url = `${base}/api/v1/search?q=${encodeURIComponent(`${cleanQ} Official Audio`)}&type=video`;
+    const res = await fetchJsonDetailed<
+      Array<{
+        videoId?: string;
+        title?: string;
+        author?: string;
+        lengthSeconds?: number;
+        videoThumbnails?: Array<{ url?: string; quality?: string }>;
+      }>
+    >(url, 5500);
+    const tracks = Array.isArray(res.data) ? parseInvidiousSearchItems(res.data) : [];
+    attempts.push({
+      provider: 'invidious',
+      kind: 'search',
+      url,
+      status: res.status,
+      ok: res.ok && tracks.length > 0,
+      durationMs: res.durationMs,
+      count: tracks.length,
+      error: res.error || (tracks.length === 0 ? '0 usable tracks' : undefined),
+      bodyPreview: res.bodyPreview,
+    });
+    return tracks.length > 0 ? tracks : null;
+  };
 
-  const invidiousResult = await raceFirstTruthy(
-    INVIDIOUS_INSTANCES.map((base) => async () => {
-      const items = await fetchJsonWithTimeout<
-        Array<{
-          videoId?: string;
-          title?: string;
-          author?: string;
-          lengthSeconds?: number;
-          videoThumbnails?: Array<{ url?: string; quality?: string }>;
-        }>
-      >(`${base}/api/v1/search?q=${encodeURIComponent(`${cleanQ} Official Audio`)}&type=video`, 5000);
+  const allTasks = [
+    ...PIPED_INSTANCES.map((base) => runPiped(base)),
+    ...INVIDIOUS_INSTANCES.map((base) => runInvidious(base)),
+  ];
 
-      if (!Array.isArray(items) || items.length === 0) return null;
-      const tracks: SearchTrackResult[] = [];
-      for (const item of items) {
-        const vid = item.videoId ? extractYtId(item.videoId) : null;
-        const dur = Number(item.lengthSeconds) || 0;
-        if (!vid || dur < 60 || dur > 600) continue;
-        const title = cleanTrackTitle(item.title || 'Unknown Track');
-        const artist = (item.author || 'Unknown Artist').replace(' - Topic', '').trim();
-        if (isJunkResult(title, artist)) continue;
-        const thumb =
-          item.videoThumbnails?.find((t) => t.quality === 'high')?.url ||
-          `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`;
-        tracks.push({
-          id: vid,
-          videoId: vid,
-          title,
-          artist,
-          duration: dur,
-          durationSec: dur,
-          thumbnail: thumb,
-          artworkUrl: thumb,
-        });
-      }
-      return tracks.length > 0 ? tracks.slice(0, 20) : null;
-    })
-  );
+  if (collectAll) {
+    const settled = await Promise.all(allTasks.map((run) => run()));
+    const firstNonEmpty = settled.find((r) => r && r.length > 0) || [];
+    return { results: firstNonEmpty, attempts };
+  }
 
-  return invidiousResult || [];
+  const winner = await raceFirstTruthy(allTasks);
+  return { results: winner || [], attempts };
+}
+
+export async function searchTracksAcrossProviders(query: string): Promise<SearchTrackResult[]> {
+  const { results } = await searchTracksWithDebug(query, false);
+  return results;
 }
 
 function rankAudioFormats<
@@ -302,49 +446,86 @@ function rankAudioFormats<
   return candidates;
 }
 
-export async function resolveStreamCandidates(
+export async function resolveStreamCandidatesWithDebug(
   rawId: string,
   query?: string,
-  bypassCache = false
-): Promise<MultiStreamResolution | null> {
+  bypassCache = false,
+  collectAll = false
+): Promise<StreamDebugResult> {
   const key = cacheKeyFor(rawId, query);
-  if (!bypassCache) {
+  const searchAttempts: ProviderAttempt[] = [];
+  const streamAttempts: ProviderAttempt[] = [];
+
+  if (!bypassCache && !collectAll) {
     const cached = streamMemoryCache.get(key);
     if (cached && cached.expiresAt > Date.now() && cached.value.candidates.length > 0) {
-      return cached.value;
+      return {
+        resolved: cached.value,
+        targetVideoId: cached.value.videoId,
+        cacheHit: true,
+        searchAttempts,
+        streamAttempts,
+      };
     }
   }
 
   let targetId = extractYtId(rawId);
 
   if (!targetId && query && query.trim().length > 0) {
-    const results = await searchTracksAcrossProviders(query.trim());
-    targetId = results[0]?.videoId || null;
+    const searchDebug = await searchTracksWithDebug(query.trim(), collectAll);
+    searchAttempts.push(...searchDebug.attempts);
+    targetId = searchDebug.results[0]?.videoId || null;
   }
 
-  if (!targetId) return null;
+  if (!targetId) {
+    return {
+      resolved: null,
+      targetVideoId: null,
+      cacheHit: false,
+      searchAttempts,
+      streamAttempts,
+    };
+  }
+
   const resolvedYtKey = `yt:${targetId}`;
-  if (!bypassCache) {
+  if (!bypassCache && !collectAll) {
     const cachedByYt = streamMemoryCache.get(resolvedYtKey);
     if (cachedByYt && cachedByYt.expiresAt > Date.now() && cachedByYt.value.candidates.length > 0) {
       streamMemoryCache.set(key, cachedByYt);
-      return cachedByYt.value;
+      return {
+        resolved: cachedByYt.value,
+        targetVideoId: targetId,
+        cacheHit: true,
+        searchAttempts,
+        streamAttempts,
+      };
     }
   }
 
   const pipedTasks = PIPED_INSTANCES.map((base) => async (): Promise<MultiStreamResolution | null> => {
-    const data = await fetchJsonWithTimeout<{
+    const url = `${base}/streams/${targetId}`;
+    const res = await fetchJsonDetailed<{
       duration?: number;
       audioStreams?: Array<{ url?: string; bitrate?: number; mimeType?: string }>;
-    }>(`${base}/streams/${targetId}`, 4500);
+    }>(url, 5500);
 
-    if (!data?.audioStreams || data.audioStreams.length === 0) return null;
-    const ranked = rankAudioFormats(data.audioStreams, base);
+    const ranked = res.data?.audioStreams ? rankAudioFormats(res.data.audioStreams, base) : [];
+    streamAttempts.push({
+      provider: 'piped',
+      kind: 'stream',
+      url,
+      status: res.status,
+      ok: res.ok && ranked.length > 0,
+      durationMs: res.durationMs,
+      count: ranked.length,
+      error: res.error || (ranked.length === 0 ? '0 audio streams returned' : undefined),
+      bodyPreview: res.bodyPreview,
+    });
     if (ranked.length === 0) return null;
     return {
       url: ranked[0].url,
       mimeType: ranked[0].mimeType,
-      duration: Number(data.duration) || 0,
+      duration: Number(res.data?.duration) || 0,
       videoId: targetId!,
       candidates: ranked.slice(0, 6),
     };
@@ -352,46 +533,81 @@ export async function resolveStreamCandidates(
 
   const invidiousTasks = INVIDIOUS_INSTANCES.map(
     (base) => async (): Promise<MultiStreamResolution | null> => {
-      const data = await fetchJsonWithTimeout<{
+      const url = `${base}/api/v1/videos/${targetId}`;
+      const res = await fetchJsonDetailed<{
         lengthSeconds?: number;
         adaptiveFormats?: Array<{ url?: string; bitrate?: string | number; type?: string }>;
-      }>(`${base}/api/v1/videos/${targetId}`, 5000);
+      }>(url, 5500);
 
-      if (!data?.adaptiveFormats || data.adaptiveFormats.length === 0) return null;
-      const audioOnly = data.adaptiveFormats
-        .filter((f) => (f.type || '').toLowerCase().startsWith('audio/'))
-        .map((f) => ({
-          url: f.url,
-          bitrate: Number(f.bitrate) || 0,
-          type: f.type,
-        }));
+      const audioOnly = res.data?.adaptiveFormats
+        ? res.data.adaptiveFormats
+            .filter((f) => (f.type || '').toLowerCase().startsWith('audio/'))
+            .map((f) => ({
+              url: f.url,
+              bitrate: Number(f.bitrate) || 0,
+              type: f.type,
+            }))
+        : [];
       const ranked = rankAudioFormats(audioOnly, base);
-      // Include Invidious local relay fallback when direct CDN URL is IP-restricted
-      const localProxy = `${base}/latest_version?id=${targetId}&itag=140&local=true`;
-      if (!ranked.some((c) => c.url === localProxy)) {
-        ranked.push({ url: localProxy, mimeType: 'audio/mp4', bitrate: 128000 });
+      if (res.ok) {
+        const localProxy = `${base}/latest_version?id=${targetId}&itag=140&local=true`;
+        if (!ranked.some((c) => c.url === localProxy)) {
+          ranked.push({ url: localProxy, mimeType: 'audio/mp4', bitrate: 128000 });
+        }
       }
+      streamAttempts.push({
+        provider: 'invidious',
+        kind: 'stream',
+        url,
+        status: res.status,
+        ok: res.ok && ranked.length > 0,
+        durationMs: res.durationMs,
+        count: ranked.length,
+        error: res.error || (ranked.length === 0 ? '0 audio streams returned' : undefined),
+        bodyPreview: res.bodyPreview,
+      });
       if (ranked.length === 0) return null;
       return {
         url: ranked[0].url,
         mimeType: ranked[0].mimeType,
-        duration: Number(data.lengthSeconds) || 0,
+        duration: Number(res.data?.lengthSeconds) || 0,
         videoId: targetId!,
         candidates: ranked.slice(0, 6),
       };
     }
   );
 
-  // Race Piped + Invidious simultaneously for minimum latency
-  const resolved = await raceFirstTruthy([...pipedTasks, ...invidiousTasks]);
+  const allTasks = [...pipedTasks, ...invidiousTasks];
+  let resolved: MultiStreamResolution | null = null;
+  if (collectAll) {
+    const settled = await Promise.all(allTasks.map((run) => run()));
+    resolved = settled.find((r): r is MultiStreamResolution => Boolean(r && r.candidates.length > 0)) || null;
+  } else {
+    resolved = await raceFirstTruthy(allTasks);
+  }
+
   if (resolved && resolved.candidates.length > 0) {
     const entry = { value: resolved, expiresAt: Date.now() + STREAM_MEMORY_CACHE_TTL_MS };
     streamMemoryCache.set(key, entry);
     streamMemoryCache.set(resolvedYtKey, entry);
-    return resolved;
   }
 
-  return null;
+  return {
+    resolved,
+    targetVideoId: targetId,
+    cacheHit: false,
+    searchAttempts,
+    streamAttempts,
+  };
+}
+
+export async function resolveStreamCandidates(
+  rawId: string,
+  query?: string,
+  bypassCache = false
+): Promise<MultiStreamResolution | null> {
+  const { resolved } = await resolveStreamCandidatesWithDebug(rawId, query, bypassCache, false);
+  return resolved;
 }
 
 export async function resolveStreamAcrossProviders(

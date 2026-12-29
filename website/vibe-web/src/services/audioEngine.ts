@@ -1,6 +1,8 @@
 import { Track } from '../types';
 import {
   buildProxyStreamUrl,
+  getLastStreamErrorReason,
+  inspectAudioUrlError,
   invalidateCachedStream,
   resolveStreamUrl,
 } from './streamService';
@@ -81,7 +83,7 @@ class AudioEngine {
         this.callbacks?.onLoadingChange(false);
         return;
       }
-      void this.attemptRecovery(token, this.audio.currentTime > 1);
+      void this.attemptRecovery(token, this.audio.currentTime > 1, 'Timeout');
     }, INITIAL_LOAD_TIMEOUT_MS);
   }
 
@@ -93,12 +95,30 @@ class AudioEngine {
       if (token !== this.loadToken || !this.currentTrack || this.audio.paused) return;
       // Still stuck at the same playback position
       if (Math.abs(this.audio.currentTime - baselineSec) < 0.25) {
-        void this.attemptRecovery(token, this.audio.currentTime > 1);
+        void this.attemptRecovery(token, this.audio.currentTime > 1, 'Timeout');
       }
     }, STALL_RECOVERY_TIMEOUT_MS);
   }
 
-  private async attemptRecovery(token: number, preservePosition: boolean): Promise<void> {
+  private describeMediaError(err: MediaError | null): string {
+    if (!err) return getLastStreamErrorReason() || FRIENDLY_PLAYBACK_ERROR;
+    switch (err.code) {
+      case MediaError.MEDIA_ERR_DECODE:
+        return 'Decode error';
+      case MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED:
+        return getLastStreamErrorReason() || 'Format / stream error';
+      case MediaError.MEDIA_ERR_NETWORK:
+        return getLastStreamErrorReason() || 'Network error';
+      default:
+        return getLastStreamErrorReason() || FRIENDLY_PLAYBACK_ERROR;
+    }
+  }
+
+  private async attemptRecovery(
+    token: number,
+    preservePosition: boolean,
+    fallbackReason?: string
+  ): Promise<void> {
     if (token !== this.loadToken || !this.currentTrack) return;
     const track = this.currentTrack;
 
@@ -120,7 +140,7 @@ class AudioEngine {
         } catch (err) {
           if (token !== this.loadToken) return;
           if (err instanceof DOMException && err.name === 'AbortError') return;
-          await this.attemptRecovery(token, preservePosition);
+          await this.attemptRecovery(token, preservePosition, fallbackReason);
         }
         return;
       }
@@ -141,20 +161,29 @@ class AudioEngine {
         } catch (err) {
           if (token !== this.loadToken) return;
           if (err instanceof DOMException && err.name === 'AbortError') return;
-          this.failPlayback();
+          const probed = await inspectAudioUrlError(retryUrl);
+          if (token !== this.loadToken) return;
+          this.failPlayback(probed || fallbackReason);
         }
         return;
       }
     }
 
-    this.failPlayback();
+    const failedUrl = this.audio.currentSrc || this.audio.src;
+    const probed = failedUrl && failedUrl.includes('/stream')
+      ? await inspectAudioUrlError(failedUrl)
+      : null;
+    if (token !== this.loadToken) return;
+    this.failPlayback(probed || fallbackReason || getLastStreamErrorReason() || undefined);
   }
 
-  private failPlayback(): void {
+  private failPlayback(reason?: string): void {
     this.clearWatchdogs();
     this.callbacks?.onLoadingChange(false);
     this.callbacks?.onPlayStateChange(false);
-    this.callbacks?.onError(FRIENDLY_PLAYBACK_ERROR);
+    const msg = reason || getLastStreamErrorReason() || FRIENDLY_PLAYBACK_ERROR;
+    console.error('[vibe-audio] Playback failed:', msg);
+    this.callbacks?.onError(msg);
   }
 
   private bindAudioEvents(): void {
@@ -235,7 +264,13 @@ class AudioEngine {
     this.audio.addEventListener('error', () => {
       if (this.isSwitchingTrack || !this.audio.src || !this.currentTrack) return;
       if (this.audio.error?.code === MediaError.MEDIA_ERR_ABORTED) return;
-      void this.attemptRecovery(this.loadToken, this.audio.currentTime > 1);
+      const reason = this.describeMediaError(this.audio.error);
+      console.error('[vibe-audio] <audio> error:', {
+        code: this.audio.error?.code,
+        message: this.audio.error?.message,
+        reason,
+      });
+      void this.attemptRecovery(this.loadToken, this.audio.currentTime > 1, reason);
     });
   }
 

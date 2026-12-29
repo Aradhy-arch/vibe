@@ -167,14 +167,59 @@ export const BUILTIN_CRATE_DISCOVERIES: Track[] = [
   },
 ];
 
-const DEFAULT_FALLBACK_INSTANCES = [
-  'https://pipedapi.kavin.rocks',
-  'https://pipedapi.tokhmi.xyz',
-  'https://pipedapi.syncpundit.io',
-];
-
 const streamMemoryCache = new Map<string, { url: string; expiresAt: number }>();
 const STREAM_CACHE_TTL_MS = 25 * 60 * 1000;
+let lastStreamErrorReason: string | null = null;
+
+export function getLastStreamErrorReason(): string | null {
+  return lastStreamErrorReason;
+}
+
+export function clearLastStreamErrorReason(): void {
+  lastStreamErrorReason = null;
+}
+
+function formatApiErrorReason(status: number, bodyText: string): string {
+  try {
+    const parsed = JSON.parse(bodyText) as { reason?: string; upstreamStatus?: number; error?: string };
+    if (parsed.reason) return parsed.reason;
+    if (parsed.upstreamStatus) return `Stream ${parsed.upstreamStatus}`;
+  } catch {}
+  if (status === 504 || status === 408) return 'Timeout';
+  return `Stream ${status}`;
+}
+
+export async function inspectAudioUrlError(url: string): Promise<string | null> {
+  if (!url) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers: { Range: 'bytes=0-1' },
+      signal: controller.signal,
+    });
+    if (res.ok || res.status === 206) {
+      try {
+        await res.body?.cancel();
+      } catch {}
+      return null;
+    }
+    const bodyText = await res.text().catch(() => '');
+    console.error('[vibe-audio] Stream probe failed:', res.status, bodyText);
+    const reason = formatApiErrorReason(res.status, bodyText);
+    lastStreamErrorReason = reason;
+    return reason;
+  } catch (err) {
+    const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+    console.error('[vibe-audio] Stream probe error:', err);
+    const reason = isTimeout ? 'Timeout' : 'Network error';
+    lastStreamErrorReason = reason;
+    return reason;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function isCounterfeitOrJunk(title: string, artist: string): boolean {
   const junkRegex =
@@ -182,19 +227,26 @@ function isCounterfeitOrJunk(title: string, artist: string): boolean {
   return junkRegex.test(title) || junkRegex.test(artist);
 }
 
-function extractYtIdFromUrl(url: string): string | null {
-  const match = url.match(/(?:v=|\/watch\?v=|youtu\.be\/)([a-zA-Z0-9_-]{11})/);
-  return match?.[1] || null;
-}
-
 async function fetchJsonWithTimeout<T>(url: string, timeoutMs = 8000): Promise<T | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (url.includes('/stream')) {
+        const bodyText = await res.text().catch(() => '');
+        console.error('[vibe-audio] /api/stream error:', res.status, bodyText);
+        lastStreamErrorReason = formatApiErrorReason(res.status, bodyText);
+      }
+      return null;
+    }
     return (await res.json()) as T;
-  } catch {
+  } catch (err) {
+    if (url.includes('/stream')) {
+      const isTimeout = err instanceof DOMException && err.name === 'AbortError';
+      console.error('[vibe-audio] /api/stream request failed:', err);
+      lastStreamErrorReason = isTimeout ? 'Timeout' : 'Network error';
+    }
     return null;
   } finally {
     clearTimeout(timer);
@@ -333,74 +385,7 @@ export async function searchTracks(query: string, smartAudioMatch = true): Promi
     }
   }
 
-  for (const base of DEFAULT_FALLBACK_INSTANCES) {
-    const pipedRes = await fetchJsonWithTimeout<{
-      items?: Array<{
-        url?: string;
-        title?: string;
-        uploaderName?: string;
-        thumbnail?: string;
-        duration?: number;
-      }>;
-    }>(`${base}/search?q=${encodeURIComponent(clean)}&filter=music_songs`, 7000);
-
-    if (pipedRes?.items && pipedRes.items.length > 0) {
-      const tracks: Track[] = [];
-      for (const item of pipedRes.items) {
-        const vid = item.url ? extractYtIdFromUrl(item.url) : null;
-        const sec = Number(item.duration) || 0;
-        if (!vid || sec < 60 || sec > 600) continue;
-        tracks.push({
-          videoId: vid,
-          title: item.title || 'Unknown Track',
-          artist: item.uploaderName || 'Unknown Artist',
-          artworkUrl: item.thumbnail || `https://i.ytimg.com/vi/${vid}/hqdefault.jpg`,
-          durationSec: sec,
-        });
-      }
-      if (tracks.length > 0) return tracks.slice(0, 20);
-    }
-  }
-
   return [];
-}
-
-async function resolveViaFallback(base: string, videoId: string, queryText: string): Promise<string | null> {
-  let targetId = /^[a-zA-Z0-9_-]{11}$/.test(videoId) ? videoId : '';
-
-  if (!targetId && queryText) {
-    const searchData = await fetchJsonWithTimeout<{
-      items?: Array<{ url?: string; duration?: number }>;
-    }>(`${base}/search?q=${encodeURIComponent(queryText)}&filter=music_songs`, 7000);
-
-    const best =
-      searchData?.items?.find((it) => {
-        const d = Number(it.duration) || 0;
-        return d >= 60 && d <= 600 && extractYtIdFromUrl(it.url || '');
-      }) || searchData?.items?.[0];
-
-    if (best?.url) {
-      targetId = extractYtIdFromUrl(best.url) || '';
-    }
-  }
-
-  if (!targetId) return null;
-
-  const streamData = await fetchJsonWithTimeout<{
-    audioStreams?: Array<{ url?: string; bitrate?: number; mimeType?: string }>;
-  }>(`${base}/streams/${targetId}`, 8000);
-
-  const audioStreams = (streamData?.audioStreams || []).filter((s) => Boolean(s?.url));
-  if (audioStreams.length === 0) return null;
-
-  audioStreams.sort((a, b) => {
-    const aMp4 = (a.mimeType || '').includes('mp4') ? 1 : 0;
-    const bMp4 = (b.mimeType || '').includes('mp4') ? 1 : 0;
-    if (aMp4 !== bMp4) return bMp4 - aMp4;
-    return (b.bitrate || 0) - (a.bitrate || 0);
-  });
-
-  return audioStreams[0]?.url || null;
 }
 
 function isIpLockedAudioHost(url: string): boolean {
@@ -424,6 +409,7 @@ export function invalidateCachedStream(track: Track): void {
 }
 
 export async function resolveStreamUrl(track: Track, useProxy = false): Promise<string | null> {
+  clearLastStreamErrorReason();
   if (useProxy) {
     return buildProxyStreamUrl(track);
   }
@@ -448,20 +434,6 @@ export async function resolveStreamUrl(track: Track, useProxy = false): Promise<
       const preferredUrl = isIpLockedAudioHost(resolved)
         ? buildProxyStreamUrl(track) || resolved
         : resolved;
-      streamMemoryCache.set(cacheKey, {
-        url: preferredUrl,
-        expiresAt: Date.now() + STREAM_CACHE_TTL_MS,
-      });
-      return preferredUrl;
-    }
-  }
-
-  for (const base of DEFAULT_FALLBACK_INSTANCES) {
-    const pipedUrl = await resolveViaFallback(base, track.videoId, queryText);
-    if (pipedUrl) {
-      const preferredUrl = isIpLockedAudioHost(pipedUrl)
-        ? buildProxyStreamUrl(track) || pipedUrl
-        : pipedUrl;
       streamMemoryCache.set(cacheKey, {
         url: preferredUrl,
         expiresAt: Date.now() + STREAM_CACHE_TTL_MS,

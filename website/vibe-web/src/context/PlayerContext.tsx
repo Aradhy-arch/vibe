@@ -394,12 +394,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
       },
       onError: (msg) => {
-        const friendly = toFriendlyErrorMessage(
-          msg,
-          "Couldn't play this track right now. Please try again."
-        );
-        setPlayback((prev) => ({ ...prev, errorMessage: friendly }));
-        showToast(friendly);
+        const displayError =
+          msg && msg.trim().length > 0 && msg.trim().length <= 64
+            ? msg.trim()
+            : toFriendlyErrorMessage(
+                msg,
+                "Couldn't play this track right now. Please try again."
+              );
+        setPlayback((prev) => ({ ...prev, errorMessage: displayError }));
+        showToast(displayError);
       },
       onNext: () => {
         void playNext();

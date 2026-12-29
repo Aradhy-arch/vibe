@@ -5,6 +5,7 @@ import {
   MultiStreamResolution,
   PagesFunction,
   resolveStreamCandidates,
+  resolveStreamCandidatesWithDebug,
   StreamCandidate,
 } from '../_lib/providers';
 
@@ -63,8 +64,17 @@ async function purgeEdgeCachedCandidates(rawId: string, query: string): Promise<
   } catch {}
 }
 
-function isValidAudioUpstreamResponse(res: Response): boolean {
-  if (!res.ok && res.status !== 206) return false;
+function isValidAudioUpstreamResponse(res: Response, method: string): { valid: boolean; reason?: string } {
+  if (!res.ok && res.status !== 206) {
+    return { valid: false, reason: `Upstream returned ${res.status}` };
+  }
+  if (method !== 'HEAD' && !res.body) {
+    return { valid: false, reason: 'Upstream returned an empty body' };
+  }
+  const contentLength = res.headers.get('Content-Length');
+  if (method !== 'HEAD' && contentLength === '0') {
+    return { valid: false, reason: 'Upstream returned 0 bytes' };
+  }
   const ct = (res.headers.get('Content-Type') || '').toLowerCase();
   if (
     ct.includes('text/html') ||
@@ -72,9 +82,9 @@ function isValidAudioUpstreamResponse(res: Response): boolean {
     ct.includes('text/plain') ||
     ct.includes('application/xml')
   ) {
-    return false;
+    return { valid: false, reason: `Unexpected content-type ${ct.split(';')[0]}` };
   }
-  return true;
+  return { valid: true };
 }
 
 function pickAudioContentType(upstream: Response, candidate: StreamCandidate): string {
@@ -83,15 +93,27 @@ function pickAudioContentType(upstream: Response, candidate: StreamCandidate): s
   return candidate.mimeType || 'audio/mp4';
 }
 
+interface ProxyFailure {
+  timedOut: boolean;
+  lastStatus: number;
+  message: string;
+  shortReason: string;
+}
+
 async function tryProxyCandidates(
   request: Request,
   candidates: StreamCandidate[]
-): Promise<{ response: Response; candidate: StreamCandidate } | { timedOut: boolean }> {
+): Promise<{ response: Response; candidate: StreamCandidate } | ProxyFailure> {
   let timedOut = false;
+  let lastStatus = 502;
+  let message = 'Upstream audio stream is unavailable';
+  let shortReason = 'Stream 502';
 
   for (const candidate of candidates) {
     const controller = new AbortController();
+    let didTimeout = false;
     const timer = setTimeout(() => {
+      didTimeout = true;
       timedOut = true;
       controller.abort();
     }, 10500);
@@ -107,8 +129,9 @@ async function tryProxyCandidates(
         'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'
       );
 
+      const method = request.method === 'HEAD' ? 'HEAD' : 'GET';
       const upstream = await fetch(candidate.url, {
-        method: request.method === 'HEAD' ? 'HEAD' : 'GET',
+        method,
         headers: upstreamHeaders,
         redirect: 'follow',
         signal: controller.signal,
@@ -116,19 +139,36 @@ async function tryProxyCandidates(
 
       clearTimeout(timer);
 
-      if (isValidAudioUpstreamResponse(upstream)) {
+      const check = isValidAudioUpstreamResponse(upstream, method);
+      if (check.valid) {
         return { response: upstream, candidate };
       }
+
+      lastStatus = upstream.status || 502;
+      message = check.reason || `Upstream audio returned ${lastStatus}`;
+      shortReason =
+        upstream.status && upstream.status >= 400
+          ? `Stream ${upstream.status}`
+          : check.reason || 'Empty stream';
 
       try {
         await upstream.body?.cancel();
       } catch {}
-    } catch {
+    } catch (err) {
       clearTimeout(timer);
+      if (didTimeout) {
+        lastStatus = 504;
+        message = 'Upstream audio request timed out';
+        shortReason = 'Timeout';
+      } else {
+        lastStatus = 502;
+        message = err instanceof Error ? err.message : 'Upstream fetch failed';
+        shortReason = 'Stream 502';
+      }
     }
   }
 
-  return { timedOut };
+  return { timedOut, lastStatus, message, shortReason };
 }
 
 export const onRequest: PagesFunction = async ({ request, waitUntil }) => {
@@ -141,9 +181,36 @@ export const onRequest: PagesFunction = async ({ request, waitUntil }) => {
   const query = (url.searchParams.get('q') || '').trim();
   const proxyMode =
     url.searchParams.get('proxy') === '1' || url.searchParams.get('proxy') === 'true';
+  const debugMode =
+    url.searchParams.get('debug') === '1' || url.searchParams.get('debug') === 'true';
 
   if (!rawId && !query) {
-    return jsonResponse({ error: 'Missing id or q query parameter' }, 400);
+    return jsonResponse({ error: 'Missing id or q query parameter', reason: 'Missing track id' }, 400);
+  }
+
+  if (debugMode) {
+    const debug = await resolveStreamCandidatesWithDebug(rawId, query, true, true);
+    return jsonResponse(
+      {
+        id: rawId,
+        query,
+        targetVideoId: debug.targetVideoId,
+        cacheHit: debug.cacheHit,
+        resolved: debug.resolved
+          ? {
+              videoId: debug.resolved.videoId,
+              duration: debug.resolved.duration,
+              mimeType: debug.resolved.mimeType,
+              candidatesCount: debug.resolved.candidates.length,
+              url: debug.resolved.url,
+            }
+          : null,
+        searchAttempts: debug.searchAttempts,
+        streamAttempts: debug.streamAttempts,
+      },
+      200,
+      'no-store'
+    );
   }
 
   let resolved = await readEdgeCachedCandidates(rawId, query);
@@ -155,7 +222,14 @@ export const onRequest: PagesFunction = async ({ request, waitUntil }) => {
   }
 
   if (!resolved || resolved.candidates.length === 0) {
-    return jsonResponse({ error: 'No audio stream available from upstream providers' }, 502);
+    return jsonResponse(
+      {
+        error: 'No audio stream available from upstream providers',
+        upstreamStatus: 502,
+        reason: 'Stream 502',
+      },
+      502
+    );
   }
 
   if (proxyMode) {
@@ -172,9 +246,19 @@ export const onRequest: PagesFunction = async ({ request, waitUntil }) => {
     }
 
     if (!('response' in attempt)) {
+      const responseStatus =
+        attempt.lastStatus >= 400 && attempt.lastStatus < 600
+          ? attempt.lastStatus
+          : attempt.timedOut
+            ? 504
+            : 502;
       return jsonResponse(
-        { error: 'Upstream audio stream is unavailable or timed out' },
-        attempt.timedOut ? 504 : 502
+        {
+          error: attempt.message,
+          upstreamStatus: attempt.lastStatus,
+          reason: attempt.shortReason,
+        },
+        responseStatus
       );
     }
 
