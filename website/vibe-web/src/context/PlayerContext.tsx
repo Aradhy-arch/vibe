@@ -310,9 +310,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
       saveQueueState(nextQueue, nextIndex, track);
       recordRecent(track);
-      await audioEngine.loadAndPlay(track);
+      try {
+        await audioEngine.loadAndPlay(track);
+      } catch (err) {
+        console.error('[vibe-player] playTrack failed:', err);
+        const msg = err instanceof Error ? err.message : "Couldn't play this track";
+        setPlayback((prev) => ({
+          ...prev,
+          isLoading: false,
+          isPlaying: false,
+          errorMessage: msg,
+        }));
+        showToast(msg);
+      }
     },
-    [recordRecent]
+    [recordRecent, showToast]
   );
 
   const playNext = useCallback(async () => {
@@ -388,7 +400,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         const { loopMode, queue } = playbackRef.current;
         if (loopMode && queue.length === 1) {
           audioEngine.seekToMs(0);
-          audioEngine.resume();
+          void audioEngine.play(playbackRef.current.currentTrack || undefined);
         } else {
           void playNext();
         }
@@ -414,12 +426,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [playNext, playPrevious, showToast]);
 
   const togglePlayPause = useCallback(async () => {
-    if (playbackRef.current.isPlaying) {
-      audioEngine.pause();
-    } else {
-      await audioEngine.resume();
+    const { currentTrack, isPlaying } = playbackRef.current;
+    try {
+      await audioEngine.togglePlay(currentTrack || undefined, isPlaying);
+    } catch (err) {
+      console.error('[vibe-player] togglePlayPause failed:', err);
+      const msg = err instanceof Error ? err.message : 'Playback control failed';
+      setPlayback((prev) => ({
+        ...prev,
+        isLoading: false,
+        isPlaying: false,
+        errorMessage: msg,
+      }));
+      showToast(msg);
     }
-  }, []);
+  }, [showToast]);
 
   const seekToMs = useCallback((ms: number) => {
     audioEngine.seekToMs(ms);

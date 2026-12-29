@@ -61,37 +61,47 @@ declare global {
 
 const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const INTERNAL_SEARCH_ENDPOINT = `${(import.meta.env.VITE_STREAM_API_URL || '/api').trim().replace(/\/+$/, '')}/search`;
+const YT_API_READY_TIMEOUT_MS = 12000;
+const YT_PLAYER_READY_TIMEOUT_MS = 12000;
 
 const resolvedIdCache = new Map<string, string>();
 let ytApiPromise: Promise<YTGlobal> | null = null;
 
 function loadYouTubeIframeApi(): Promise<YTGlobal> {
-  if (window.YT?.Player) {
+  if (typeof window !== 'undefined' && window.YT?.Player) {
     return Promise.resolve(window.YT);
   }
   if (ytApiPromise) return ytApiPromise;
 
   ytApiPromise = new Promise<YTGlobal>((resolve, reject) => {
     const prevReady = window.onYouTubeIframeAPIReady;
+    let settled = false;
     let pollId = 0;
     let timeoutId = 0;
 
-    const finish = (yt: YTGlobal) => {
+    const cleanup = () => {
       window.clearTimeout(timeoutId);
       window.clearInterval(pollId);
+    };
+
+    const finish = (yt: YTGlobal) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
       resolve(yt);
     };
 
     const fail = (err: Error) => {
-      window.clearTimeout(timeoutId);
-      window.clearInterval(pollId);
+      if (settled) return;
+      settled = true;
+      cleanup();
       ytApiPromise = null;
       reject(err);
     };
 
     timeoutId = window.setTimeout(() => {
       fail(new Error('YouTube player API timed out'));
-    }, 15000);
+    }, YT_API_READY_TIMEOUT_MS);
 
     pollId = window.setInterval(() => {
       if (window.YT?.Player) {
@@ -103,7 +113,9 @@ function loadYouTubeIframeApi(): Promise<YTGlobal> {
       if (typeof prevReady === 'function') {
         try {
           prevReady();
-        } catch {}
+        } catch (err) {
+          console.error('[vibe-yt] Previous onYouTubeIframeAPIReady error:', err);
+        }
       }
       if (window.YT?.Player) {
         finish(window.YT);
@@ -112,47 +124,58 @@ function loadYouTubeIframeApi(): Promise<YTGlobal> {
       }
     };
 
-    const existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
-    if (!existing) {
-      const script = document.createElement('script');
-      script.src = 'https://www.youtube.com/iframe_api';
-      script.async = true;
-      script.onerror = () => {
-        fail(new Error('Failed to load YouTube player API'));
-      };
-      document.head.appendChild(script);
+    if (!window.YT?.Player) {
+      const existing = document.querySelector('script[src*="youtube.com/iframe_api"]');
+      if (!existing) {
+        const script = document.createElement('script');
+        script.src = 'https://www.youtube.com/iframe_api';
+        script.async = true;
+        script.onerror = () => {
+          fail(new Error('Failed to load YouTube player script'));
+        };
+        document.head.appendChild(script);
+      }
     }
   });
 
   return ytApiPromise;
 }
 
-async function resolveYouTubeVideoId(track: Track): Promise<string | null> {
+function getImmediateVideoId(track: Track): string | null {
   const raw = (track.videoId || '').trim();
-  if (YT_ID_REGEX.test(raw)) {
-    console.log('[vibe-yt] Direct YouTube videoId:', raw, `${track.artist} - ${track.title}`);
-    return raw;
-  }
-
+  if (YT_ID_REGEX.test(raw)) return raw;
   const cacheKey = `${raw}::${track.artist}::${track.title}`.toLowerCase();
-  const cached = resolvedIdCache.get(cacheKey);
-  if (cached) {
-    console.log('[vibe-yt] Cached YouTube videoId:', cached, `${track.artist} - ${track.title}`);
-    return cached;
+  return resolvedIdCache.get(cacheKey) || null;
+}
+
+async function resolveYouTubeVideoId(track: Track): Promise<string> {
+  const immediate = getImmediateVideoId(track);
+  if (immediate) {
+    console.log('[vibe-yt] Using immediate videoId:', immediate, `${track.artist} - ${track.title}`);
+    return immediate;
   }
 
+  const raw = (track.videoId || '').trim();
+  const cacheKey = `${raw}::${track.artist}::${track.title}`.toLowerCase();
   const query = `${track.artist} ${track.title}`.trim();
-  if (!query) return null;
+  if (!query) {
+    throw new Error('Track has no title or artist to search');
+  }
 
   const searchUrl = `${INTERNAL_SEARCH_ENDPOINT}?q=${encodeURIComponent(query)}`;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), 10000);
+
   try {
     const res = await fetch(searchUrl, { signal: controller.signal });
     if (!res.ok) {
-      console.error('[vibe-yt] Search lookup failed:', res.status, searchUrl);
-      return null;
+      const bodyText = await res.text().catch((err) => {
+        console.error('[vibe-yt] Failed to read error response body:', err);
+        return '';
+      });
+      throw new Error(`Search failed (${res.status})${bodyText ? `: ${bodyText.slice(0, 80)}` : ''}`);
     }
+
     const data = (await res.json()) as
       | { results?: Array<{ videoId?: string; id?: string }> }
       | Array<{ videoId?: string; id?: string }>;
@@ -164,18 +187,24 @@ async function resolveYouTubeVideoId(track: Track): Promise<string | null> {
       : list
           .map((item) => String(item?.videoId || item?.id || '').trim())
           .find((candidate) => YT_ID_REGEX.test(candidate)) || null;
+
     console.log('[vibe-yt] Search resolution:', {
       query,
       itemsCount: list.length,
       videoId: firstValid,
     });
-    if (firstValid) {
-      resolvedIdCache.set(cacheKey, firstValid);
+
+    if (!firstValid) {
+      throw new Error('No playable match found for this track');
     }
+
+    resolvedIdCache.set(cacheKey, firstValid);
     return firstValid;
   } catch (err) {
-    console.error('[vibe-yt] Failed to resolve videoId:', err);
-    return null;
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Track lookup timed out');
+    }
+    throw err instanceof Error ? err : new Error('Failed to resolve playable track');
   } finally {
     window.clearTimeout(timer);
   }
@@ -221,6 +250,12 @@ class AudioEngine {
   setCallbacks(callbacks: AudioEngineCallbacks): void {
     this.callbacks = callbacks;
     this.registerMediaSessionHandlers();
+    if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+      // Pre-warm YT.Player eagerly so click/tap play preserves user gesture synchronously
+      void this.ensurePlayer().catch((err) => {
+        console.warn('[vibe-yt] Background pre-warm deferred:', err);
+      });
+    }
   }
 
   setVolume(volume: number): void {
@@ -229,7 +264,9 @@ class AudioEngine {
       try {
         this.player.setVolume(Math.round(this.volume * 100));
         if (this.volume > 0) this.player.unMute();
-      } catch {}
+      } catch (err) {
+        console.error('[vibe-yt] setVolume failed:', err);
+      }
     }
   }
 
@@ -242,6 +279,14 @@ class AudioEngine {
     if (this.playerReadyPromise) return this.playerReadyPromise;
 
     this.playerReadyPromise = new Promise<YTPlayerInstance>((resolve, reject) => {
+      let settled = false;
+      const readyTimeout = window.setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.playerReadyPromise = null;
+        reject(new Error('YouTube player initialization timed out'));
+      }, YT_PLAYER_READY_TIMEOUT_MS);
+
       loadYouTubeIframeApi()
         .then((YT) => {
           let host = document.getElementById('vibe-yt-player-host');
@@ -250,12 +295,13 @@ class AudioEngine {
             host.id = 'vibe-yt-player-host';
             host.setAttribute('aria-hidden', 'true');
             host.style.position = 'fixed';
-            host.style.left = '-9999px';
             host.style.bottom = '0';
+            host.style.right = '0';
             host.style.width = '1px';
             host.style.height = '1px';
             host.style.opacity = '0.01';
             host.style.pointerEvents = 'none';
+            host.style.overflow = 'hidden';
             document.body.appendChild(host);
           }
 
@@ -278,11 +324,16 @@ class AudioEngine {
             },
             events: {
               onReady: (event) => {
+                if (settled) return;
+                settled = true;
+                window.clearTimeout(readyTimeout);
                 this.player = event.target;
                 try {
                   event.target.setVolume(Math.round(this.volume * 100));
                   if (this.volume > 0) event.target.unMute();
-                } catch {}
+                } catch (err) {
+                  console.error('[vibe-yt] Failed applying initial volume:', err);
+                }
                 resolve(event.target);
               },
               onStateChange: (event) => {
@@ -295,8 +346,11 @@ class AudioEngine {
           });
         })
         .catch((err) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(readyTimeout);
           this.playerReadyPromise = null;
-          reject(err);
+          reject(err instanceof Error ? err : new Error('YouTube player failed to load'));
         });
     });
 
@@ -317,7 +371,9 @@ class AudioEngine {
             : (this.currentTrack?.durationSec || 0) * 1000;
         this.callbacks?.onTimeUpdate(posMs, durMs);
         this.updateMediaSessionPosition(posMs, durMs);
-      } catch {}
+      } catch (err) {
+        console.error('[vibe-yt] Progress poll error:', err);
+      }
     }, 250);
   }
 
@@ -351,7 +407,10 @@ class AudioEngine {
     if (state === YTState.CUED && this.player) {
       try {
         this.player.playVideo();
-      } catch {}
+      } catch (err) {
+        console.error('[vibe-yt] Autoplay on CUED failed:', err);
+        this.callbacks?.onLoadingChange(false);
+      }
       return;
     }
 
@@ -373,7 +432,11 @@ class AudioEngine {
           this.player.seekTo(0, true);
           this.player.playVideo();
           return;
-        } catch {}
+        } catch (err) {
+          console.error('[vibe-yt] Loop restart failed:', err);
+          this.callbacks?.onError('Failed to restart track loop');
+          return;
+        }
       }
       this.callbacks?.onEnded();
     }
@@ -394,11 +457,13 @@ class AudioEngine {
     const safeSet = (action: MediaSessionAction, handler: MediaSessionActionHandler) => {
       try {
         ms.setActionHandler(action, handler);
-      } catch {}
+      } catch (err) {
+        console.warn('[vibe-yt] MediaSession action unsupported:', action, err);
+      }
     };
 
     safeSet('play', () => {
-      void this.resume();
+      void this.play(this.currentTrack || undefined);
     });
     safeSet('pause', () => {
       this.pause();
@@ -455,64 +520,126 @@ class AudioEngine {
         playbackRate: 1,
         position: Math.min(durMs / 1000, Math.max(0, posMs / 1000)),
       });
-    } catch {}
+    } catch (err) {
+      console.warn('[vibe-yt] setPositionState skipped:', err);
+    }
+  }
+
+  private startVideoOnPlayer(player: YTPlayerInstance, videoId: string): void {
+    console.log('[vibe-yt] Loading videoId into YT.Player:', videoId);
+    player.setVolume(Math.round(this.volume * 100));
+    if (this.volume > 0) player.unMute();
+    player.loadVideoById(videoId, 0);
+    player.playVideo();
   }
 
   async loadAndPlay(track: Track): Promise<void> {
     const token = ++this.loadToken;
     this.stopProgressPolling();
     this.currentTrack = track;
-    this.callbacks?.onLoadingChange(true);
+    this.activeVideoId = null;
     this.updateMediaSessionMetadata(track);
 
-    const videoId = await resolveYouTubeVideoId(track);
-    if (token !== this.loadToken) return;
+    const immediateId = getImmediateVideoId(track);
 
-    if (!videoId) {
-      this.callbacks?.onLoadingChange(false);
-      this.callbacks?.onPlayStateChange(false);
-      this.callbacks?.onError('Could not find playable track');
+    // Preserve user gesture synchronously whenever YT.Player and videoId are already ready
+    if (this.player && immediateId) {
+      this.activeVideoId = immediateId;
+      this.callbacks?.onLoadingChange(true);
+      try {
+        this.startVideoOnPlayer(this.player, immediateId);
+      } catch (err) {
+        this.callbacks?.onLoadingChange(false);
+        this.callbacks?.onPlayStateChange(false);
+        const message = err instanceof Error ? err.message : 'Failed to start playback';
+        console.error('[vibe-yt] Synchronous play error:', err);
+        this.callbacks?.onError(message);
+      }
       return;
     }
 
-    this.activeVideoId = videoId;
+    this.callbacks?.onLoadingChange(true);
 
     try {
-      const player = await this.ensurePlayer();
+      const playerPromise = this.ensurePlayer();
+      const videoIdPromise = resolveYouTubeVideoId(track);
+      const [player, videoId] = await Promise.all([playerPromise, videoIdPromise]);
+
       if (token !== this.loadToken) return;
-      console.log('[vibe-yt] Loading videoId into YT.Player:', videoId);
-      player.setVolume(Math.round(this.volume * 100));
-      if (this.volume > 0) player.unMute();
-      player.loadVideoById(videoId, 0);
-      player.playVideo();
+
+      this.activeVideoId = videoId;
+      this.startVideoOnPlayer(player, videoId);
     } catch (err) {
       if (token !== this.loadToken) return;
-      this.callbacks?.onLoadingChange(false);
       this.callbacks?.onPlayStateChange(false);
       const message = err instanceof Error ? err.message : 'Player failed to start';
-      console.error('[vibe-yt] YT load failed:', err);
+      console.error('[vibe-yt] loadAndPlay failed:', err);
       this.callbacks?.onError(message);
+    } finally {
+      if (token === this.loadToken) {
+        const state = this.player?.getPlayerState?.();
+        const isPlayingOrBuffering =
+          state === window.YT?.PlayerState?.PLAYING ||
+          state === window.YT?.PlayerState?.BUFFERING;
+        if (!isPlayingOrBuffering) {
+          this.callbacks?.onLoadingChange(false);
+        }
+      }
     }
   }
 
-  async resume(): Promise<void> {
-    if (!this.activeVideoId && this.currentTrack) {
-      await this.loadAndPlay(this.currentTrack);
+  async play(fallbackTrack?: Track): Promise<void> {
+    if (this.player && this.activeVideoId) {
+      try {
+        this.player.setVolume(Math.round(this.volume * 100));
+        if (this.volume > 0) this.player.unMute();
+        this.player.playVideo();
+        return;
+      } catch (err) {
+        console.error('[vibe-yt] playVideo failed, reloading track:', err);
+      }
+    }
+
+    const target = this.currentTrack || fallbackTrack;
+    if (target) {
+      await this.loadAndPlay(target);
       return;
     }
-    if (this.player) {
-      try {
-        this.player.playVideo();
-      } catch {}
-    }
+
+    console.error('[vibe-yt] Play clicked with no active track');
+    this.callbacks?.onError('Pick a track to play');
+  }
+
+  async resume(fallbackTrack?: Track): Promise<void> {
+    await this.play(fallbackTrack);
   }
 
   pause(): void {
     this.stopProgressPolling();
+    this.callbacks?.onLoadingChange(false);
+    this.callbacks?.onPlayStateChange(false);
     if (this.player) {
       try {
         this.player.pauseVideo();
-      } catch {}
+      } catch (err) {
+        console.error('[vibe-yt] pauseVideo failed:', err);
+        this.callbacks?.onError('Failed to pause playback');
+      }
+    }
+  }
+
+  async togglePlay(fallbackTrack?: Track, currentlyPlaying?: boolean): Promise<void> {
+    const YTState = window.YT?.PlayerState;
+    const playerState = this.player?.getPlayerState?.();
+    const isActuallyPlaying =
+      YTState && typeof playerState === 'number'
+        ? playerState === YTState.PLAYING
+        : Boolean(currentlyPlaying);
+
+    if (isActuallyPlaying) {
+      this.pause();
+    } else {
+      await this.play(fallbackTrack);
     }
   }
 
@@ -529,7 +656,10 @@ class AudioEngine {
           ? durSec * 1000
           : (this.currentTrack?.durationSec || 0) * 1000;
       this.callbacks?.onTimeUpdate(target * 1000, durMs);
-    } catch {}
+    } catch (err) {
+      console.error('[vibe-yt] seekToMs failed:', err);
+      this.callbacks?.onError('Seek failed');
+    }
   }
 }
 
