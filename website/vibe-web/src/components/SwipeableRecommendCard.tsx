@@ -31,8 +31,13 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
   const startRef = useRef<{ x: number; y: number; pointerId: number } | null>(null);
   const movedRef = useRef(false);
   const triggeredRef = useRef(false);
+  const flyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
+    if (flyTimerRef.current !== null) {
+      window.clearTimeout(flyTimerRef.current);
+      flyTimerRef.current = null;
+    }
     setDragX(0);
     setDragY(0);
     setIsDragging(false);
@@ -41,6 +46,12 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
     startRef.current = null;
     movedRef.current = false;
     triggeredRef.current = false;
+    return () => {
+      if (flyTimerRef.current !== null) {
+        window.clearTimeout(flyTimerRef.current);
+        flyTimerRef.current = null;
+      }
+    };
   }, [track.videoId]);
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -70,14 +81,14 @@ export const SwipeableRecommendCard: React.FC<SwipeableRecommendCardProps> = ({
     if (dragX < -SWIPE_THRESHOLD) {
       triggeredRef.current = true;
       setFlyDir('left');
-      window.setTimeout(() => onSwipeLeft(track), 220);
+      flyTimerRef.current = window.setTimeout(() => onSwipeLeft(track), 220);
       return;
     }
 
     if (dragX > SWIPE_THRESHOLD) {
       triggeredRef.current = true;
       setFlyDir('right');
-      window.setTimeout(() => onSwipeRight(track), 220);
+      flyTimerRef.current = window.setTimeout(() => onSwipeRight(track), 220);
       return;
     }
 

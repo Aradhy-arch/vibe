@@ -165,7 +165,9 @@ export const HomeView: React.FC = () => {
       void playTrack(track, [track], 0);
       showToast(`10s preview: "${track.title}"`);
       previewTimerRef.current = window.setTimeout(() => {
-        audioEngine.pause();
+        if (currentTrackIdRef.current === track.videoId) {
+          audioEngine.pause();
+        }
       }, 10000);
     },
     [playTrack, showToast]

@@ -104,7 +104,11 @@ export const NowPlayingSheet: React.FC = () => {
 
   useEffect(() => {
     if (isNowPlayingOpen && nowPlayingPanel === 'lyrics' && activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      activeLineRef.current.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
     }
   }, [isNowPlayingOpen, nowPlayingPanel, activeLyricIndex]);
 

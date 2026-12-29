@@ -49,6 +49,10 @@ interface VibeHistoryState {
   queue: boolean;
 }
 
+function serializeNavState(s: VibeHistoryState): string {
+  return `${s.tab}|${s.playlistId || ''}|${Number(s.nowPlaying)}|${Number(s.settings)}|${Number(s.lyrics)}|${Number(s.queue)}`;
+}
+
 const AppShell: React.FC = () => {
   const {
     hasCompletedOnboarding,
@@ -67,7 +71,8 @@ const AppShell: React.FC = () => {
     playback,
   } = usePlayer();
 
-  const isPoppingRef = useRef(false);
+  const popTargetKeyRef = useRef<string | null>(null);
+  const lastHistoryKeyRef = useRef<string>('');
   const wasOnboardedRef = useRef(hasCompletedOnboarding);
   const initializedHistoryRef = useRef(false);
   const prevNavRef = useRef<VibeHistoryState>({
@@ -79,6 +84,23 @@ const AppShell: React.FC = () => {
     lyrics: isLyricsOpen,
     queue: isQueueOpen,
   });
+
+  const navActionsRef = useRef({
+    openPlaylist,
+    setActiveTab,
+    setNowPlayingOpen,
+    setSettingsOpen,
+    setLyricsOpen,
+    setQueueOpen,
+  });
+  navActionsRef.current = {
+    openPlaylist,
+    setActiveTab,
+    setNowPlayingOpen,
+    setSettingsOpen,
+    setLyricsOpen,
+    setQueueOpen,
+  };
 
   useEffect(() => {
     const cleanUrl = window.location.pathname + window.location.search;
@@ -95,10 +117,12 @@ const AppShell: React.FC = () => {
       lyrics: isLyricsOpen,
       queue: isQueueOpen,
     };
+    const currentKey = serializeNavState(currentState);
 
     if (!hasCompletedOnboarding) {
       wasOnboardedRef.current = false;
       prevNavRef.current = currentState;
+      lastHistoryKeyRef.current = currentKey;
       return;
     }
 
@@ -107,14 +131,23 @@ const AppShell: React.FC = () => {
       wasOnboardedRef.current = true;
       initializedHistoryRef.current = true;
       prevNavRef.current = currentState;
+      lastHistoryKeyRef.current = currentKey;
       if (!hasPendingOAuthHash) {
         window.history.replaceState(currentState, '', cleanUrl);
       }
       return;
     }
 
-    if (isPoppingRef.current) {
-      isPoppingRef.current = false;
+    if (popTargetKeyRef.current !== null) {
+      if (popTargetKeyRef.current === currentKey) {
+        popTargetKeyRef.current = null;
+      }
+      prevNavRef.current = currentState;
+      lastHistoryKeyRef.current = currentKey;
+      return;
+    }
+
+    if (currentKey === lastHistoryKeyRef.current) {
       prevNavRef.current = currentState;
       return;
     }
@@ -134,6 +167,7 @@ const AppShell: React.FC = () => {
       (prev.queue && !currentState.queue);
 
     prevNavRef.current = currentState;
+    lastHistoryKeyRef.current = currentKey;
 
     if (viewChanged || overlayOpened) {
       window.history.pushState(currentState, '', cleanUrl);
@@ -153,39 +187,48 @@ const AppShell: React.FC = () => {
   useEffect(() => {
     const handlePopState = (event: PopStateEvent) => {
       if (!wasOnboardedRef.current) return;
-      isPoppingRef.current = true;
       const state = event.state as Partial<VibeHistoryState> | null;
-      if (state && state.__vibeNav) {
-        if (state.playlistId) {
-          openPlaylist(state.playlistId);
-        } else {
-          openPlaylist(null);
-          setActiveTab(state.tab || 'home');
-        }
-        setNowPlayingOpen(Boolean(state.nowPlaying));
-        setSettingsOpen(Boolean(state.settings));
-        setLyricsOpen(Boolean(state.lyrics));
-        setQueueOpen(Boolean(state.queue));
+      const nextState: VibeHistoryState =
+        state && state.__vibeNav
+          ? {
+              __vibeNav: true,
+              tab: state.tab || 'home',
+              playlistId: state.playlistId ?? null,
+              nowPlaying: Boolean(state.nowPlaying),
+              settings: Boolean(state.settings),
+              lyrics: Boolean(state.lyrics),
+              queue: Boolean(state.queue),
+            }
+          : {
+              __vibeNav: true,
+              tab: 'home',
+              playlistId: null,
+              nowPlaying: false,
+              settings: false,
+              lyrics: false,
+              queue: false,
+            };
+
+      const targetKey = serializeNavState(nextState);
+      if (targetKey === lastHistoryKeyRef.current) return;
+
+      popTargetKeyRef.current = targetKey;
+      const actions = navActionsRef.current;
+      if (nextState.playlistId) {
+        actions.openPlaylist(nextState.playlistId);
       } else {
-        openPlaylist(null);
-        setActiveTab('home');
-        setNowPlayingOpen(false);
-        setSettingsOpen(false);
-        setLyricsOpen(false);
-        setQueueOpen(false);
+        actions.openPlaylist(null);
+        actions.setActiveTab(nextState.tab);
       }
+      actions.setNowPlayingOpen(nextState.nowPlaying);
+      actions.setSettingsOpen(nextState.settings);
+      actions.setLyricsOpen(nextState.lyrics);
+      actions.setQueueOpen(nextState.queue);
     };
 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
-  }, [
-    openPlaylist,
-    setActiveTab,
-    setNowPlayingOpen,
-    setSettingsOpen,
-    setLyricsOpen,
-    setQueueOpen,
-  ]);
+  }, []);
 
   if (!hasCompletedOnboarding) {
     return (

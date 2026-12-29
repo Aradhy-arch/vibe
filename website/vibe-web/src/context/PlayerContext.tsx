@@ -1,4 +1,12 @@
-import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { audioEngine } from '../services/audioEngine';
 import {
   applySnapshotLocally,
@@ -228,6 +236,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, [initialVol]);
 
   useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+      if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
+      audioEngine.destroy();
+    };
+  }, []);
+
+  useEffect(() => {
     if (sleepTimerMode !== 'countdown') return;
     const interval = window.setInterval(() => {
       setSleepTimerRemainingSec((prev) => {
@@ -380,7 +396,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     audioEngine.setCallbacks({
       onTimeUpdate: (positionMs, durationMs) => {
-        setPlayback((prev) => ({ ...prev, positionMs, durationMs }));
+        setPlayback((prev) =>
+          prev.positionMs === positionMs && prev.durationMs === durationMs
+            ? prev
+            : { ...prev, positionMs, durationMs }
+        );
       },
       onPlayStateChange: (isPlaying) => {
         setPlayback((prev) => ({ ...prev, isPlaying }));
@@ -916,6 +936,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (id) setActiveTab('library');
   }, []);
 
+  const selectTab = useCallback((tab: ActiveTab) => {
+    setActiveTab(tab);
+    if (tab !== 'library') setSelectedPlaylistId(null);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     try {
       await signInWithGoogleOAuth();
@@ -935,87 +960,149 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Signed out — local data kept');
   }, [cloudUser?.id, showToast]);
 
-  return (
-    <PlayerContext.Provider
-      value={{
-        hasCompletedOnboarding,
-        completeOnboarding,
-        activeTab,
-        setActiveTab: (tab) => {
-          setActiveTab(tab);
-          if (tab !== 'library') setSelectedPlaylistId(null);
-        },
-        selectedPlaylistId,
-        openPlaylist,
-        playback,
-        playlists,
-        likedTracks,
-        recentTracks,
-        christmasTheme,
-        toggleChristmasTheme,
-        seekStep,
-        setSeekStep,
-        smartAudioMatch,
-        toggleSmartAudioMatch,
-        displayName,
-        setDisplayName,
-        cloudUser,
-        lastSyncedAt,
-        isSyncing,
-        cloudConflict,
-        resolveCloudConflictMerge,
-        resolveCloudConflictUseCloud,
-        cancelCloudConflict,
-        isNowPlayingOpen,
-        setNowPlayingOpen,
-        nowPlayingPanel,
-        setNowPlayingPanel,
-        isLyricsOpen,
-        setLyricsOpen,
-        isQueueOpen,
-        setQueueOpen,
-        isSettingsOpen,
-        setSettingsOpen,
-        toastData,
-        showToast,
-        hideToast,
-        playTrack,
-        togglePlayPause,
-        playNext,
-        playPrevious,
-        seekToMs,
-        quickSeek,
-        setVolume,
-        toggleLoop,
-        addToQueue,
-        removeFromQueue,
-        reorderQueue,
-        clearQueue,
-        sleepTimerMode,
-        sleepTimerRemainingSec,
-        setSleepTimerMinutes,
-        setSleepTimerEndOfTrack,
-        cancelSleepTimer,
-        isLiked,
-        toggleLike,
-        recordSwipe,
-        undoSwipeDismiss,
-        clearRecentTracks,
-        resetDismissedRecommendations,
-        createPlaylist,
-        renamePlaylist,
-        deletePlaylist,
-        addTrackToPlaylist,
-        removeTrackFromPlaylist,
-        reorderPlaylistTracks,
-        signInWithGoogle,
-        signOut,
-        triggerCloudSync,
-      }}
-    >
-      {children}
-    </PlayerContext.Provider>
+  const contextValue = useMemo<PlayerContextValue>(
+    () => ({
+      hasCompletedOnboarding,
+      completeOnboarding,
+      activeTab,
+      setActiveTab: selectTab,
+      selectedPlaylistId,
+      openPlaylist,
+      playback,
+      playlists,
+      likedTracks,
+      recentTracks,
+      christmasTheme,
+      toggleChristmasTheme,
+      seekStep,
+      setSeekStep,
+      smartAudioMatch,
+      toggleSmartAudioMatch,
+      displayName,
+      setDisplayName,
+      cloudUser,
+      lastSyncedAt,
+      isSyncing,
+      cloudConflict,
+      resolveCloudConflictMerge,
+      resolveCloudConflictUseCloud,
+      cancelCloudConflict,
+      isNowPlayingOpen,
+      setNowPlayingOpen,
+      nowPlayingPanel,
+      setNowPlayingPanel,
+      isLyricsOpen,
+      setLyricsOpen,
+      isQueueOpen,
+      setQueueOpen,
+      isSettingsOpen,
+      setSettingsOpen,
+      toastData,
+      showToast,
+      hideToast,
+      playTrack,
+      togglePlayPause,
+      playNext,
+      playPrevious,
+      seekToMs,
+      quickSeek,
+      setVolume,
+      toggleLoop,
+      addToQueue,
+      removeFromQueue,
+      reorderQueue,
+      clearQueue,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
+      setSleepTimerMinutes,
+      setSleepTimerEndOfTrack,
+      cancelSleepTimer,
+      isLiked,
+      toggleLike,
+      recordSwipe,
+      undoSwipeDismiss,
+      clearRecentTracks,
+      resetDismissedRecommendations,
+      createPlaylist,
+      renamePlaylist,
+      deletePlaylist,
+      addTrackToPlaylist,
+      removeTrackFromPlaylist,
+      reorderPlaylistTracks,
+      signInWithGoogle,
+      signOut,
+      triggerCloudSync,
+    }),
+    [
+      hasCompletedOnboarding,
+      completeOnboarding,
+      activeTab,
+      selectTab,
+      selectedPlaylistId,
+      openPlaylist,
+      playback,
+      playlists,
+      likedTracks,
+      recentTracks,
+      christmasTheme,
+      toggleChristmasTheme,
+      seekStep,
+      setSeekStep,
+      smartAudioMatch,
+      toggleSmartAudioMatch,
+      displayName,
+      setDisplayName,
+      cloudUser,
+      lastSyncedAt,
+      isSyncing,
+      cloudConflict,
+      resolveCloudConflictMerge,
+      resolveCloudConflictUseCloud,
+      cancelCloudConflict,
+      isNowPlayingOpen,
+      nowPlayingPanel,
+      isLyricsOpen,
+      isQueueOpen,
+      isSettingsOpen,
+      toastData,
+      showToast,
+      hideToast,
+      playTrack,
+      togglePlayPause,
+      playNext,
+      playPrevious,
+      seekToMs,
+      quickSeek,
+      setVolume,
+      toggleLoop,
+      addToQueue,
+      removeFromQueue,
+      reorderQueue,
+      clearQueue,
+      sleepTimerMode,
+      sleepTimerRemainingSec,
+      setSleepTimerMinutes,
+      setSleepTimerEndOfTrack,
+      cancelSleepTimer,
+      isLiked,
+      toggleLike,
+      recordSwipe,
+      undoSwipeDismiss,
+      clearRecentTracks,
+      resetDismissedRecommendations,
+      createPlaylist,
+      renamePlaylist,
+      deletePlaylist,
+      addTrackToPlaylist,
+      removeTrackFromPlaylist,
+      reorderPlaylistTracks,
+      signInWithGoogle,
+      signOut,
+      triggerCloudSync,
+    ]
   );
+
+  return <PlayerContext.Provider value={contextValue}>{children}</PlayerContext.Provider>;
 };
 
 export function usePlayer(): PlayerContextValue {

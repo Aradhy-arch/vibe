@@ -46,7 +46,11 @@ export const LyricsDrawer: React.FC = () => {
 
   useEffect(() => {
     if (activeIndex >= 0 && activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+      activeLineRef.current.scrollIntoView({
+        behavior: reduced ? 'auto' : 'smooth',
+        block: 'center',
+      });
     }
   }, [activeIndex]);
 

@@ -449,6 +449,55 @@ button {
   background: var(--canvas);
 }
 
+.home-view,
+.vibe-page {
+  animation: vibePageIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes vibePageIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vibeModalIn {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes vibeSheetUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes vibeDropdownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
 .main-scroll {
   flex: 1;
   overflow-y: auto;
@@ -1048,6 +1097,15 @@ button {
 .shelf-card-btn {
   width: 100%;
   text-align: left;
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.shelf-card-btn:hover {
+  transform: translateY(-3px);
+}
+
+.shelf-card-btn:active {
+  transform: scale(0.97);
 }
 
 .shelf-title {
@@ -1186,6 +1244,7 @@ button {
   display: flex;
   align-items: center;
   gap: 2px;
+  flex-shrink: 0;
 }
 
 /* Library Screen */
@@ -1234,11 +1293,18 @@ button {
 
 .create-playlist-bar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   padding: 12px;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 14px;
+}
+
+.create-playlist-bar .vibe-input {
+  flex: 1 1 180px;
+  min-width: 0;
 }
 
 .library-playlist-grid {
@@ -1368,19 +1434,23 @@ button {
   align-items: flex-end;
   justify-content: space-between;
   gap: 14px;
+  min-width: 0;
 }
 
 .detail-title-row {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
 }
 
 .detail-title {
   margin: 0;
-  font-size: 24px;
+  font-size: clamp(20px, 3.6vw, 28px);
   font-weight: 800;
   letter-spacing: -0.5px;
+  line-height: 1.18;
+  word-break: break-word;
 }
 
 .detail-subtitle {
@@ -1414,6 +1484,8 @@ button {
   flex-direction: column;
   gap: 2px;
   z-index: 45;
+  transform-origin: top right;
+  animation: vibeDropdownIn 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .detail-dropdown-item {
@@ -1797,17 +1869,38 @@ button {
   display: flex;
   justify-content: center;
   overflow-y: auto;
+  animation: vibeSheetUp 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .now-playing-sheet {
   width: 100%;
-  max-width: 480px;
+  max-width: 520px;
   min-height: 100dvh;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  padding: 16px 24px 28px;
-  gap: 16px;
+  padding: 16px 24px calc(24px + env(safe-area-inset-bottom));
+  gap: 14px;
+}
+
+@media (max-height: 700px) {
+  .now-playing-sheet {
+    padding: 12px 18px calc(18px + env(safe-area-inset-bottom));
+    gap: 10px;
+  }
+
+  .np-showcase {
+    min-height: 210px;
+  }
+
+  .np-hero-artwork {
+    width: 224px !important;
+    height: 224px !important;
+  }
+
+  .np-panel-box {
+    height: 240px;
+  }
 }
 
 .np-header {
@@ -2259,6 +2352,7 @@ button {
   display: flex;
   flex-direction: column;
   gap: 16px;
+  animation: vibeModalIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .modal-header {
@@ -2713,13 +2807,21 @@ button {
 
   .side-drawer {
     position: fixed;
-    inset: 0 0 60px 0;
+    inset: 0 0 calc(60px + env(safe-area-inset-bottom)) 0;
     width: 100%;
     z-index: 90;
   }
 
+  .home-header-actions {
+    gap: 8px;
+  }
+
+  .vibe-hero-title {
+    font-size: 23px;
+  }
+
   .toast-pill {
-    bottom: 136px;
+    bottom: calc(136px + env(safe-area-inset-bottom));
   }
 
   .install-banner {
@@ -3073,6 +3175,7 @@ button {
   z-index: 125;
   display: flex;
   justify-content: center;
+  animation: vibeModalIn 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .settings-page {
@@ -3284,4 +3387,19 @@ button {
   background: rgba(250, 179, 135, 0.15);
   border: 1px solid var(--peach);
   color: var(--peach);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .snowflake {
+    display: none;
+  }
 }

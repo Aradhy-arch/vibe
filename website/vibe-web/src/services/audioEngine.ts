@@ -64,6 +64,7 @@ const YT_ID_REGEX = /^[a-zA-Z0-9_-]{11}$/;
 const INTERNAL_SEARCH_ENDPOINT = `${(import.meta.env.VITE_STREAM_API_URL || '/api').trim().replace(/\/+$/, '')}/search`;
 const YT_API_READY_TIMEOUT_MS = 12000;
 const YT_PLAYER_READY_TIMEOUT_MS = 12000;
+const PLAYBACK_START_TIMEOUT_MS = 14000;
 
 const resolvedIdCache = new Map<string, string>();
 let ytApiPromise: Promise<YTGlobal> | null = null;
@@ -306,6 +307,9 @@ class AudioEngine {
   private activeVideoId: string | null = null;
   private loadToken = 0;
   private progressTimer: number | null = null;
+  private loadWatchdogTimer: number | null = null;
+  private lastEmittedPosMs = -1;
+  private lastEmittedDurMs = -1;
   private volume = 1;
   private loop = false;
 
@@ -431,22 +435,66 @@ class AudioEngine {
     return this.playerReadyPromise;
   }
 
+  private clearLoadWatchdog(): void {
+    if (this.loadWatchdogTimer !== null) {
+      window.clearTimeout(this.loadWatchdogTimer);
+      this.loadWatchdogTimer = null;
+    }
+  }
+
+  private startLoadWatchdog(token: number): void {
+    this.clearLoadWatchdog();
+    this.loadWatchdogTimer = window.setTimeout(() => {
+      this.loadWatchdogTimer = null;
+      if (token !== this.loadToken) return;
+      const YTState = window.YT?.PlayerState;
+      const state = this.player?.getPlayerState?.();
+      if (YTState && state === YTState.PLAYING) return;
+      this.stopProgressPolling();
+      this.callbacks?.onLoadingChange(false);
+      this.callbacks?.onPlayStateChange(false);
+      this.callbacks?.onError('Playback timed out — try again');
+    }, PLAYBACK_START_TIMEOUT_MS);
+  }
+
   private startProgressPolling(): void {
-    if (this.progressTimer !== null) return;
+    this.stopProgressPolling();
     this.progressTimer = window.setInterval(() => {
-      if (!this.player) return;
+      if (!this.player) {
+        this.stopProgressPolling();
+        return;
+      }
       try {
+        const YTState = window.YT?.PlayerState;
+        const playerState = this.player.getPlayerState?.();
+        if (
+          YTState &&
+          typeof playerState === 'number' &&
+          playerState !== YTState.PLAYING &&
+          playerState !== YTState.BUFFERING
+        ) {
+          this.stopProgressPolling();
+          return;
+        }
         const curSec = this.player.getCurrentTime();
         const durSec = this.player.getDuration();
-        const posMs = Number.isFinite(curSec) && curSec >= 0 ? curSec * 1000 : 0;
+        const posMs = Number.isFinite(curSec) && curSec >= 0 ? Math.round(curSec * 1000) : 0;
         const durMs =
           Number.isFinite(durSec) && durSec > 0
-            ? durSec * 1000
+            ? Math.round(durSec * 1000)
             : (this.currentTrack?.durationSec || 0) * 1000;
-        this.callbacks?.onTimeUpdate(posMs, durMs);
-        this.updateMediaSessionPosition(posMs, durMs);
+        if (
+          Math.abs(posMs - this.lastEmittedPosMs) >= 200 ||
+          durMs !== this.lastEmittedDurMs
+        ) {
+          this.lastEmittedPosMs = posMs;
+          this.lastEmittedDurMs = durMs;
+          this.callbacks?.onTimeUpdate(posMs, durMs);
+          this.updateMediaSessionPosition(posMs, durMs);
+        }
       } catch (err) {
         console.error('[vibe-yt] Progress poll error:', err);
+        this.stopProgressPolling();
       }
     }, 250);
   }
@@ -458,12 +506,19 @@ class AudioEngine {
     }
   }
 
+  destroy(): void {
+    ++this.loadToken;
+    this.stopProgressPolling();
+    this.clearLoadWatchdog();
+  }
+
   private handleStateChange(state: number): void {
     const YTState = window.YT?.PlayerState;
     console.log('[vibe-yt] Player state change:', state, { videoId: this.activeVideoId });
     if (!YTState) return;
 
     if (state === YTState.PLAYING) {
+      this.clearLoadWatchdog();
       this.callbacks?.onLoadingChange(false);
       this.callbacks?.onPlayStateChange(true);
       this.startProgressPolling();
@@ -483,12 +538,14 @@ class AudioEngine {
         this.player.playVideo();
       } catch (err) {
         console.error('[vibe-yt] Autoplay on CUED failed:', err);
+        this.clearLoadWatchdog();
         this.callbacks?.onLoadingChange(false);
       }
       return;
     }
 
     if (state === YTState.PAUSED) {
+      this.clearLoadWatchdog();
       this.stopProgressPolling();
       this.callbacks?.onLoadingChange(false);
       this.callbacks?.onPlayStateChange(false);
@@ -499,6 +556,7 @@ class AudioEngine {
     }
 
     if (state === YTState.ENDED) {
+      this.clearLoadWatchdog();
       this.stopProgressPolling();
       this.callbacks?.onLoadingChange(false);
       if (this.loop && this.player) {
@@ -517,6 +575,7 @@ class AudioEngine {
   }
 
   private handlePlayerError(code: number): void {
+    this.clearLoadWatchdog();
     this.stopProgressPolling();
     this.callbacks?.onLoadingChange(false);
     this.callbacks?.onPlayStateChange(false);
@@ -610,6 +669,9 @@ class AudioEngine {
   async loadAndPlay(track: Track): Promise<void> {
     const token = ++this.loadToken;
     this.stopProgressPolling();
+    this.clearLoadWatchdog();
+    this.lastEmittedPosMs = -1;
+    this.lastEmittedDurMs = -1;
     this.currentTrack = track;
     this.activeVideoId = null;
     this.updateMediaSessionMetadata(track);
@@ -620,9 +682,11 @@ class AudioEngine {
     if (this.player && immediateId) {
       this.activeVideoId = immediateId;
       this.callbacks?.onLoadingChange(true);
+      this.startLoadWatchdog(token);
       try {
         this.startVideoOnPlayer(this.player, immediateId);
       } catch (err) {
+        this.clearLoadWatchdog();
         this.callbacks?.onLoadingChange(false);
         this.callbacks?.onPlayStateChange(false);
         const message = err instanceof Error ? err.message : 'Failed to start playback';
@@ -633,6 +697,7 @@ class AudioEngine {
     }
 
     this.callbacks?.onLoadingChange(true);
+    this.startLoadWatchdog(token);
 
     try {
       const playerPromise = this.ensurePlayer();
@@ -645,6 +710,7 @@ class AudioEngine {
       this.startVideoOnPlayer(player, videoId);
     } catch (err) {
       if (token !== this.loadToken) return;
+      this.clearLoadWatchdog();
       this.callbacks?.onPlayStateChange(false);
       const message = err instanceof Error ? err.message : 'Player failed to start';
       console.error('[vibe-yt] loadAndPlay failed:', err);
@@ -689,6 +755,7 @@ class AudioEngine {
   }
 
   pause(): void {
+    this.clearLoadWatchdog();
     this.stopProgressPolling();
     this.callbacks?.onLoadingChange(false);
     this.callbacks?.onPlayStateChange(false);
