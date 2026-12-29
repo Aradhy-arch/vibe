@@ -33,6 +33,7 @@ interface YTGlobal {
     options: {
       width?: number | string;
       height?: number | string;
+      host?: string;
       videoId?: string;
       playerVars?: Record<string, string | number>;
       events?: {
@@ -141,9 +142,85 @@ function loadYouTubeIframeApi(): Promise<YTGlobal> {
   return ytApiPromise;
 }
 
+function extractYouTubeId(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (YT_ID_REGEX.test(trimmed)) return trimmed;
+  const match = trimmed.match(/(?:v=|\/watch\?v=|youtu\.be\/|\/embed\/)([a-zA-Z0-9_-]{11})/);
+  return match?.[1] || null;
+}
+
+function buildCleanSearchQuery(artist: string, title: string): string {
+  const cleanPart = (text: string) =>
+    (text || '')
+      .replace(/\((?:feat\.?|ft\.?|with|explicit|deluxe|remaster(?:ed)?|\d{4}[^)]*|single|album|version|radio edit)[^)]*\)/gi, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/&amp;|&/g, ' ')
+      .replace(/[-–—/|•,.;:!?'"()[\]{}]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const cleanArtist = cleanPart(artist);
+  const cleanTitle = cleanPart(title);
+  return `${cleanArtist} ${cleanTitle}`.trim() || `${artist} ${title}`.trim();
+}
+
+interface SearchApiItem {
+  id?: string;
+  videoId?: string;
+  title?: string;
+  artist?: string;
+  duration?: number;
+  durationSec?: number;
+}
+
+function pickBestSearchMatch(items: SearchApiItem[], track: Track): string | null {
+  const candidates = items
+    .map((item) => ({
+      vid: extractYouTubeId(item?.videoId) || extractYouTubeId(item?.id),
+      title: (item?.title || '').toLowerCase(),
+      artist: (item?.artist || '').toLowerCase(),
+    }))
+    .filter((c): c is { vid: string; title: string; artist: string } => Boolean(c.vid));
+
+  if (candidates.length === 0) return null;
+
+  const titleTokens = track.title
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+  const artistTokens = track.artist
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((t) => t.length >= 2);
+
+  let bestVid = candidates[0].vid;
+  let bestScore = -1;
+
+  for (const cand of candidates) {
+    let score = 0;
+    const combined = `${cand.artist} ${cand.title}`;
+    for (const token of titleTokens) {
+      if (cand.title.includes(token)) score += 3;
+      else if (combined.includes(token)) score += 1;
+    }
+    for (const token of artistTokens) {
+      if (cand.artist.includes(token) || cand.title.includes(token)) score += 2;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestVid = cand.vid;
+    }
+  }
+
+  return bestVid;
+}
+
 function getImmediateVideoId(track: Track): string | null {
+  const direct = extractYouTubeId(track.videoId);
+  if (direct) return direct;
   const raw = (track.videoId || '').trim();
-  if (YT_ID_REGEX.test(raw)) return raw;
   const cacheKey = `${raw}::${track.artist}::${track.title}`.toLowerCase();
   return resolvedIdCache.get(cacheKey) || null;
 }
@@ -157,7 +234,7 @@ async function resolveYouTubeVideoId(track: Track): Promise<string> {
 
   const raw = (track.videoId || '').trim();
   const cacheKey = `${raw}::${track.artist}::${track.title}`.toLowerCase();
-  const query = `${track.artist} ${track.title}`.trim();
+  const query = buildCleanSearchQuery(track.artist, track.title);
   if (!query) {
     throw new Error('Track has no title or artist to search');
   }
@@ -177,29 +254,23 @@ async function resolveYouTubeVideoId(track: Track): Promise<string> {
     }
 
     const data = (await res.json()) as
-      | { results?: Array<{ videoId?: string; id?: string }> }
-      | Array<{ videoId?: string; id?: string }>;
+      | { query?: string; resultsCount?: number; results?: SearchApiItem[] }
+      | SearchApiItem[];
     const list = Array.isArray(data) ? data : Array.isArray(data?.results) ? data.results : [];
-    const primary = list[0];
-    const directCandidate = String(primary?.videoId || primary?.id || '').trim();
-    const firstValid = YT_ID_REGEX.test(directCandidate)
-      ? directCandidate
-      : list
-          .map((item) => String(item?.videoId || item?.id || '').trim())
-          .find((candidate) => YT_ID_REGEX.test(candidate)) || null;
+    const matched = pickBestSearchMatch(list, track);
 
     console.log('[vibe-yt] Search resolution:', {
       query,
       itemsCount: list.length,
-      videoId: firstValid,
+      videoId: matched,
     });
 
-    if (!firstValid) {
+    if (!matched) {
       throw new Error('No playable match found for this track');
     }
 
-    resolvedIdCache.set(cacheKey, firstValid);
-    return firstValid;
+    resolvedIdCache.set(cacheKey, matched);
+    return matched;
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('Track lookup timed out');
@@ -312,15 +383,18 @@ class AudioEngine {
           new YT.Player(mountEl, {
             width: 1,
             height: 1,
+            host: 'https://www.youtube.com',
             playerVars: {
               autoplay: 1,
               controls: 0,
               disablekb: 1,
+              enablejsapi: 1,
               fs: 0,
               modestbranding: 1,
               playsinline: 1,
               rel: 0,
               origin: window.location.origin,
+              widget_referrer: window.location.origin,
             },
             events: {
               onReady: (event) => {

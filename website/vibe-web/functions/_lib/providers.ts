@@ -271,8 +271,10 @@ function parsePipedSearchItems(
   const tracks: SearchTrackResult[] = [];
   for (const item of items) {
     const vid = item.url ? extractYtId(item.url) : null;
-    const dur = Number(item.duration) || 0;
-    if (!vid || dur < 60 || dur > 600) continue;
+    if (!vid) continue;
+    const rawDur = Number(item.duration);
+    const dur = Number.isFinite(rawDur) && rawDur > 0 ? Math.round(rawDur) : 0;
+    if (dur > 0 && (dur < 20 || dur > 1200)) continue;
     const title = cleanTrackTitle(item.title || 'Unknown Track');
     const artist = (item.uploaderName || 'Unknown Artist').replace(' - Topic', '').trim();
     if (isJunkResult(title, artist)) continue;
@@ -335,29 +337,33 @@ export async function searchTracksWithDebug(
   const attempts: ProviderAttempt[] = [];
 
   const runPiped = (base: string) => async (): Promise<SearchTrackResult[] | null> => {
-    const url = `${base}/search?q=${encodeURIComponent(cleanQ)}&filter=music_songs`;
-    const res = await fetchJsonDetailed<{
-      items?: Array<{
-        url?: string;
-        title?: string;
-        uploaderName?: string;
-        thumbnail?: string;
-        duration?: number;
-      }>;
-    }>(url, 5500);
-    const tracks = res.data?.items ? parsePipedSearchItems(res.data.items) : [];
-    attempts.push({
-      provider: 'piped',
-      kind: 'search',
-      url,
-      status: res.status,
-      ok: res.ok && tracks.length > 0,
-      durationMs: res.durationMs,
-      count: tracks.length,
-      error: res.error || (tracks.length === 0 ? '0 usable tracks' : undefined),
-      bodyPreview: res.bodyPreview,
-    });
-    return tracks.length > 0 ? tracks : null;
+    const filters = ['music_songs', 'videos'];
+    for (const filter of filters) {
+      const url = `${base}/search?q=${encodeURIComponent(cleanQ)}&filter=${filter}`;
+      const res = await fetchJsonDetailed<{
+        items?: Array<{
+          url?: string;
+          title?: string;
+          uploaderName?: string;
+          thumbnail?: string;
+          duration?: number;
+        }>;
+      }>(url, 5500);
+      const tracks = res.data?.items ? parsePipedSearchItems(res.data.items) : [];
+      attempts.push({
+        provider: 'piped',
+        kind: 'search',
+        url,
+        status: res.status,
+        ok: res.ok && tracks.length > 0,
+        durationMs: res.durationMs,
+        count: tracks.length,
+        error: res.error || (tracks.length === 0 ? '0 usable tracks' : undefined),
+        bodyPreview: res.bodyPreview,
+      });
+      if (tracks.length > 0) return tracks;
+    }
+    return null;
   };
 
   const runInvidious = (base: string) => async (): Promise<SearchTrackResult[] | null> => {
