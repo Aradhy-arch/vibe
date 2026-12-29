@@ -61,20 +61,9 @@ export interface StreamDebugResult {
   streamAttempts: ProviderAttempt[];
 }
 
-export const PIPED_INSTANCES = [
-  'https://pipedapi.kavin.rocks',
-  'https://api.piped.private.coffee',
-  'https://api.piped.yt',
-  'https://pipedapi.leptons.xyz',
-  'https://pipedapi.adminforge.de',
-];
+export const PIPED_INSTANCES = ['https://api.piped.private.coffee'];
 
-export const INVIDIOUS_INSTANCES = [
-  'https://inv.nadeko.net',
-  'https://invidious.nerdvpn.de',
-  'https://invidious.tiekoetter.com',
-  'https://yewtu.be',
-];
+export const INVIDIOUS_INSTANCES: string[] = [];
 
 const BROWSER_USER_AGENT =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
