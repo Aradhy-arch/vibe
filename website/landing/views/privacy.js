@@ -30,7 +30,7 @@ export function renderPrivacy() {
 
                 <div class="privacy-card">
                     <h3>4. Contact &amp; Open Source</h3>
-                    <p>Everything in <code>app.vibe.player</code> is inspectable on <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener" style="color: var(--mauve);">GitHub</a>. Questions can be sent anytime to <a href="mailto:aradhy.creates@gmail.com" style="color: var(--mauve);">aradhy.creates@gmail.com</a>.</p>
+                    <p>Everything in <code>app.vibe.player</code> is inspectable on <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener" style="color: var(--mauve);">GitHub</a>. Questions can be sent anytime to <a href="mailto:vibe.supports@gmail.com" style="color: var(--mauve);">vibe.supports@gmail.com</a>.</p>
                 </div>
             </div>
 

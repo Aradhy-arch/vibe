@@ -105,11 +105,11 @@ export function renderHome() {
                                 <span>GitHub Repository</span>
                                 <span>↗</span>
                             </a>
-                            <a class="pill-link" href="mailto:aradhy.creates@gmail.com">
-                                <span>aradhy.creates@gmail.com</span>
+                            <a class="pill-link" href="mailto:vibeapp.supports@gmail.com">
+                                <span>vibeapp.supports@gmail.com</span>
                                 <span>↗</span>
                             </a>
-                            <a class="pill-link" href="https://github.com/Aradhy-arch/vibe/releases/latest/download/vibe.apk" rel="noopener">
+                            <a class="pill-link" href="https://github.com/Aradhy-Arch/vibe/releases/latest/download/vibe.apk" rel="noopener">
                                 <span>Download Android APK</span>
                                 <span>↓</span>
                             </a>
