@@ -177,6 +177,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   queueRef.current = queue;
   const recentsRef = useRef<RecentTrack[]>(recents);
   recentsRef.current = recents;
+  const likedTracksRef = useRef<Track[]>(likedTracks);
+  likedTracksRef.current = likedTracks;
   const playbackStateRef = useRef<PlaybackState>(playbackState);
   playbackStateRef.current = playbackState;
   const downloadedMapRef = useRef<Map<string, DownloadedTrack>>(new Map());
@@ -1068,21 +1070,28 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const toggleLike = useCallback(
     async (track: Track, silent: boolean = false) => {
       if (!track?.videoId) return;
-      const alreadyLiked = likedTracks.some((t) => t.videoId === track.videoId);
+      const alreadyLiked = likedTracksRef.current.some((t) => t.videoId === track.videoId);
       if (alreadyLiked) {
-        setLikedTracks((prev) => prev.filter((t) => t.videoId !== track.videoId));
+        setLikedTracks((prev) => {
+          const next = prev.filter((t) => t.videoId !== track.videoId);
+          likedTracksRef.current = next;
+          return next;
+        });
         await dbRemoveLikedTrack(track.videoId).catch(() => {});
         if (!silent) showToast(`Removed "${track.title}" from Liked Songs`);
       } else {
-        setLikedTracks((prev) =>
-          prev.some((t) => t.videoId === track.videoId) ? prev : [track, ...prev]
-        );
+        setLikedTracks((prev) => {
+          if (prev.some((t) => t.videoId === track.videoId)) return prev;
+          const next = [track, ...prev];
+          likedTracksRef.current = next;
+          return next;
+        });
         await dbSaveLikedTrack(track).catch(() => {});
         if (!silent) showToast(`Added "${track.title}" to Liked Songs`);
       }
       scheduleBackgroundCloudSync();
     },
-    [likedTracks, showToast]
+    [showToast]
   );
 
   const createPlaylist = useCallback(

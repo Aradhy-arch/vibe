@@ -66,6 +66,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     queue,
     recents,
     likedTracks,
+    isLiked,
     toggleLike,
     showToast,
   } = usePlayer();
@@ -738,6 +739,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={styles.deckActionCircle}
                     >
                       <ListPlus size={19} color={Colors.textPrimary} />
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      onPress={() => {
+                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                        void toggleLike(topCard);
+                      }}
+                      style={[
+                        styles.deckActionCircle,
+                        isLiked(topCard.videoId) && {
+                          borderColor: colors.mauve,
+                          backgroundColor: colors.mauveGlow,
+                        },
+                      ]}
+                      accessibilityLabel={isLiked(topCard.videoId) ? 'Unlike track' : 'Like track'}
+                    >
+                      <Heart
+                        size={19}
+                        color={isLiked(topCard.videoId) ? colors.mauve : colors.textPrimary}
+                        fill={isLiked(topCard.videoId) ? colors.mauve : 'none'}
+                      />
                     </TouchableOpacity>
 
                     <TouchableOpacity

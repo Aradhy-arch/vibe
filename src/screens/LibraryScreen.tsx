@@ -17,6 +17,7 @@ import {
   Check,
   FileDown,
   FolderPlus,
+  Heart,
   Link2,
   ListMusic,
   Play,
@@ -53,6 +54,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     createPlaylist,
     addTrackToPlaylist,
     playTrack,
+    toggleLike,
     removeDownload,
     showToast,
   } = usePlayer();
@@ -71,7 +73,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   };
   const playlistsWithLiked: Playlist[] = [likedSongsPlaylist, ...playlists];
 
-  const [activeTab, setActiveTab] = useState<'playlists' | 'downloaded'>('playlists');
+  const [activeTab, setActiveTab] = useState<'playlists' | 'liked' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -315,6 +317,28 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              setActiveTab('liked');
+            }}
+            style={[
+              styles.tabButton,
+              activeTab === 'liked' && { backgroundColor: colors.mauve },
+            ]}
+            activeOpacity={0.8}
+          >
+            <Text
+              style={[
+                styles.tabButtonText,
+                { color: colors.textSecondary },
+                activeTab === 'liked' && { color: colors.canvas, fontWeight: '700' },
+              ]}
+            >
+              Liked ({likedTracks.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
               setActiveTab('downloaded');
             }}
             style={[
@@ -365,7 +389,133 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 <View style={styles.coverWrapper} pointerEvents="none">
                   {isLikedEntry ? (
                     <LikedSongsBadge size={160} borderRadius={10} iconSize={52} />
-                  ) : (
+                  ) : activeTab === 'liked' ? (
+        <FlatList
+          key="library-liked-list"
+          data={likedTracks || []}
+          keyExtractor={(item, index) => item?.videoId || `liked_${index}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            likedTracks.length > 0 ? (
+              <LinearGradient
+                colors={[colors.surfaceElevated, colors.surface]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.offlineHero}
+              >
+                <View>
+                  <Text style={[styles.offlineHeroTitle, { color: colors.textPrimary }]}>
+                    Liked Songs
+                  </Text>
+                  <Text style={[styles.offlineHeroSub, { color: colors.textSecondary }]}>
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'} saved
+                  </Text>
+                </View>
+
+                <View style={styles.offlineHeroActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      const shuffled = [...likedTracks].sort(() => 0.5 - Math.random());
+                      playTrack(shuffled[0], shuffled, 0);
+                    }}
+                    style={[
+                      styles.offlineShuffleBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                    activeOpacity={0.8}
+                    accessibilityLabel="Shuffle liked songs"
+                  >
+                    <Shuffle size={17} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      playTrack(likedTracks[0], likedTracks, 0);
+                    }}
+                    style={[styles.offlinePlayBtn, { backgroundColor: colors.mauve }]}
+                    activeOpacity={0.85}
+                    accessibilityLabel="Play liked songs"
+                  >
+                    <Play size={18} color={colors.canvas} fill={colors.canvas} style={{ marginLeft: 2 }} />
+                  </TouchableOpacity>
+                </View>
+              </LinearGradient>
+            ) : undefined
+          }
+          renderItem={({ item, index }) => {
+            if (!item) return null;
+            const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
+            return (
+              <View
+                style={[
+                  styles.downloadRow,
+                  { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                  isCurrent && styles.downloadRowActive,
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.downloadRowMain}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    playTrack(item, likedTracks, index);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <SongArtwork uri={item.artworkUrl} size={48} borderRadius={8} />
+                  <View style={styles.downloadRowMeta}>
+                    <Text
+                      style={[
+                        styles.downloadRowTitle,
+                        { color: colors.textPrimary },
+                        isCurrent && { color: colors.mauve },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.title}
+                    </Text>
+                    <Text
+                      style={[styles.downloadRowArtist, { color: colors.textSecondary, marginTop: 3 }]}
+                      numberOfLines={1}
+                    >
+                      {item.artist}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={styles.downloadRowRight}>
+                  <Text style={styles.durationText}>{formatTrackDuration(item.durationSec)}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      void toggleLike(item);
+                    }}
+                    style={styles.deleteDownloadBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Remove from Liked Songs"
+                  >
+                    <Heart size={18} color={colors.mauve} fill={colors.mauve} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Heart size={48} color={colors.mauve} />
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                No Liked Songs Yet
+              </Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                Tap the heart icon on any track in Home, Search, or Now Playing to save it here.
+              </Text>
+            </View>
+          }
+        />
+      ) : (
                     renderCoverMosaic(item.artworkPreviews)
                   )}
                 </View>
@@ -395,6 +545,132 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               >
                 <Text style={styles.emptyActionText}>Create Playlist</Text>
               </TouchableOpacity>
+            </View>
+          }
+        />
+      ) : activeTab === 'liked' ? (
+        <FlatList
+          key="library-liked-list"
+          data={likedTracks || []}
+          keyExtractor={(item, index) => item?.videoId || `liked_${index}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            likedTracks.length > 0 ? (
+              <LinearGradient
+                colors={[colors.surfaceElevated, colors.surface]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.offlineHero}
+              >
+                <View>
+                  <Text style={[styles.offlineHeroTitle, { color: colors.textPrimary }]}>
+                    Liked Songs
+                  </Text>
+                  <Text style={[styles.offlineHeroSub, { color: colors.textSecondary }]}>
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'} saved
+                  </Text>
+                </View>
+
+                <View style={styles.offlineHeroActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      const shuffled = [...likedTracks].sort(() => 0.5 - Math.random());
+                      playTrack(shuffled[0], shuffled, 0);
+                    }}
+                    style={[
+                      styles.offlineShuffleBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                    activeOpacity={0.8}
+                    accessibilityLabel="Shuffle liked songs"
+                  >
+                    <Shuffle size={17} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      playTrack(likedTracks[0], likedTracks, 0);
+                    }}
+                    style={[styles.offlinePlayBtn, { backgroundColor: colors.mauve }]}
+                    activeOpacity={0.85}
+                    accessibilityLabel="Play liked songs"
+                  >
+                    <Play size={18} color={colors.canvas} fill={colors.canvas} style={{ marginLeft: 2 }} />
+                  </TouchableOpacity>
+                </View>
+              </LinearGradient>
+            ) : undefined
+          }
+          renderItem={({ item, index }) => {
+            if (!item) return null;
+            const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
+            return (
+              <View
+                style={[
+                  styles.downloadRow,
+                  { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                  isCurrent && styles.downloadRowActive,
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.downloadRowMain}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    playTrack(item, likedTracks, index);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <SongArtwork uri={item.artworkUrl} size={48} borderRadius={8} />
+                  <View style={styles.downloadRowMeta}>
+                    <Text
+                      style={[
+                        styles.downloadRowTitle,
+                        { color: colors.textPrimary },
+                        isCurrent && { color: colors.mauve },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.title}
+                    </Text>
+                    <Text
+                      style={[styles.downloadRowArtist, { color: colors.textSecondary, marginTop: 3 }]}
+                      numberOfLines={1}
+                    >
+                      {item.artist}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={styles.downloadRowRight}>
+                  <Text style={styles.durationText}>{formatTrackDuration(item.durationSec)}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      void toggleLike(item);
+                    }}
+                    style={styles.deleteDownloadBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Remove from Liked Songs"
+                  >
+                    <Heart size={18} color={colors.mauve} fill={colors.mauve} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Heart size={48} color={colors.mauve} />
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                No Liked Songs Yet
+              </Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                Tap the heart icon on any track in Home, Search, or Now Playing to save it here.
+              </Text>
             </View>
           }
         />
@@ -546,7 +822,133 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 >
                   {isImportingLink ? (
                     <ActivityIndicator size="small" color={Colors.canvas} />
-                  ) : (
+                  ) : activeTab === 'liked' ? (
+        <FlatList
+          key="library-liked-list"
+          data={likedTracks || []}
+          keyExtractor={(item, index) => item?.videoId || `liked_${index}`}
+          initialNumToRender={12}
+          maxToRenderPerBatch={12}
+          windowSize={7}
+          contentContainerStyle={styles.listContent}
+          ListHeaderComponent={
+            likedTracks.length > 0 ? (
+              <LinearGradient
+                colors={[colors.surfaceElevated, colors.surface]}
+                start={{ x: 0, y: 0 }}
+                end={{ x: 1, y: 1 }}
+                style={styles.offlineHero}
+              >
+                <View>
+                  <Text style={[styles.offlineHeroTitle, { color: colors.textPrimary }]}>
+                    Liked Songs
+                  </Text>
+                  <Text style={[styles.offlineHeroSub, { color: colors.textSecondary }]}>
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'} saved
+                  </Text>
+                </View>
+
+                <View style={styles.offlineHeroActions}>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      const shuffled = [...likedTracks].sort(() => 0.5 - Math.random());
+                      playTrack(shuffled[0], shuffled, 0);
+                    }}
+                    style={[
+                      styles.offlineShuffleBtn,
+                      { backgroundColor: colors.surface, borderColor: colors.border },
+                    ]}
+                    activeOpacity={0.8}
+                    accessibilityLabel="Shuffle liked songs"
+                  >
+                    <Shuffle size={17} color={colors.textPrimary} />
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      playTrack(likedTracks[0], likedTracks, 0);
+                    }}
+                    style={[styles.offlinePlayBtn, { backgroundColor: colors.mauve }]}
+                    activeOpacity={0.85}
+                    accessibilityLabel="Play liked songs"
+                  >
+                    <Play size={18} color={colors.canvas} fill={colors.canvas} style={{ marginLeft: 2 }} />
+                  </TouchableOpacity>
+                </View>
+              </LinearGradient>
+            ) : undefined
+          }
+          renderItem={({ item, index }) => {
+            if (!item) return null;
+            const isCurrent = playbackState.currentTrack?.videoId === item.videoId;
+            return (
+              <View
+                style={[
+                  styles.downloadRow,
+                  { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                  isCurrent && styles.downloadRowActive,
+                ]}
+              >
+                <TouchableOpacity
+                  style={styles.downloadRowMain}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    playTrack(item, likedTracks, index);
+                  }}
+                  activeOpacity={0.75}
+                >
+                  <SongArtwork uri={item.artworkUrl} size={48} borderRadius={8} />
+                  <View style={styles.downloadRowMeta}>
+                    <Text
+                      style={[
+                        styles.downloadRowTitle,
+                        { color: colors.textPrimary },
+                        isCurrent && { color: colors.mauve },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {item.title}
+                    </Text>
+                    <Text
+                      style={[styles.downloadRowArtist, { color: colors.textSecondary, marginTop: 3 }]}
+                      numberOfLines={1}
+                    >
+                      {item.artist}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+
+                <View style={styles.downloadRowRight}>
+                  <Text style={styles.durationText}>{formatTrackDuration(item.durationSec)}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                      void toggleLike(item);
+                    }}
+                    style={styles.deleteDownloadBtn}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                    accessibilityLabel="Remove from Liked Songs"
+                  >
+                    <Heart size={18} color={colors.mauve} fill={colors.mauve} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+            );
+          }}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Heart size={48} color={colors.mauve} />
+              <Text style={[styles.emptyTitle, { color: colors.textPrimary }]}>
+                No Liked Songs Yet
+              </Text>
+              <Text style={[styles.emptySubtitle, { color: colors.textSecondary }]}>
+                Tap the heart icon on any track in Home, Search, or Now Playing to save it here.
+              </Text>
+            </View>
+          }
+        />
+      ) : (
                     <>
                       <Link2 size={16} color={Colors.canvas} />
                       <Text style={styles.confirmText}>Import from Link</Text>
@@ -671,11 +1073,11 @@ const styles = StyleSheet.create({
   tabBar: {
     flexDirection: 'row',
     marginTop: 14,
-    gap: 8,
+    gap: 6,
   },
   tabButton: {
     paddingVertical: 7,
-    paddingHorizontal: 16,
+    paddingHorizontal: 12,
     borderRadius: 999,
     backgroundColor: Colors.surfaceElevated,
     borderColor: Colors.borderSubtle,

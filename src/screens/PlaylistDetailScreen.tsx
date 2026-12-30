@@ -60,13 +60,15 @@ interface PlaylistTrackRowProps {
   item: PlaylistTrack;
   index: number;
   isCurrent: boolean;
+  isLiked: boolean;
   durationLabel: string;
   onPlay: (index: number) => void;
+  onToggleLike: (track: PlaylistTrack) => void;
   onMore: (track: PlaylistTrack, index: number) => void;
 }
 
 const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
-  ({ item, index, isCurrent, durationLabel, onPlay, onMore }) => (
+  ({ item, index, isCurrent, isLiked, durationLabel, onPlay, onToggleLike, onMore }) => (
     <View style={[styles.trackRow, isCurrent && styles.trackRowActive]}>
       <TouchableOpacity
         onPress={() => onPlay(index)}
@@ -85,6 +87,22 @@ const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
             {item.artist} • {durationLabel}
           </Text>
         </View>
+      </TouchableOpacity>
+
+      <TouchableOpacity
+        onPress={() => {
+          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+          onToggleLike(item);
+        }}
+        style={styles.trackMoreBtn}
+        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        accessibilityLabel={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+      >
+        <Heart
+          size={17}
+          color={isLiked ? Colors.mauve : Colors.textSecondary}
+          fill={isLiked ? Colors.mauve : 'none'}
+        />
       </TouchableOpacity>
 
       <TouchableOpacity
@@ -627,8 +645,18 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
             item={item}
             index={index}
             isCurrent={playbackState.currentTrack?.videoId === item.videoId}
+            isLiked={isLiked(item.videoId)}
             durationLabel={formatDuration(item.durationSec)}
             onPlay={handlePlayFromTrack}
+            onToggleLike={(t) =>
+              void toggleLike({
+                videoId: t.videoId,
+                title: t.title,
+                artist: t.artist,
+                artworkUrl: t.artworkUrl,
+                durationSec: t.durationSec,
+              })
+            }
             onMore={(t, idx) => setTrackMenuTarget({ track: t, index: idx })}
           />
         )}
