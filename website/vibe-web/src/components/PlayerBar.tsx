@@ -10,7 +10,7 @@ import {
   Repeat,
   SkipBack,
   SkipForward,
-  Snowflake,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -67,7 +67,7 @@ const DesktopSeekRow: React.FC<{ disabled: boolean; onSeek: (ms: number) => void
 export const PlayerBar: React.FC = () => {
   const {
     playback,
-    christmasTheme,
+    newYearTheme,
     togglePlayPause,
     playNext,
     playPrevious,
@@ -104,7 +104,7 @@ export const PlayerBar: React.FC = () => {
             <div className="mini-pill-meta min-w-0">
               <div className="mini-pill-title truncate">{currentTrack.title}</div>
               <div className="mini-pill-sub">
-                {christmasTheme && <Snowflake size={10} className="gold-icon" />}
+                {newYearTheme && <Sparkles size={10} className="accent-icon" />}
                 <span className="truncate">
                   {isLoading ? 'Loading audio...' : currentTrack.artist}
                 </span>

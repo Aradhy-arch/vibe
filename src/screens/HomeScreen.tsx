@@ -20,7 +20,6 @@ import {
   RefreshCw,
   Search as SearchIcon,
   Settings as SettingsIcon,
-  Snowflake,
   Sparkles,
   X,
 } from 'lucide-react-native';
@@ -70,7 +69,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     toggleLike,
     showToast,
   } = usePlayer();
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
 
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
@@ -279,11 +278,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         />
       }
     >
-      {/* Atmospheric Holiday / Spotify-Inspired Greeting Header */}
+      {/* Atmospheric New Year 2027 / Spotify-Inspired Greeting Header */}
       <LinearGradient
         colors={
-          isChristmas
-            ? ['rgba(28, 37, 34, 0.92)', 'rgba(42, 31, 32, 0.35)', colors.canvas]
+          isNewYear
+            ? ['rgba(203, 166, 247, 0.24)', 'rgba(180, 190, 254, 0.10)', colors.canvas]
             : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
         }
         locations={[0, 0.55, 1]}
@@ -295,21 +294,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={[
                 styles.brandBadge,
                 {
-                  backgroundColor: isChristmas
-                    ? 'rgba(230, 192, 123, 0.14)'
-                    : 'rgba(203, 166, 247, 0.14)',
+                  backgroundColor: 'rgba(203, 166, 247, 0.15)',
                   borderColor: colors.borderAccent,
                 },
               ]}
             >
-              <VibeLogo size={17} santaHat={isChristmas} />
-              <Text style={[styles.brandBadgeText, { color: isChristmas ? colors.peach : colors.mauve }]}>
+              <VibeLogo size={17} />
+              <Text style={[styles.brandBadgeText, { color: colors.mauve }]}>
                 vibe
               </Text>
-              {isChristmas && <Snowflake size={11} color={colors.peach} />}
+              {isNewYear && (
+                <>
+                  <View style={styles.yearBadge}>
+                    <Text style={styles.yearBadgeText}>2027</Text>
+                  </View>
+                  <Sparkles size={11} color={colors.mauve} />
+                </>
+              )}
             </View>
             <Text style={[styles.greetingText, { color: colors.textPrimary }]} numberOfLines={2}>
-              {getRotatingGreeting(displayName, greetingSeed)}
+              {getRotatingGreeting(displayName, greetingSeed, isNewYear)}
             </Text>
           </View>
 
@@ -449,7 +453,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                             style={[
                               styles.quickTileTitle,
                               { color: colors.textPrimary },
-                              isPlayingThis && { color: isChristmas ? colors.peach : colors.mauve },
+                              isPlayingThis && { color: colors.mauve },
                             ]}
                             numberOfLines={2}
                           >
@@ -471,7 +475,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <View style={styles.badgeRow}>
-              <ListMusic size={17} color={isChristmas ? colors.peach : colors.mauve} />
+              <ListMusic size={17} color={colors.mauve} />
               <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
                 Up Next ({upNextTracks.length})
               </Text>
@@ -487,7 +491,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={[styles.clearQueueText, { color: isChristmas ? colors.peach : colors.mauve }]}>
+              <Text style={[styles.clearQueueText, { color: colors.mauve }]}>
                 Clear
               </Text>
             </TouchableOpacity>
@@ -564,8 +568,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         <View style={styles.section}>
           <View style={styles.sectionHeaderRow}>
             <View style={styles.badgeRow}>
-              <Sparkles size={16} color={isChristmas ? colors.peach : colors.mauve} />
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Discover For You</Text>
+              <Sparkles size={16} color={colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+                {isNewYear ? '2027 Midnight Vibes' : 'Discover For You'}
+              </Text>
             </View>
             <TouchableOpacity
               onPress={() => {
@@ -580,11 +586,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
           {isLoadingRecs && recommendations.length === 0 ? (
             <View style={styles.cardLoadingContainer}>
-              <ActivityIndicator size="large" color={isChristmas ? colors.peach : colors.mauve} />
+              <ActivityIndicator size="large" color={colors.mauve} />
             </View>
           ) : recommendations.length === 0 ? (
             <View style={styles.cardEmptyContainer}>
-              <Text style={styles.emptyText}>You've explored the current crate!</Text>
+              <Text style={styles.emptyText}>
+                {isNewYear
+                  ? "You've spun through the 2027 midnight crate!"
+                  : "You've explored the current crate!"}
+              </Text>
               <TouchableOpacity
                 onPress={loadRecommendations}
                 style={styles.reloadBtn}
@@ -668,10 +678,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <Sparkles size={13} color={Colors.mauve} />
                     <Text style={styles.insightPillText} numberOfLines={1}>
                       {topCard.isExploratory
-                        ? 'Explore pick • Broadens your taste profile'
+                        ? isNewYear
+                          ? 'Midnight explore • Broadens your 2027 taste'
+                          : 'Explore pick • Broadens your taste profile'
                         : topCard.genre
-                          ? `Picked for you • Matches your ${topCard.genre} taste`
-                          : 'Picked for you • Based on your listening & likes'}
+                          ? `${isNewYear ? '2027 party mix' : 'Picked for you'} • Matches your ${topCard.genre} taste`
+                          : isNewYear
+                            ? '2027 Midnight crate • Party & after-hours picks'
+                            : 'Picked for you • Based on your listening & likes'}
                     </Text>
                   </View>
 
@@ -829,6 +843,20 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '800',
     letterSpacing: 0.5,
+  },
+  yearBadge: {
+    backgroundColor: 'rgba(203, 166, 247, 0.18)',
+    borderColor: 'rgba(245, 224, 220, 0.28)',
+    borderWidth: 1,
+    borderRadius: 999,
+    paddingHorizontal: 5,
+    paddingVertical: 1,
+  },
+  yearBadgeText: {
+    color: '#F5E0DC',
+    fontSize: 9.5,
+    fontWeight: '800',
+    letterSpacing: 0.4,
   },
   greetingText: {
     ...Typography.heroTitle,

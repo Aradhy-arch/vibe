@@ -42,7 +42,7 @@ import {
   RotateCw,
   SkipBack,
   SkipForward,
-  Snowflake,
+  Sparkles,
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
@@ -61,9 +61,8 @@ const PANEL_HEIGHT = Math.min(ARTWORK_SIZE - 12, Math.round(SCREEN_HEIGHT * 0.35
 const AnimatedLyricLine: React.FC<{
   text: string;
   isActive: boolean;
-  isChristmas: boolean;
   onPress: () => void;
-}> = React.memo(({ text, isActive, isChristmas, onPress }) => {
+}> = React.memo(({ text, isActive, onPress }) => {
   const opacity = useSharedValue(isActive ? 1.0 : 0.55);
   const scale = useSharedValue(isActive ? 1.04 : 1.0);
 
@@ -86,12 +85,7 @@ const AnimatedLyricLine: React.FC<{
       <Animated.Text
         style={[
           styles.lyricLineText,
-          isChristmas && { color: '#A9B4AF' },
           isActive && styles.lyricLineActive,
-          isActive &&
-            isChristmas && {
-              color: '#E6C07B',
-            },
           animatedStyle,
         ]}
       >
@@ -103,7 +97,7 @@ const AnimatedLyricLine: React.FC<{
 
 export const NowPlayingSheet: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
   const {
     playbackState,
     queue,
@@ -278,7 +272,7 @@ export const NowPlayingSheet: React.FC = () => {
   }, [isNowPlayingExpanded, sheetTranslateY]);
 
   useEffect(() => {
-    if (isNowPlayingExpanded && isChristmas) {
+    if (isNowPlayingExpanded && isNewYear) {
       festiveTwinkle.value = withRepeat(
         withSequence(
           withTiming(1.0, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
@@ -290,7 +284,7 @@ export const NowPlayingSheet: React.FC = () => {
     } else {
       festiveTwinkle.value = 0.85;
     }
-  }, [isNowPlayingExpanded, isChristmas, festiveTwinkle]);
+  }, [isNowPlayingExpanded, isNewYear, festiveTwinkle]);
 
   const ambientTwinkleStyle = useAnimatedStyle(() => ({
     opacity: festiveTwinkle.value,
@@ -385,8 +379,8 @@ export const NowPlayingSheet: React.FC = () => {
     <View style={[styles.fullscreenOverlay, { backgroundColor: colors.canvas }]}>
       <LinearGradient
         colors={
-          isChristmas
-            ? ['#141A18', '#1C2522', '#2A1F20']
+          isNewYear
+            ? ['#31234F', '#1D1A30', colors.canvas]
             : ['#2E224A', '#1B192B', colors.canvas]
         }
         locations={[0, 0.48, 1]}
@@ -421,13 +415,13 @@ export const NowPlayingSheet: React.FC = () => {
             <View style={styles.headerCenterAbs} pointerEvents="box-none">
               <View style={styles.headerGrabber} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                {isChristmas && <Snowflake size={10} color="#E6C07B" />}
-                <Text style={[styles.headerOverline, { color: isChristmas ? '#A9B4AF' : colors.textSecondary }]}>
-                  PLAYING NOW
+                {isNewYear && <Sparkles size={10} color={colors.mauve} />}
+                <Text style={[styles.headerOverline, { color: colors.textSecondary }]}>
+                  {isNewYear ? 'MIDNIGHT 2027' : 'PLAYING NOW'}
                 </Text>
-                {isChristmas && <Snowflake size={10} color="#E6C07B" />}
+                {isNewYear && <Sparkles size={10} color={colors.mauve} />}
               </View>
-              <Text style={[styles.headerSource, { color: isChristmas ? '#E6C07B' : colors.mauve }]}>
+              <Text style={[styles.headerSource, { color: colors.mauve }]}>
                 {isTrackLoading
                   ? 'Loading audio...'
                   : downloaded
@@ -447,9 +441,7 @@ export const NowPlayingSheet: React.FC = () => {
               style={[
                 styles.headerIconBtn,
                 isLyricsVisible && {
-                  backgroundColor: isChristmas
-                    ? 'rgba(224, 90, 90, 0.22)'
-                    : colors.mauveGlow,
+                  backgroundColor: colors.mauveGlow,
                 },
               ]}
               hitSlop={{ top: 10, bottom: 10, left: 8, right: 8 }}
@@ -457,15 +449,7 @@ export const NowPlayingSheet: React.FC = () => {
             >
               <Mic2
                 size={20}
-                color={
-                  isLyricsVisible
-                    ? isChristmas
-                      ? '#E6C07B'
-                      : colors.mauve
-                    : isChristmas
-                      ? '#A9B4AF'
-                      : colors.textSecondary
-                }
+                color={isLyricsVisible ? colors.mauve : colors.textSecondary}
               />
             </TouchableOpacity>
 
@@ -478,41 +462,25 @@ export const NowPlayingSheet: React.FC = () => {
               hitSlop={{ top: 10, bottom: 10, left: 8, right: 10 }}
               accessibilityLabel="Add to playlist"
             >
-              <ListPlus size={22} color={isChristmas ? '#E6C07B' : colors.mauve} />
+              <ListPlus size={22} color={colors.mauve} />
             </TouchableOpacity>
           </View>
         </View>
 
           {/* Main Showcase: Queue / Synced Lyrics / Hero Artwork */}
           {isQueueVisible ? (
-            <View
-              style={[
-                styles.panelBox,
-                isChristmas && {
-                  backgroundColor: '#1C2522',
-                  borderColor: '#2A3631',
-                },
-              ]}
-            >
+            <View style={styles.panelBox}>
               <View style={styles.panelHeader}>
-                <Text style={[styles.panelTitle, isChristmas && { color: '#F2EFE9' }]}>
+                <Text style={styles.panelTitle}>
                   Up Next ({upNextTracks.length})
                 </Text>
                 <View style={styles.panelHeaderActions}>
                   {upNextTracks.length > 0 && (
                     <TouchableOpacity
                       onPress={clearQueue}
-                      style={[
-                        styles.panelChipBtn,
-                        isChristmas && { backgroundColor: '#2A3631' },
-                      ]}
+                      style={styles.panelChipBtn}
                     >
-                      <Text
-                        style={[
-                          styles.panelChipText,
-                          isChristmas && { color: '#E6C07B' },
-                        ]}
-                      >
+                      <Text style={styles.panelChipText}>
                         Clear
                       </Text>
                     </TouchableOpacity>
@@ -521,17 +489,17 @@ export const NowPlayingSheet: React.FC = () => {
                     onPress={() => setIsQueueVisible(false)}
                     style={styles.panelCloseBtn}
                   >
-                    <X size={18} color={isChristmas ? '#A9B4AF' : Colors.textSecondary} />
+                    <X size={18} color={Colors.textSecondary} />
                   </TouchableOpacity>
                 </View>
               </View>
               {upNextTracks.length === 0 ? (
                 <View style={styles.lyricsLoadingCenter}>
-                  <ListMusic size={34} color={isChristmas ? '#A9B4AF' : Colors.textMuted} />
-                  <Text style={[styles.noLyricsTitle, isChristmas && { color: '#F2EFE9' }]}>
+                  <ListMusic size={34} color={Colors.textMuted} />
+                  <Text style={styles.noLyricsTitle}>
                     Queue is empty
                   </Text>
-                  <Text style={[styles.noLyricsSubtitle, isChristmas && { color: '#A9B4AF' }]}>
+                  <Text style={styles.noLyricsSubtitle}>
                     Swipe right on discovery cards or tap + on any track to queue next.
                   </Text>
                 </View>
@@ -544,25 +512,16 @@ export const NowPlayingSheet: React.FC = () => {
                     const actualIdx = safeQueueIndex + 1 + index;
                     return (
                       <TouchableOpacity
-                        style={[
-                          styles.queueRow,
-                          isChristmas && { borderBottomColor: '#2A3631' },
-                        ]}
+                        style={styles.queueRow}
                         onPress={() => playTrack(item, queue, actualIdx)}
                         activeOpacity={0.75}
                       >
                         <SongArtwork uri={item.artworkUrl} size={42} borderRadius={8} />
                         <View style={styles.queueMeta}>
-                          <Text
-                            style={[styles.queueTitle, isChristmas && { color: '#F2EFE9' }]}
-                            numberOfLines={1}
-                          >
+                          <Text style={styles.queueTitle} numberOfLines={1}>
                             {item.title}
                           </Text>
-                          <Text
-                            style={[styles.queueArtist, isChristmas && { color: '#A9B4AF' }]}
-                            numberOfLines={1}
-                          >
+                          <Text style={styles.queueArtist} numberOfLines={1}>
                             {item.artist}
                           </Text>
                         </View>
@@ -573,27 +532,11 @@ export const NowPlayingSheet: React.FC = () => {
               )}
             </View>
           ) : isLyricsVisible ? (
-            <View
-              style={[
-                styles.panelBox,
-                isChristmas && {
-                  backgroundColor: '#1C2522',
-                  borderColor: '#2A3631',
-                },
-              ]}
-            >
-              {isChristmas && (
-                <LinearGradient
-                  colors={['rgba(20, 26, 24, 0.94)', 'rgba(28, 37, 34, 0.88)', 'rgba(42, 31, 32, 0.92)']}
-                  locations={[0, 0.55, 1]}
-                  style={StyleSheet.absoluteFill}
-                  pointerEvents="none"
-                />
-              )}
+            <View style={styles.panelBox}>
               {isLoadingLyrics ? (
                 <View style={styles.lyricsLoadingCenter}>
-                  <ActivityIndicator size="large" color={isChristmas ? '#E6C07B' : colors.mauve} />
-                  <Text style={[styles.lyricsLoadingText, isChristmas && { color: '#A9B4AF' }]}>
+                  <ActivityIndicator size="large" color={colors.mauve} />
+                  <Text style={styles.lyricsLoadingText}>
                     Fetching synced lyrics...
                   </Text>
                 </View>
@@ -610,7 +553,6 @@ export const NowPlayingSheet: React.FC = () => {
                       <AnimatedLyricLine
                         text={item.text}
                         isActive={index === activeLyricIndex}
-                        isChristmas={isChristmas}
                         onPress={() => {
                           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                           seekTo(item.timeMs);
@@ -619,18 +561,12 @@ export const NowPlayingSheet: React.FC = () => {
                     )}
                   />
                   <LinearGradient
-                    colors={[
-                      isChristmas ? '#141A18' : 'rgba(24, 24, 37, 0.92)',
-                      'transparent',
-                    ]}
+                    colors={['rgba(24, 24, 37, 0.92)', 'transparent']}
                     style={styles.lyricsFadeTop}
                     pointerEvents="none"
                   />
                   <LinearGradient
-                    colors={[
-                      'transparent',
-                      isChristmas ? '#241D1E' : 'rgba(24, 24, 37, 0.92)',
-                    ]}
+                    colors={['transparent', 'rgba(24, 24, 37, 0.92)']}
                     style={styles.lyricsFadeBottom}
                     pointerEvents="none"
                   />
@@ -642,34 +578,28 @@ export const NowPlayingSheet: React.FC = () => {
                     contentContainerStyle={styles.plainLyricsContent}
                     style={{ flex: 1, width: '100%' }}
                   >
-                    <Text style={[styles.plainLyricsText, isChristmas && { color: '#F2EFE9' }]}>
+                    <Text style={styles.plainLyricsText}>
                       {lyrics.plain}
                     </Text>
                   </ScrollView>
                   <LinearGradient
-                    colors={[
-                      isChristmas ? '#141A18' : 'rgba(24, 24, 37, 0.92)',
-                      'transparent',
-                    ]}
+                    colors={['rgba(24, 24, 37, 0.92)', 'transparent']}
                     style={styles.lyricsFadeTop}
                     pointerEvents="none"
                   />
                   <LinearGradient
-                    colors={[
-                      'transparent',
-                      isChristmas ? '#241D1E' : 'rgba(24, 24, 37, 0.92)',
-                    ]}
+                    colors={['transparent', 'rgba(24, 24, 37, 0.92)']}
                     style={styles.lyricsFadeBottom}
                     pointerEvents="none"
                   />
                 </View>
               ) : (
                 <View style={styles.lyricsLoadingCenter}>
-                  <Mic2 size={36} color={isChristmas ? '#A9B4AF' : Colors.textMuted} />
-                  <Text style={[styles.noLyricsTitle, isChristmas && { color: '#F2EFE9' }]}>
+                  <Mic2 size={36} color={Colors.textMuted} />
+                  <Text style={styles.noLyricsTitle}>
                     No Lyrics Found
                   </Text>
-                  <Text style={[styles.noLyricsSubtitle, isChristmas && { color: '#A9B4AF' }]}>
+                  <Text style={styles.noLyricsSubtitle}>
                     Lyrics for "{currentTrack.title}" are not cataloged yet.
                   </Text>
                 </View>
@@ -681,8 +611,8 @@ export const NowPlayingSheet: React.FC = () => {
                 style={[
                   styles.ambientGlow,
                   {
-                    backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.18)' : colors.mauveGlow,
-                    shadowColor: isChristmas ? '#E6C07B' : colors.mauve,
+                    backgroundColor: colors.mauveGlow,
+                    shadowColor: colors.mauve,
                   },
                   ambientTwinkleStyle,
                 ]}
@@ -700,19 +630,13 @@ export const NowPlayingSheet: React.FC = () => {
           <View style={styles.infoRow}>
             <View style={styles.infoTextWrap}>
               <Text
-                style={[
-                  styles.trackTitle,
-                  { color: isChristmas ? '#F2EFE9' : colors.textPrimary },
-                ]}
+                style={[styles.trackTitle, { color: colors.textPrimary }]}
                 numberOfLines={1}
               >
                 {currentTrack.title}
               </Text>
               <Text
-                style={[
-                  styles.trackArtist,
-                  { color: isChristmas ? '#A9B4AF' : colors.textSecondary },
-                ]}
+                style={[styles.trackArtist, { color: colors.textSecondary }]}
                 numberOfLines={1}
               >
                 {currentTrack.artist}
@@ -727,27 +651,15 @@ export const NowPlayingSheet: React.FC = () => {
               style={[
                 styles.downloadCircle,
                 { marginRight: 8 },
-                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                liked &&
-                  (isChristmas
-                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
-                    : { borderColor: colors.mauve, backgroundColor: colors.mauveGlow }),
+                liked && { borderColor: colors.mauve, backgroundColor: colors.mauveGlow },
               ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
             >
               <Heart
                 size={20}
-                color={
-                  liked
-                    ? isChristmas
-                      ? '#E05A5A'
-                      : colors.mauve
-                    : isChristmas
-                      ? '#A9B4AF'
-                      : Colors.textSecondary
-                }
-                fill={liked ? (isChristmas ? '#E05A5A' : colors.mauve) : 'none'}
+                color={liked ? colors.mauve : Colors.textSecondary}
+                fill={liked ? colors.mauve : 'none'}
               />
             </TouchableOpacity>
 
@@ -755,8 +667,7 @@ export const NowPlayingSheet: React.FC = () => {
               onPress={handleDownloadToggle}
               style={[
                 styles.downloadCircle,
-                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                downloaded && (isChristmas ? { borderColor: '#E6C07B', backgroundColor: 'rgba(230, 192, 123, 0.14)' } : styles.downloadCircleActive),
+                downloaded && styles.downloadCircleActive,
               ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
               accessibilityLabel={
@@ -764,11 +675,11 @@ export const NowPlayingSheet: React.FC = () => {
               }
             >
               {downloading ? (
-                <ActivityIndicator size="small" color={isChristmas ? '#E6C07B' : Colors.mauve} />
+                <ActivityIndicator size="small" color={Colors.mauve} />
               ) : downloaded ? (
-                <Check size={20} color={isChristmas ? '#E6C07B' : Colors.green} strokeWidth={2.5} />
+                <Check size={20} color={Colors.green} strokeWidth={2.5} />
               ) : (
-                <Download size={20} color={isChristmas ? '#A9B4AF' : Colors.textSecondary} />
+                <Download size={20} color={Colors.textSecondary} />
               )}
             </TouchableOpacity>
           </View>
@@ -789,7 +700,7 @@ export const NowPlayingSheet: React.FC = () => {
                     styles.scrubberFill,
                     {
                       width: `${progressRatio * 100}%`,
-                      backgroundColor: isChristmas ? colors.peach : colors.mauve,
+                      backgroundColor: colors.mauve,
                     },
                   ]}
                 />
@@ -802,20 +713,10 @@ export const NowPlayingSheet: React.FC = () => {
               </View>
             </View>
             <View style={styles.timestampRow}>
-              <Text
-                style={[
-                  Typography.timestamp,
-                  { color: isChristmas ? '#A9B4AF' : colors.textSecondary },
-                ]}
-              >
+              <Text style={[Typography.timestamp, { color: colors.textSecondary }]}>
                 {formatTime(currentPos)}
               </Text>
-              <Text
-                style={[
-                  Typography.timestamp,
-                  { color: isChristmas ? '#A9B4AF' : colors.textSecondary },
-                ]}
-              >
+              <Text style={[Typography.timestamp, { color: colors.textSecondary }]}>
                 {formatTime(duration)}
               </Text>
             </View>
@@ -832,8 +733,8 @@ export const NowPlayingSheet: React.FC = () => {
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityLabel={`Rewind ${settings.seekStep} seconds`}
             >
-              <RotateCcw size={20} color={isChristmas ? '#A9B4AF' : Colors.textSecondary} />
-              <Text style={[styles.jumpBtnText, isChristmas && { color: '#A9B4AF' }]}>
+              <RotateCcw size={20} color={Colors.textSecondary} />
+              <Text style={styles.jumpBtnText}>
                 -{settings.seekStep}s
               </Text>
             </TouchableOpacity>
@@ -849,8 +750,8 @@ export const NowPlayingSheet: React.FC = () => {
             >
               <SkipBack
                 size={30}
-                color={isChristmas ? '#F2EFE9' : Colors.textPrimary}
-                fill={isChristmas ? '#F2EFE9' : Colors.textPrimary}
+                color={Colors.textPrimary}
+                fill={Colors.textPrimary}
               />
             </TouchableOpacity>
 
@@ -861,23 +762,23 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.playPauseButton,
-                { backgroundColor: isChristmas ? '#E6C07B' : '#CDD6F4' },
+                { backgroundColor: isNewYear ? '#F5E0DC' : '#CDD6F4' },
               ]}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
               {isTrackLoading ? (
-                <ActivityIndicator size="small" color={isChristmas ? '#141A18' : colors.canvas} />
+                <ActivityIndicator size="small" color={colors.canvas} />
               ) : playbackState.isPlaying ? (
                 <Pause
                   size={32}
-                  color={isChristmas ? '#141A18' : colors.canvas}
-                  fill={isChristmas ? '#141A18' : colors.canvas}
+                  color={colors.canvas}
+                  fill={colors.canvas}
                 />
               ) : (
                 <Play
                   size={32}
-                  color={isChristmas ? '#141A18' : colors.canvas}
-                  fill={isChristmas ? '#141A18' : colors.canvas}
+                  color={colors.canvas}
+                  fill={colors.canvas}
                   style={{ marginLeft: 3 }}
                 />
               )}
@@ -894,8 +795,8 @@ export const NowPlayingSheet: React.FC = () => {
             >
               <SkipForward
                 size={30}
-                color={isChristmas ? '#F2EFE9' : Colors.textPrimary}
-                fill={isChristmas ? '#F2EFE9' : Colors.textPrimary}
+                color={Colors.textPrimary}
+                fill={Colors.textPrimary}
               />
             </TouchableOpacity>
 
@@ -908,8 +809,8 @@ export const NowPlayingSheet: React.FC = () => {
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
               accessibilityLabel={`Forward ${settings.seekStep} seconds`}
             >
-              <RotateCw size={20} color={isChristmas ? '#A9B4AF' : Colors.textSecondary} />
-              <Text style={[styles.jumpBtnText, isChristmas && { color: '#A9B4AF' }]}>
+              <RotateCw size={20} color={Colors.textSecondary} />
+              <Text style={styles.jumpBtnText}>
                 +{settings.seekStep}s
               </Text>
             </TouchableOpacity>
@@ -924,35 +825,19 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.utilityPill,
-                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                sleepTimerMode !== 'off' &&
-                  (isChristmas
-                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
-                    : styles.utilityPillActive),
+                sleepTimerMode !== 'off' && styles.utilityPillActive,
               ]}
               activeOpacity={0.8}
               accessibilityLabel="Sleep timer"
             >
               <Moon
                 size={15}
-                color={
-                  sleepTimerMode !== 'off'
-                    ? isChristmas
-                      ? '#E6C07B'
-                      : Colors.mauve
-                    : isChristmas
-                      ? '#A9B4AF'
-                      : Colors.textSecondary
-                }
+                color={sleepTimerMode !== 'off' ? Colors.mauve : Colors.textSecondary}
               />
               <Text
                 style={[
                   styles.utilityPillText,
-                  isChristmas && { color: '#A9B4AF' },
-                  sleepTimerMode !== 'off' &&
-                    (isChristmas
-                      ? { color: '#F2EFE9', fontWeight: '700' }
-                      : styles.utilityPillTextActive),
+                  sleepTimerMode !== 'off' && styles.utilityPillTextActive,
                 ]}
               >
                 {sleepTimerMode === 'countdown'
@@ -970,35 +855,19 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.utilityPill,
-                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                playbackState.loopMode &&
-                  (isChristmas
-                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
-                    : styles.utilityPillActive),
+                playbackState.loopMode && styles.utilityPillActive,
               ]}
               activeOpacity={0.8}
               accessibilityLabel="Toggle repeat mode"
             >
               <Repeat
                 size={15}
-                color={
-                  playbackState.loopMode
-                    ? isChristmas
-                      ? '#E6C07B'
-                      : Colors.mauve
-                    : isChristmas
-                      ? '#A9B4AF'
-                      : Colors.textSecondary
-                }
+                color={playbackState.loopMode ? Colors.mauve : Colors.textSecondary}
               />
               <Text
                 style={[
                   styles.utilityPillText,
-                  isChristmas && { color: '#A9B4AF' },
-                  playbackState.loopMode &&
-                    (isChristmas
-                      ? { color: '#F2EFE9', fontWeight: '700' }
-                      : styles.utilityPillTextActive),
+                  playbackState.loopMode && styles.utilityPillTextActive,
                 ]}
               >
                 Loop
@@ -1013,34 +882,18 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.utilityPill,
-                isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                isQueueVisible &&
-                  (isChristmas
-                    ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
-                    : styles.utilityPillActive),
+                isQueueVisible && styles.utilityPillActive,
               ]}
               activeOpacity={0.8}
             >
               <ListMusic
                 size={15}
-                color={
-                  isQueueVisible
-                    ? isChristmas
-                      ? '#E6C07B'
-                      : Colors.mauve
-                    : isChristmas
-                      ? '#A9B4AF'
-                      : Colors.textSecondary
-                }
+                color={isQueueVisible ? Colors.mauve : Colors.textSecondary}
               />
               <Text
                 style={[
                   styles.utilityPillText,
-                  isChristmas && { color: '#A9B4AF' },
-                  isQueueVisible &&
-                    (isChristmas
-                      ? { color: '#F2EFE9', fontWeight: '700' }
-                      : styles.utilityPillTextActive),
+                  isQueueVisible && styles.utilityPillTextActive,
                 ]}
               >
                 Queue ({upNextTracks.length})
@@ -1063,16 +916,11 @@ export const NowPlayingSheet: React.FC = () => {
               style={StyleSheet.absoluteFill}
               onPress={() => setIsSleepTimerVisible(false)}
             />
-            <View
-              style={[
-                styles.sleepSheet,
-                isChristmas && { backgroundColor: '#141A18', borderColor: '#2A3631' },
-              ]}
-            >
+            <View style={styles.sleepSheet}>
               <View style={styles.sleepHeader}>
                 <View style={styles.sleepTitleRow}>
-                  <Moon size={18} color={isChristmas ? '#E6C07B' : Colors.mauve} />
-                  <Text style={[styles.sleepTitle, isChristmas && { color: '#F2EFE9' }]}>
+                  <Moon size={18} color={Colors.mauve} />
+                  <Text style={styles.sleepTitle}>
                     Sleep Timer
                   </Text>
                 </View>
@@ -1080,23 +928,13 @@ export const NowPlayingSheet: React.FC = () => {
                   onPress={() => setIsSleepTimerVisible(false)}
                   hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 >
-                  <X size={20} color={isChristmas ? '#A9B4AF' : Colors.textMuted} />
+                  <X size={20} color={Colors.textMuted} />
                 </TouchableOpacity>
               </View>
 
               {sleepTimerMode !== 'off' && (
-                <View
-                  style={[
-                    styles.sleepActiveBanner,
-                    isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                  ]}
-                >
-                  <Text
-                    style={[
-                      styles.sleepActiveText,
-                      isChristmas && { color: '#E6C07B' },
-                    ]}
-                  >
+                <View style={styles.sleepActiveBanner}>
+                  <Text style={styles.sleepActiveText}>
                     {sleepTimerMode === 'countdown'
                       ? `Pausing in ${formatSleepCountdown(sleepTimerRemainingSec)}`
                       : 'Pausing at end of current track'}
@@ -1106,17 +944,9 @@ export const NowPlayingSheet: React.FC = () => {
                       cancelSleepTimer();
                       setIsSleepTimerVisible(false);
                     }}
-                    style={[
-                      styles.sleepCancelBtn,
-                      isChristmas && { backgroundColor: 'rgba(224, 90, 90, 0.18)' },
-                    ]}
+                    style={styles.sleepCancelBtn}
                   >
-                    <Text
-                      style={[
-                        styles.sleepCancelText,
-                        isChristmas && { color: '#E05A5A' },
-                      ]}
-                    >
+                    <Text style={styles.sleepCancelText}>
                       Off
                     </Text>
                   </TouchableOpacity>
@@ -1131,18 +961,10 @@ export const NowPlayingSheet: React.FC = () => {
                       setSleepTimerMinutes(mins);
                       setIsSleepTimerVisible(false);
                     }}
-                    style={[
-                      styles.sleepPresetBtn,
-                      isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                    ]}
+                    style={styles.sleepPresetBtn}
                     activeOpacity={0.8}
                   >
-                    <Text
-                      style={[
-                        styles.sleepPresetText,
-                        isChristmas && { color: '#F2EFE9' },
-                      ]}
-                    >
+                    <Text style={styles.sleepPresetText}>
                       {mins} min
                     </Text>
                   </TouchableOpacity>
@@ -1154,20 +976,14 @@ export const NowPlayingSheet: React.FC = () => {
                   }}
                   style={[
                     styles.sleepPresetBtn,
-                    isChristmas && { backgroundColor: '#1C2522', borderColor: '#2A3631' },
-                    sleepTimerMode === 'end_of_track' &&
-                      (isChristmas
-                        ? { borderColor: '#E05A5A', backgroundColor: 'rgba(224, 90, 90, 0.16)' }
-                        : styles.sleepPresetBtnActive),
+                    sleepTimerMode === 'end_of_track' && styles.sleepPresetBtnActive,
                   ]}
                   activeOpacity={0.8}
                 >
                   <Text
                     style={[
                       styles.sleepPresetText,
-                      isChristmas && { color: '#F2EFE9' },
-                      sleepTimerMode === 'end_of_track' &&
-                        (isChristmas ? { color: '#E6C07B' } : styles.sleepPresetTextActive),
+                      sleepTimerMode === 'end_of_track' && styles.sleepPresetTextActive,
                     ]}
                   >
                     End of track
@@ -1177,16 +993,9 @@ export const NowPlayingSheet: React.FC = () => {
 
               <View style={styles.sleepCustomRow}>
                 <TextInput
-                  style={[
-                    styles.sleepCustomInput,
-                    isChristmas && {
-                      backgroundColor: '#1C2522',
-                      borderColor: '#2A3631',
-                      color: '#F2EFE9',
-                    },
-                  ]}
+                  style={styles.sleepCustomInput}
                   placeholder="Custom minutes..."
-                  placeholderTextColor={isChristmas ? '#72827B' : Colors.textMuted}
+                  placeholderTextColor={Colors.textMuted}
                   keyboardType="number-pad"
                   value={customSleepMinutes}
                   onChangeText={setCustomSleepMinutes}
@@ -1196,18 +1005,12 @@ export const NowPlayingSheet: React.FC = () => {
                   onPress={handleSetCustomSleepTimer}
                   style={[
                     styles.sleepCustomSetBtn,
-                    isChristmas && { backgroundColor: '#E05A5A' },
                     !customSleepMinutes.trim() && { opacity: 0.45 },
                   ]}
                   disabled={!customSleepMinutes.trim()}
                   activeOpacity={0.85}
                 >
-                  <Text
-                    style={[
-                      styles.sleepCustomSetText,
-                      isChristmas && { color: '#F2EFE9' },
-                    ]}
-                  >
+                  <Text style={styles.sleepCustomSetText}>
                     Set
                   </Text>
                 </TouchableOpacity>

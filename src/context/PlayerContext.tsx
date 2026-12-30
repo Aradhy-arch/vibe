@@ -96,7 +96,7 @@ const defaultSettings: AppSettings = {
   seekStep: 5,
   smartAudioMatch: true,
   loopEnabled: false,
-  christmasTheme: true,
+  newYearTheme: true,
 };
 
 const MIN_VALID_AUDIO_BYTES = 16384;

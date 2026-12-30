@@ -15,7 +15,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Check, Heart, Pause, Play, SkipForward, Snowflake } from 'lucide-react-native';
+import { Check, Heart, Pause, Play, SkipForward, Sparkles } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
@@ -24,7 +24,7 @@ import { SongArtwork } from './SongArtwork';
 
 export const MiniPlayerPill: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
   const {
     playbackState,
     togglePlayPause,
@@ -107,7 +107,7 @@ export const MiniPlayerPill: React.FC = () => {
           styles.bar,
           {
             backgroundColor: colors.surface,
-            borderColor: isChristmas ? colors.borderAccent : colors.border,
+            borderColor: isNewYear ? colors.borderAccent : colors.border,
           },
         ]}
       >
@@ -132,8 +132,8 @@ export const MiniPlayerPill: React.FC = () => {
                 {currentTrack.title}
               </Text>
               <View style={styles.subRow}>
-                {isChristmas && (
-                  <Snowflake size={10} color={colors.peach} strokeWidth={2.2} />
+                {isNewYear && (
+                  <Sparkles size={10} color={colors.mauve} strokeWidth={2.2} />
                 )}
                 {downloaded && (
                   <View style={styles.offlineDotWrap}>
@@ -198,7 +198,7 @@ export const MiniPlayerPill: React.FC = () => {
               styles.progressBarFill,
               {
                 width: `${Math.max(progressRatio * 100, 1)}%`,
-                backgroundColor: isChristmas ? colors.peach : colors.mauve,
+                backgroundColor: colors.mauve,
               },
             ]}
           />

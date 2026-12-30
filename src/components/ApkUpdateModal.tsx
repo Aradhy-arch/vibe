@@ -38,7 +38,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   onDismiss,
   onCopyLink,
 }) => {
-  const { colors, isChristmas } = useAppTheme();
+  const { colors } = useAppTheme();
   const [stage, setStage] = useState<InstallStage>('idle');
   const [progressState, setProgressState] = useState<ApkDownloadProgress>({
     writtenBytes: 0,
@@ -64,12 +64,12 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
   if (!visible || !updateInfo) return null;
 
-  const cardBg = isChristmas ? '#141A18' : '#1E1E2E';
-  const innerBg = isChristmas ? '#1C2522' : '#24273A';
-  const borderCol = isChristmas ? '#2A3631' : '#313244';
-  const accentCol = isChristmas ? '#E05A5A' : '#CBA6F7';
-  const pillCol = isChristmas ? '#E6C07B' : '#CBA6F7';
-  const successCol = isChristmas ? '#4A9E74' : '#A6E3A1';
+  const cardBg = colors.surface;
+  const innerBg = colors.surfaceElevated;
+  const borderCol = colors.border;
+  const accentCol = colors.mauve;
+  const pillCol = colors.mauve;
+  const successCol = colors.green;
 
   const canInstallInApp = updateInfo.hasDirectApk && VibeAudio.hasNativeApkInstaller();
 
@@ -182,7 +182,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
         >
           <View style={styles.headerRow}>
             <View style={[styles.logoWrap, { backgroundColor: innerBg, borderColor: borderCol }]}>
-              <VibeLogo size={20} santaHat={isChristmas} />
+              <VibeLogo size={20} />
             </View>
             <View style={{ flex: 1 }}>
               <Text style={[styles.title, { color: colors.textPrimary }]}>
@@ -245,7 +245,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               <View
                 style={[
                   styles.progressTrack,
-                  { backgroundColor: isChristmas ? '#141A18' : '#181825' },
+                  { backgroundColor: colors.canvasAlt },
                 ]}
               >
                 <View

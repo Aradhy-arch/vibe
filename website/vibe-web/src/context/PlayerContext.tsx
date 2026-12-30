@@ -24,7 +24,7 @@ import {
   dismissTrackLocally,
   getCloudConflictResolved,
   isOnboardingDone,
-  loadChristmasTheme,
+  loadNewYearTheme,
   loadDisplayName,
   loadLastSyncedAt,
   loadLikedTracks,
@@ -37,7 +37,7 @@ import {
   markCloudConflictResolved,
   markOnboardingDone,
   recordSwipePreferenceLocally,
-  saveChristmasTheme,
+  saveNewYearTheme,
   saveDisplayName,
   saveLikedTracks,
   saveOnboardingPrefsLocally,
@@ -97,8 +97,8 @@ interface PlayerContextValue {
   playlists: Playlist[];
   likedTracks: LikedTrack[];
   recentTracks: RecentTrack[];
-  christmasTheme: boolean;
-  toggleChristmasTheme: () => void;
+  newYearTheme: boolean;
+  toggleNewYearTheme: () => void;
   seekStep: SeekStep;
   setSeekStep: (step: SeekStep) => void;
   smartAudioMatch: boolean;
@@ -179,7 +179,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [likedTracks, setLikedTracks] = useState<LikedTrack[]>(() => loadLikedTracks());
   const [recentTracks, setRecentTracks] = useState<RecentTrack[]>(() => loadRecentTracks());
 
-  const [christmasTheme, setChristmasTheme] = useState<boolean>(() => loadChristmasTheme());
+  const [newYearTheme, setNewYearTheme] = useState<boolean>(() => loadNewYearTheme());
   const [seekStep, setSeekStepState] = useState<SeekStep>(() => loadSeekStep());
   const [smartAudioMatch, setSmartAudioMatchState] = useState<boolean>(() =>
     loadSmartAudioMatch()
@@ -253,12 +253,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', christmasTheme ? 'christmas' : 'mocha');
+    document.documentElement.setAttribute('data-theme', newYearTheme ? 'new-year' : 'mocha');
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      metaTheme.setAttribute('content', christmasTheme ? '#0A120F' : '#11111B');
+      metaTheme.setAttribute('content', '#11111B');
     }
-  }, [christmasTheme]);
+  }, [newYearTheme]);
 
   useEffect(() => {
     audioEngine.setVolume(initialVol);
@@ -962,11 +962,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     [scheduleCloudSync]
   );
 
-  const toggleChristmasTheme = useCallback(() => {
-    setChristmasTheme((prev) => {
+  const toggleNewYearTheme = useCallback(() => {
+    setNewYearTheme((prev) => {
       const next = !prev;
-      saveChristmasTheme(next);
-      showToast(next ? 'Christmas Theme enabled' : 'Standard Theme restored');
+      saveNewYearTheme(next);
+      showToast(next ? 'New Year 2027 Theme enabled' : 'Standard Mocha restored');
       return next;
     });
   }, [showToast]);
@@ -1045,8 +1045,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playlists,
       likedTracks,
       recentTracks,
-      christmasTheme,
-      toggleChristmasTheme,
+      newYearTheme,
+      toggleNewYearTheme,
       seekStep,
       setSeekStep,
       smartAudioMatch,
@@ -1118,8 +1118,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playlists,
       likedTracks,
       recentTracks,
-      christmasTheme,
-      toggleChristmasTheme,
+      newYearTheme,
+      toggleNewYearTheme,
       seekStep,
       setSeekStep,
       smartAudioMatch,

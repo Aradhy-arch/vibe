@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import { Download, PlusSquare, Share, X } from 'lucide-react';
-import { usePlayer } from '../context/PlayerContext';
 import { VibeLogo } from './VibeLogo';
 
 const INSTALL_DISMISSED_KEY = 'vibe_web_install_prompt_dismissed';
@@ -36,7 +35,6 @@ function wasDismissed(): boolean {
 }
 
 export const InstallPromptBanner: React.FC = () => {
-  const { christmasTheme } = usePlayer();
   const [showIosBanner, setShowIosBanner] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [dismissed, setDismissed] = useState<boolean>(() => wasDismissed());
@@ -96,7 +94,7 @@ export const InstallPromptBanner: React.FC = () => {
     <div className="install-banner" role="region" aria-label="Install Vibe App">
       <div className="install-banner-top">
         <div className="install-banner-brand">
-          <VibeLogo size={26} santaHat={christmasTheme} />
+          <VibeLogo size={26} />
           <div className="install-banner-text">
             {showIosBanner ? (
               <>

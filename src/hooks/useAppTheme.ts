@@ -1,11 +1,11 @@
 import { usePlayer } from '../context/PlayerContext';
 import { getThemeColors, ThemeColors } from '../theme/catppuccin';
 
-export function useAppTheme(): { colors: ThemeColors; isChristmas: boolean } {
+export function useAppTheme(): { colors: ThemeColors; isNewYear: boolean } {
   const { settings } = usePlayer();
-  const isChristmas = settings.christmasTheme !== false;
+  const isNewYear = settings.newYearTheme !== false;
   return {
-    colors: getThemeColors(isChristmas),
-    isChristmas,
+    colors: getThemeColors(isNewYear),
+    isNewYear,
   };
 }

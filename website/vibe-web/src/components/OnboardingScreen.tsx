@@ -81,7 +81,7 @@ const GENRES = [
 ];
 
 export const OnboardingScreen: React.FC = () => {
-  const { christmasTheme, completeOnboarding, signInWithGoogle } = usePlayer();
+  const { completeOnboarding, signInWithGoogle } = usePlayer();
 
   const [step, setStep] = useState<number>(1);
   const [displayName, setDisplayName] = useState<string>('');
@@ -202,7 +202,7 @@ export const OnboardingScreen: React.FC = () => {
             <>
               <div className="ob-top-content">
                 <div className="ob-badge">
-                  <VibeLogo size={15} santaHat={christmasTheme} />
+                  <VibeLogo size={15} />
                   <span>WELCOME TO VIBE</span>
                 </div>
                 <h1 className="ob-headline">What should we call you?</h1>

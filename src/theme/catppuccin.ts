@@ -35,43 +35,43 @@ export const NormalColors = {
 
 export type ThemeColors = typeof NormalColors;
 
-export const ChristmasColors: ThemeColors = {
-  // Winter-night pine & evergreen obsidian surfaces
-  canvas: '#0A120F',
-  canvasAlt: '#101C17',
-  surface: '#15241E',
-  surfaceElevated: '#1D3129',
-  surfacePill: '#263F35',
-  surfaceGlass: 'rgba(16, 28, 23, 0.95)',
-  surfaceOverlay: 'rgba(10, 18, 15, 0.90)',
+export const NewYear2027Colors: ThemeColors = {
+  // Catppuccin Mocha Mauve + Lavender & Rosewater New Year 2027 accents
+  canvas: '#11111B',
+  canvasAlt: '#181825',
+  surface: '#1E1E2E',
+  surfaceElevated: '#24273A',
+  surfacePill: '#313244',
+  surfaceGlass: 'rgba(24, 24, 37, 0.94)',
+  surfaceOverlay: 'rgba(17, 17, 27, 0.88)',
 
-  // Pine & Frost Borders
-  border: '#2B463B',
-  borderSubtle: 'rgba(43, 70, 59, 0.72)',
-  borderAccent: 'rgba(244, 209, 122, 0.32)',
+  // Hairline Borders
+  border: '#313244',
+  borderSubtle: 'rgba(49, 50, 68, 0.65)',
+  borderAccent: 'rgba(203, 166, 247, 0.30)',
 
-  // Warm Cranberry, Pine & Frost Gold Accents (zero neon green)
-  mauve: '#E05A5A',
-  mauveGlow: 'rgba(224, 90, 90, 0.24)',
-  lavender: '#E6C07B',
-  pink: '#E88585',
-  peach: '#E6C07B',
-  sapphire: '#7CB8A4',
-  teal: '#4A9E74',
-  green: '#4A9E74',
-  yellow: '#E6C07B',
-  red: '#E05A5A',
+  // Mauve, Lavender & Rosewater Accents
+  mauve: '#CBA6F7',
+  mauveGlow: 'rgba(203, 166, 247, 0.24)',
+  lavender: '#B4BEFE',
+  pink: '#F5C2E7',
+  peach: '#F5E0DC',
+  sapphire: '#B4BEFE',
+  teal: '#94E2D5',
+  green: '#A6E3A1',
+  yellow: '#F5E0DC',
+  red: '#F38BA8',
 
-  // Frost-White High Contrast Typography
-  textPrimary: '#F2EFE9',
-  textSecondary: '#A9B4AF',
-  textMuted: '#72827B',
+  // Typography
+  textPrimary: '#CDD6F4',
+  textSecondary: '#A6ADC8',
+  textMuted: '#6C7086',
 };
 
 export const Colors = NormalColors;
 
-export function getThemeColors(isChristmas: boolean): ThemeColors {
-  return isChristmas ? ChristmasColors : NormalColors;
+export function getThemeColors(isNewYear: boolean): ThemeColors {
+  return isNewYear ? NewYear2027Colors : NormalColors;
 }
 
 export const Typography = {

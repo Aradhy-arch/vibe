@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Search as SearchIcon,
   Settings as SettingsIcon,
-  Snowflake,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -32,8 +31,8 @@ export const HomeView: React.FC = () => {
     displayName,
     recentTracks,
     playback,
-    christmasTheme,
-    toggleChristmasTheme,
+    newYearTheme,
+    toggleNewYearTheme,
     playTrack,
     addToQueue,
     removeFromQueue,
@@ -84,8 +83,8 @@ export const HomeView: React.FC = () => {
   }, [loadRecommendations]);
 
   const greeting = useMemo(
-    () => getRotatingGreeting(displayName, greetingSeed),
-    [displayName, greetingSeed]
+    () => getRotatingGreeting(displayName, greetingSeed, newYearTheme),
+    [displayName, greetingSeed, newYearTheme]
   );
 
   const safeQueueIndex = Math.max(0, playback.queueIndex || 0);
@@ -180,9 +179,14 @@ export const HomeView: React.FC = () => {
         <div className="home-header-row">
           <div className="min-w-0" style={{ flex: 1 }}>
             <div className="brand-badge">
-              <VibeLogo size={17} santaHat={christmasTheme} />
+              <VibeLogo size={17} />
               <span className="brand-badge-text">vibe</span>
-              {christmasTheme && <Snowflake size={11} className="gold-icon" />}
+              {newYearTheme && (
+                <>
+                  <span className="ny-year-pill">2027</span>
+                  <Sparkles size={11} className="accent-icon" />
+                </>
+              )}
             </div>
             <h1 className="vibe-hero-title">{greeting}</h1>
           </div>
@@ -190,12 +194,12 @@ export const HomeView: React.FC = () => {
           <div className="home-header-actions">
             <button
               type="button"
-              className={`icon-circle ${christmasTheme ? 'active-gold' : ''}`}
-              onClick={toggleChristmasTheme}
-              title={christmasTheme ? 'Switch to Catppuccin Mocha' : 'Switch to Christmas Theme'}
-              aria-label="Toggle theme"
+              className={`icon-circle ${newYearTheme ? 'active-ny' : ''}`}
+              onClick={toggleNewYearTheme}
+              title={newYearTheme ? 'Switch to Classic Mocha' : 'Enable New Year 2027 Theme'}
+              aria-label="Toggle New Year 2027 Theme"
             >
-              <Snowflake size={18} />
+              <Sparkles size={18} />
             </button>
 
             <button
@@ -347,7 +351,7 @@ export const HomeView: React.FC = () => {
             <div className="vibe-section-header">
               <div className="vibe-section-title-row">
                 <Sparkles size={16} className="accent-icon" />
-                <h2>Discover For You</h2>
+                <h2>{newYearTheme ? '2027 Midnight Vibes' : 'Discover For You'}</h2>
               </div>
               <button
                 type="button"
@@ -369,7 +373,11 @@ export const HomeView: React.FC = () => {
               </div>
             ) : !topCard ? (
               <div className="vibe-empty-card">
-                <div className="vibe-empty-text">You've explored the current crate!</div>
+                <div className="vibe-empty-text">
+                  {newYearTheme
+                    ? "You've spun through the 2027 midnight crate!"
+                    : "You've explored the current crate!"}
+                </div>
                 <button
                   type="button"
                   className="btn-primary btn-sm"
@@ -442,10 +450,14 @@ export const HomeView: React.FC = () => {
                         <Sparkles size={13} className="accent-icon" />
                         <span className="truncate">
                           {topCard.isExploratory
-                            ? 'Explore pick • Broadens your taste profile'
+                            ? newYearTheme
+                              ? 'Midnight explore • Broadens your 2027 taste'
+                              : 'Explore pick • Broadens your taste profile'
                             : topCard.genre
-                              ? `Picked for you • Matches your ${topCard.genre} taste`
-                              : 'Picked for you • Based on your listening & likes'}
+                              ? `${newYearTheme ? '2027 party mix' : 'Picked for you'} • Matches your ${topCard.genre} taste`
+                              : newYearTheme
+                                ? '2027 Midnight crate • Party & after-hours picks'
+                                : 'Picked for you • Based on your listening & likes'}
                         </span>
                       </div>
 

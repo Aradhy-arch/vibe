@@ -30,9 +30,9 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
   onUseCloudOnly,
   onCancel,
 }) => {
-  const { colors, isChristmas } = useAppTheme();
-  const accentCol = isChristmas ? '#E6C07B' : colors.mauve;
-  const accentBg = isChristmas ? 'rgba(230, 192, 123, 0.16)' : colors.mauveGlow;
+  const { colors } = useAppTheme();
+  const accentCol = colors.mauve;
+  const accentBg = colors.mauveGlow;
   const [step, setStep] = useState<'choice' | 'name_picker' | 'confirm_replace'>('choice');
   const [selectedName, setSelectedName] = useState<string>('');
   const [isWorking, setIsWorking] = useState<boolean>(false);

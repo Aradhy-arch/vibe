@@ -23,7 +23,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Snowflake,
+  Sparkles,
   Trash2,
   Volume2,
   X,
@@ -76,7 +76,7 @@ interface ConfirmDialogState {
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists } = usePlayer();
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>('idle');
   const [updateMessage, setUpdateMessage] = useState<string>('');
@@ -256,10 +256,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     await updateSettings('smartAudioMatch', val);
   };
 
-  const handleChristmasThemeToggle = async (val: boolean) => {
+  const handleNewYearThemeToggle = async (val: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    await updateSettings('christmasTheme', val);
-    showToast(val ? 'Christmas Theme enabled' : 'Standard Theme restored');
+    await updateSettings('newYearTheme', val);
+    showToast(val ? 'New Year 2027 Theme enabled' : 'Standard Mocha restored');
   };
 
   const handleSeekStepSelect = async (step: SeekStep) => {
@@ -337,7 +337,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       >
         {/* APPEARANCE SECTION */}
         <View style={styles.sectionHeaderRow}>
-          <Snowflake size={18} color={isChristmas ? colors.green : colors.mauve} />
+          <Sparkles size={18} color={colors.mauve} />
           <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Appearance</Text>
         </View>
 
@@ -350,17 +350,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           <View style={styles.settingMainRow}>
             <View style={styles.settingTextGroup}>
               <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-                Christmas Theme
+                New Year 2027 Theme
               </Text>
               <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-                Winter-night pine & cranberry palette with gentle snowfall animation.
+                Catppuccin Mocha Mauve with lavender & rosewater rising bokeh sparkles.
               </Text>
             </View>
             <Switch
-              value={settings.christmasTheme}
-              onValueChange={handleChristmasThemeToggle}
+              value={settings.newYearTheme}
+              onValueChange={handleNewYearThemeToggle}
               trackColor={{ false: colors.surfacePill, true: colors.mauve }}
-              thumbColor={settings.christmasTheme ? colors.peach : colors.textMuted}
+              thumbColor={settings.newYearTheme ? colors.peach : colors.textMuted}
             />
           </View>
         </View>
@@ -491,9 +491,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             style={[
               styles.actionBtn,
               {
-                backgroundColor: isChristmas
-                  ? 'rgba(224, 90, 90, 0.14)'
-                  : 'rgba(243, 139, 168, 0.10)',
+                backgroundColor: 'rgba(243, 139, 168, 0.10)',
                 borderColor: colors.border,
               },
             ]}
@@ -562,9 +560,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 styles.updateStatusBanner,
                 { backgroundColor: colors.surfacePill, borderColor: colors.border },
                 updateStatus === 'error' && {
-                  backgroundColor: isChristmas
-                    ? 'rgba(224, 90, 90, 0.12)'
-                    : 'rgba(243, 139, 168, 0.08)',
+                  backgroundColor: 'rgba(243, 139, 168, 0.08)',
                 },
                 (updateStatus === 'ready' || updateStatus === 'upToDate') && {
                   backgroundColor: colors.surfaceElevated,
@@ -741,18 +737,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           ]}
         >
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <VibeLogo size={28} santaHat={isChristmas} />
+            <VibeLogo size={28} />
             <View>
-              <Text
-                style={[
-                  styles.brandTitle,
-                  { color: isChristmas ? colors.peach : colors.mauve },
-                ]}
-              >
+              <Text style={[styles.brandTitle, { color: colors.mauve }]}>
                 vibe
               </Text>
               <Text style={[styles.brandSubtitle, { color: colors.textSecondary }]}>
-                Version 1.0.0
+                Version 1.0.0{isNewYear ? ' • 2027' : ''}
               </Text>
             </View>
           </View>
@@ -774,20 +765,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
               style={[
                 styles.heartBadge,
                 {
-                  backgroundColor: isChristmas
-                    ? 'rgba(224, 90, 90, 0.18)'
-                    : 'rgba(243, 139, 168, 0.2)',
+                  backgroundColor: 'rgba(243, 139, 168, 0.2)',
                 },
               ]}
             >
               <Heart size={16} color={colors.red} fill={colors.red} />
             </View>
-            <Text
-              style={[
-                styles.creditHeading,
-                { color: isChristmas ? colors.peach : colors.mauve },
-              ]}
-            >
+            <Text style={[styles.creditHeading, { color: colors.mauve }]}>
               Creator Credits
             </Text>
           </View>
@@ -849,15 +833,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                     styles.modalIconWrap,
                     confirmDialog.isDestructive
                       ? {
-                          backgroundColor: isChristmas
-                            ? 'rgba(224, 90, 90, 0.16)'
-                            : 'rgba(243, 139, 168, 0.15)',
+                          backgroundColor: 'rgba(243, 139, 168, 0.15)',
                           borderColor: colors.red,
                         }
                       : {
-                          backgroundColor: isChristmas
-                            ? 'rgba(230, 192, 123, 0.16)'
-                            : 'rgba(250, 179, 135, 0.15)',
+                          backgroundColor: colors.mauveGlow,
                           borderColor: colors.peach,
                         },
                   ]}

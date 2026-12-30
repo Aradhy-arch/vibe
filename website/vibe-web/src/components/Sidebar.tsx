@@ -5,7 +5,7 @@ import {
   Library,
   ListMusic,
   Search,
-  Snowflake,
+  Sparkles,
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { ActiveTab } from '../types';
@@ -19,8 +19,8 @@ export const Sidebar: React.FC = () => {
     likedTracks,
     selectedPlaylistId,
     openPlaylist,
-    christmasTheme,
-    toggleChristmasTheme,
+    newYearTheme,
+    toggleNewYearTheme,
   } = usePlayer();
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode }[] = [
@@ -33,21 +33,24 @@ export const Sidebar: React.FC = () => {
     <aside className="sidebar" aria-label="Primary Navigation">
       <div className="sidebar-brand">
         <div className="brand-left" onClick={() => setActiveTab('home')} role="button" tabIndex={0}>
-          <VibeLogo size={30} santaHat={christmasTheme} />
+          <VibeLogo size={30} />
           <div>
-            <div className="brand-title">vibe</div>
-            <div className="brand-sub">pure music</div>
+            <div className="brand-title-row">
+              <span className="brand-title">vibe</span>
+              {newYearTheme && <span className="ny-year-pill">2027</span>}
+            </div>
+            <div className="brand-sub">{newYearTheme ? 'midnight 2027' : 'pure music'}</div>
           </div>
         </div>
 
         <button
           type="button"
-          className={`theme-chip ${christmasTheme ? 'active' : ''}`}
-          onClick={toggleChristmasTheme}
-          title={christmasTheme ? 'Switch to Catppuccin Mocha' : 'Switch to Christmas Theme'}
-          aria-label="Toggle Christmas Theme"
+          className={`theme-chip ${newYearTheme ? 'active' : ''}`}
+          onClick={toggleNewYearTheme}
+          title={newYearTheme ? 'Switch to Classic Mocha' : 'Enable New Year 2027 Theme'}
+          aria-label="Toggle New Year 2027 Theme"
         >
-          <Snowflake size={16} />
+          <Sparkles size={15} />
         </button>
       </div>
 

@@ -10,7 +10,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
-  Snowflake,
+  Sparkles,
   Trash2,
   Volume2,
   X,
@@ -31,8 +31,8 @@ export const SettingsModal: React.FC = () => {
   const {
     isSettingsOpen,
     setSettingsOpen,
-    christmasTheme,
-    toggleChristmasTheme,
+    newYearTheme,
+    toggleNewYearTheme,
     seekStep,
     setSeekStep,
     smartAudioMatch,
@@ -90,25 +90,25 @@ export const SettingsModal: React.FC = () => {
         <div className="settings-scroll custom-scrollbar">
           {/* APPEARANCE SECTION */}
           <div className="settings-section-head">
-            <Snowflake size={18} className="accent-icon" />
+            <Sparkles size={18} className="accent-icon" />
             <span>Appearance</span>
           </div>
 
           <div className="setting-card">
             <div className="setting-main-row">
               <div className="setting-text-group">
-                <div className="setting-label">Christmas Theme</div>
+                <div className="setting-label">New Year 2027 Theme</div>
                 <div className="setting-desc">
-                  Winter-night pine &amp; cranberry palette with gentle snowfall animation.
+                  Catppuccin Mocha Mauve with lavender &amp; rosewater rising bokeh sparkles.
                 </div>
               </div>
               <button
                 type="button"
-                className={`vibe-switch ${christmasTheme ? 'on' : ''}`}
-                onClick={toggleChristmasTheme}
+                className={`vibe-switch ${newYearTheme ? 'on' : ''}`}
+                onClick={toggleNewYearTheme}
                 role="switch"
-                aria-checked={christmasTheme}
-                aria-label="Christmas Theme"
+                aria-checked={newYearTheme}
+                aria-label="New Year 2027 Theme"
               >
                 <span className="vibe-switch-thumb" />
               </button>
@@ -280,7 +280,7 @@ export const SettingsModal: React.FC = () => {
 
           <div className="setting-card">
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <VibeLogo size={28} santaHat={christmasTheme} />
+              <VibeLogo size={28} />
               <div>
                 <div className="settings-brand-title">vibe</div>
                 <div className="setting-desc" style={{ marginTop: 0 }}>

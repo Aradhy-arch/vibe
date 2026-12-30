@@ -73,7 +73,7 @@ export interface AppSettings {
   seekStep: SeekStep;
   smartAudioMatch: boolean;
   loopEnabled: boolean;
-  christmasTheme: boolean;
+  newYearTheme: boolean;
 }
 
 export interface PlaybackState {

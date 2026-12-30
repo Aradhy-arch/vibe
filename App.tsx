@@ -25,7 +25,7 @@ import * as Linking from 'expo-linking';
 import * as VibeAudio from './modules/vibe-audio';
 
 import { ApkUpdateModal } from './src/components/ApkUpdateModal';
-import { ChristmasSnowOverlay } from './src/components/ChristmasSnowOverlay';
+import { NewYearOverlay } from './src/components/NewYearOverlay';
 import { CloudConflictModal } from './src/components/CloudConflictModal';
 import { MiniPlayerPill } from './src/components/MiniPlayerPill';
 import { NowPlayingSheet } from './src/components/NowPlayingSheet';
@@ -156,7 +156,7 @@ const MainNavigator: React.FC = () => {
 
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
 
   useEffect(() => {
     getAppProfile()
@@ -460,17 +460,13 @@ const MainNavigator: React.FC = () => {
 
       {/* Atmospheric Bottom Gradient Backdrop */}
       <LinearGradient
-        colors={
-          isChristmas
-            ? ['rgba(10, 18, 15, 0)', 'rgba(10, 18, 15, 0.92)', colors.canvas]
-            : ['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', colors.canvas]
-        }
+        colors={['rgba(17, 17, 27, 0)', 'rgba(17, 17, 27, 0.92)', colors.canvas]}
         style={[styles.bottomFadeGradient, { height: bottomInset + 96 }]}
         pointerEvents="none"
       />
 
-      {/* Lightweight Seasonal Snowfall Overlay */}
-      <ChristmasSnowOverlay />
+      {/* Lightweight New Year 2027 Bokeh & Sparkle Overlay */}
+      <NewYearOverlay />
 
       {/* Persistent Docked Mini-Player */}
       <MiniPlayerPill />
@@ -492,7 +488,7 @@ const MainNavigator: React.FC = () => {
             styles.tabItem,
             activeTab === 'home' &&
               !selectedPlaylist && {
-                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
+                backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
               },
           ]}
           activeOpacity={0.75}
@@ -501,11 +497,7 @@ const MainNavigator: React.FC = () => {
             <HomeIcon
               size={19}
               color={
-                activeTab === 'home' && !selectedPlaylist
-                  ? isChristmas
-                    ? '#E6C07B'
-                    : colors.mauve
-                  : colors.textSecondary
+                activeTab === 'home' && !selectedPlaylist ? colors.mauve : colors.textSecondary
               }
               strokeWidth={activeTab === 'home' && !selectedPlaylist ? 2.4 : 1.9}
             />
@@ -516,7 +508,7 @@ const MainNavigator: React.FC = () => {
               { color: colors.textSecondary },
               activeTab === 'home' &&
                 !selectedPlaylist && {
-                  color: isChristmas ? '#E6C07B' : colors.mauve,
+                  color: colors.mauve,
                   fontWeight: '700',
                 },
             ]}
@@ -531,7 +523,7 @@ const MainNavigator: React.FC = () => {
             styles.tabItem,
             activeTab === 'search' &&
               !selectedPlaylist && {
-                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
+                backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
               },
           ]}
           activeOpacity={0.75}
@@ -540,11 +532,7 @@ const MainNavigator: React.FC = () => {
             <SearchIcon
               size={19}
               color={
-                activeTab === 'search' && !selectedPlaylist
-                  ? isChristmas
-                    ? '#E6C07B'
-                    : colors.mauve
-                  : colors.textSecondary
+                activeTab === 'search' && !selectedPlaylist ? colors.mauve : colors.textSecondary
               }
               strokeWidth={activeTab === 'search' && !selectedPlaylist ? 2.4 : 1.9}
             />
@@ -555,7 +543,7 @@ const MainNavigator: React.FC = () => {
               { color: colors.textSecondary },
               activeTab === 'search' &&
                 !selectedPlaylist && {
-                  color: isChristmas ? '#E6C07B' : colors.mauve,
+                  color: colors.mauve,
                   fontWeight: '700',
                 },
             ]}
@@ -569,7 +557,7 @@ const MainNavigator: React.FC = () => {
           style={[
             styles.tabItem,
             (activeTab === 'library' || !!selectedPlaylist) && {
-              backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.14)' : 'rgba(203, 166, 247, 0.14)',
+              backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
             },
           ]}
           activeOpacity={0.75}
@@ -578,11 +566,7 @@ const MainNavigator: React.FC = () => {
             <LibraryIcon
               size={19}
               color={
-                activeTab === 'library' || !!selectedPlaylist
-                  ? isChristmas
-                    ? '#E6C07B'
-                    : colors.mauve
-                  : colors.textSecondary
+                activeTab === 'library' || !!selectedPlaylist ? colors.mauve : colors.textSecondary
               }
               strokeWidth={activeTab === 'library' || !!selectedPlaylist ? 2.4 : 1.9}
             />
@@ -592,7 +576,7 @@ const MainNavigator: React.FC = () => {
               styles.tabLabel,
               { color: colors.textSecondary },
               (activeTab === 'library' || !!selectedPlaylist) && {
-                color: isChristmas ? '#E6C07B' : colors.mauve,
+                color: colors.mauve,
                 fontWeight: '700',
               },
             ]}

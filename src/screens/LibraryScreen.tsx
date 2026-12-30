@@ -56,7 +56,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     removeDownload,
     showToast,
   } = usePlayer();
-  const { colors, isChristmas } = useAppTheme();
+  const { colors, isNewYear } = useAppTheme();
 
   const likedTotalDurationSec = likedTracks.reduce(
     (sum, t) => sum + (Number.isFinite(t.durationSec) ? t.durationSec : 0),
@@ -224,8 +224,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {/* Top Gradient Header */}
       <LinearGradient
         colors={
-          isChristmas
-            ? ['rgba(28, 37, 34, 0.92)', colors.canvas]
+          isNewYear
+            ? ['rgba(180, 190, 254, 0.18)', colors.canvas]
             : ['rgba(137, 180, 250, 0.16)', colors.canvas]
         }
         style={styles.topGradient}

@@ -1,5 +1,5 @@
 import React, { useEffect, useRef } from 'react';
-import { ChristmasSnowOverlay } from './components/ChristmasSnowOverlay';
+import { NewYearOverlay } from './components/NewYearOverlay';
 import { CloudConflictModal } from './components/CloudConflictModal';
 import { InstallPromptBanner } from './components/InstallPromptBanner';
 import { LyricsDrawer } from './components/LyricsDrawer';
@@ -210,7 +210,7 @@ const AppShell: React.FC = () => {
   if (!hasCompletedOnboarding) {
     return (
       <div className="app-shell">
-        <ChristmasSnowOverlay />
+        <NewYearOverlay />
         <OnboardingScreen />
         <CloudConflictModal />
         <AppToast />
@@ -229,7 +229,7 @@ const AppShell: React.FC = () => {
 
   return (
     <div className={`app-shell ${playback.currentTrack ? 'has-mini-player' : ''}`}>
-      <ChristmasSnowOverlay />
+      <NewYearOverlay />
       <div className="app-workspace">
         <Sidebar />
         <main className="main-area">

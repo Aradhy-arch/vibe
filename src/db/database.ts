@@ -145,7 +145,7 @@ export async function initDatabase(db?: SQLite.SQLiteDatabase): Promise<void> {
     seek_step: '5',
     smart_audio_match: 'true',
     loop_enabled: 'false',
-    christmas_theme: 'true',
+    new_year_2027_theme: 'true',
   };
 
   for (const [key, val] of Object.entries(defaults)) {
@@ -593,14 +593,14 @@ export async function getSettings(): Promise<AppSettings> {
   const seekStep: SeekStep = (seekStepVal === 10 || seekStepVal === 15 ? seekStepVal : 5) as SeekStep;
   const smartAudioMatch = map.get('smart_audio_match') !== 'false';
   const loopEnabled = map.get('loop_enabled') === 'true';
-  const christmasTheme = map.get('christmas_theme') !== 'false';
+  const newYearTheme = map.get('new_year_2027_theme') !== 'false';
 
   return {
     keepPlayingOnClose: keepPlaying,
     seekStep,
     smartAudioMatch,
     loopEnabled,
-    christmasTheme,
+    newYearTheme,
   };
 }
 
@@ -616,8 +616,8 @@ export async function updateSetting<K extends keyof AppSettings>(
       ? 'seek_step'
       : key === 'smartAudioMatch'
       ? 'smart_audio_match'
-      : key === 'christmasTheme'
-      ? 'christmas_theme'
+      : key === 'newYearTheme'
+      ? 'new_year_2027_theme'
       : 'loop_enabled';
 
   await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [

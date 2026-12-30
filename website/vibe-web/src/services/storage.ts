@@ -17,7 +17,7 @@ const KEYS = {
   QUEUE_INDEX: 'vibe_web_queue_index',
   CURRENT_TRACK: 'vibe_web_current_track',
   VOLUME: 'vibe_web_volume',
-  CHRISTMAS: 'vibe_web_christmas_theme',
+  NEW_YEAR: 'vibe_web_new_year_2027_theme',
   SEEK_STEP: 'vibe_web_seek_step',
   SMART_AUDIO_MATCH: 'vibe_web_smart_audio_match',
   DISPLAY_NAME: 'vibe_web_display_name',
@@ -110,12 +110,12 @@ export function saveVolume(volume: number): void {
   writeJson(KEYS.VOLUME, Math.min(1, Math.max(0, volume)));
 }
 
-export function loadChristmasTheme(): boolean {
-  return readJson<boolean>(KEYS.CHRISTMAS, true);
+export function loadNewYearTheme(): boolean {
+  return readJson<boolean>(KEYS.NEW_YEAR, true);
 }
 
-export function saveChristmasTheme(enabled: boolean): void {
-  writeJson(KEYS.CHRISTMAS, enabled);
+export function saveNewYearTheme(enabled: boolean): void {
+  writeJson(KEYS.NEW_YEAR, enabled);
 }
 
 export function loadSeekStep(): SeekStep {

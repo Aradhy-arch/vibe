@@ -18,7 +18,7 @@ export const Toast: React.FC<ToastProps> = ({
   onAction,
   onDismiss,
 }) => {
-  const { colors, isChristmas } = useAppTheme();
+  const { colors } = useAppTheme();
 
   useEffect(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -42,15 +42,15 @@ export const Toast: React.FC<ToastProps> = ({
         style={[
           styles.toastCard,
           {
-            backgroundColor: isChristmas ? '#1C2522' : colors.surfaceElevated,
-            borderColor: isChristmas ? '#2A3631' : colors.border,
+            backgroundColor: colors.surfaceElevated,
+            borderColor: colors.border,
           },
         ]}
       >
         <View
           style={[
             styles.accentIndicator,
-            { backgroundColor: isChristmas ? '#E6C07B' : colors.mauve },
+            { backgroundColor: colors.mauve },
           ]}
         />
         <Text
@@ -65,8 +65,8 @@ export const Toast: React.FC<ToastProps> = ({
             style={[
               styles.actionButton,
               {
-                backgroundColor: isChristmas ? 'rgba(230, 192, 123, 0.16)' : colors.mauveGlow,
-                borderColor: isChristmas ? 'rgba(230, 192, 123, 0.35)' : colors.borderAccent,
+                backgroundColor: colors.mauveGlow,
+                borderColor: colors.borderAccent,
               },
             ]}
             activeOpacity={0.7}
@@ -74,7 +74,7 @@ export const Toast: React.FC<ToastProps> = ({
             <Text
               style={[
                 styles.actionLabel,
-                { color: isChristmas ? '#E6C07B' : colors.mauve },
+                { color: colors.mauve },
               ]}
             >
               {actionLabel}
