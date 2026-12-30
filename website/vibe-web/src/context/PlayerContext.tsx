@@ -56,6 +56,7 @@ import {
   ActiveTab,
   CloudBackupSnapshot,
   LikedTrack,
+  PlaybackProgressState,
   PlaybackState,
   Playlist,
   RecentTrack,
@@ -67,6 +68,15 @@ import {
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 export type NowPlayingPanel = 'art' | 'lyrics' | 'queue';
+
+export interface NavRestorePayload {
+  tab: ActiveTab;
+  playlistId: string | null;
+  nowPlaying: boolean;
+  settings: boolean;
+  lyrics: boolean;
+  queue: boolean;
+}
 
 interface OnboardingCompletionPayload {
   displayName: string;
@@ -82,6 +92,7 @@ interface PlayerContextValue {
   setActiveTab: (tab: ActiveTab) => void;
   selectedPlaylistId: string | null;
   openPlaylist: (id: string | null) => void;
+  restoreNavState: (state: NavRestorePayload) => void;
   playback: PlaybackState;
   playlists: Playlist[];
   likedTracks: LikedTrack[];
@@ -149,10 +160,14 @@ interface PlayerContextValue {
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
+const PlaybackProgressContext = createContext<PlaybackProgressState>({
+  positionMs: 0,
+  durationMs: 0,
+});
 
 export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const initialQueue = loadQueueState();
-  const initialVol = loadVolume();
+  const initialQueue = useMemo(() => loadQueueState(), []);
+  const initialVol = useMemo(() => loadVolume(), []);
 
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(() =>
     isOnboardingDone()
@@ -191,24 +206,38 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [sleepTimerRemainingSec, setSleepTimerRemainingSec] = useState<number>(0);
   const sleepTimerModeRef = useRef<SleepTimerMode>('off');
   sleepTimerModeRef.current = sleepTimerMode;
+  const sleepRemainingRef = useRef<number>(0);
 
-  const [playback, setPlayback] = useState<PlaybackState>({
-    isPlaying: false,
-    isLoading: false,
+  const [progress, setProgress] = useState<PlaybackProgressState>(() => ({
     positionMs: 0,
     durationMs: (initialQueue.currentTrack?.durationSec || 0) * 1000,
+  }));
+  const progressRef = useRef<PlaybackProgressState>(progress);
+  progressRef.current = progress;
+
+  const [playback, setPlayback] = useState<PlaybackState>(() => ({
+    isPlaying: false,
+    isLoading: false,
     currentTrack: initialQueue.currentTrack,
     queue: initialQueue.queue,
     queueIndex: initialQueue.queueIndex,
     volume: initialVol,
     loopMode: false,
     errorMessage: null,
-  });
+  }));
 
   const playbackRef = useRef(playback);
   playbackRef.current = playback;
   const syncTimerRef = useRef<number | null>(null);
   const checkedConflictUserRef = useRef<string | null>(null);
+
+  const updateCloudUser = useCallback((next: { id: string; email: string | null } | null) => {
+    setCloudUser((prev) => {
+      if (prev === null && next === null) return prev;
+      if (prev && next && prev.id === next.id && prev.email === next.email) return prev;
+      return next;
+    });
+  }, []);
 
   const hideToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -246,15 +275,17 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   useEffect(() => {
     if (sleepTimerMode !== 'countdown') return;
     const interval = window.setInterval(() => {
-      setSleepTimerRemainingSec((prev) => {
-        if (prev <= 1) {
-          audioEngine.pause();
-          setSleepTimerMode('off');
-          showToast('Sleep timer ended — playback paused');
-          return 0;
-        }
-        return prev - 1;
-      });
+      const next = sleepRemainingRef.current - 1;
+      sleepRemainingRef.current = Math.max(0, next);
+      if (next <= 0) {
+        window.clearInterval(interval);
+        audioEngine.pause();
+        setSleepTimerRemainingSec(0);
+        setSleepTimerMode('off');
+        showToast('Sleep timer ended — playback paused');
+      } else {
+        setSleepTimerRemainingSec(next);
+      }
     }, 1000);
     return () => window.clearInterval(interval);
   }, [sleepTimerMode, showToast]);
@@ -262,20 +293,24 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const setSleepTimerMinutes = useCallback(
     (minutes: number) => {
       const clamped = Math.max(1, Math.min(480, Math.round(minutes)));
+      const secs = clamped * 60;
+      sleepRemainingRef.current = secs;
       setSleepTimerMode('countdown');
-      setSleepTimerRemainingSec(clamped * 60);
+      setSleepTimerRemainingSec(secs);
       showToast(`Sleep timer set for ${clamped} min`);
     },
     [showToast]
   );
 
   const setSleepTimerEndOfTrack = useCallback(() => {
+    sleepRemainingRef.current = 0;
     setSleepTimerMode('end_of_track');
     setSleepTimerRemainingSec(0);
     showToast('Playback will pause after this track');
   }, [showToast]);
 
   const cancelSleepTimer = useCallback(() => {
+    sleepRemainingRef.current = 0;
     setSleepTimerMode('off');
     setSleepTimerRemainingSec(0);
     showToast('Sleep timer turned off');
@@ -315,13 +350,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextIndex =
         typeof index === 'number' && index >= 0 && index < nextQueue.length ? index : 0;
 
+      const nextDurMs = (track.durationSec || 0) * 1000;
+      progressRef.current = { positionMs: 0, durationMs: nextDurMs };
+      setProgress({ positionMs: 0, durationMs: nextDurMs });
+
       setPlayback((prev) => ({
         ...prev,
         currentTrack: track,
         queue: nextQueue,
         queueIndex: nextIndex,
-        positionMs: 0,
-        durationMs: (track.durationSec || 0) * 1000,
         errorMessage: null,
       }));
       saveQueueState(nextQueue, nextIndex, track);
@@ -329,7 +366,6 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       try {
         await audioEngine.loadAndPlay(track);
       } catch (err) {
-        console.error('[vibe-player] playTrack failed:', err);
         const msg = err instanceof Error ? err.message : "Couldn't play this track";
         setPlayback((prev) => ({
           ...prev,
@@ -367,13 +403,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       await playTrack(nextRec, updatedQueue, queue.length);
     } else if (currentTrack) {
       audioEngine.pause();
-      setPlayback((prev) => ({ ...prev, isPlaying: false }));
+      setPlayback((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
     }
   }, [playTrack]);
 
   const playPrevious = useCallback(async () => {
-    const { queue, queueIndex, positionMs, currentTrack } = playbackRef.current;
-    if (positionMs > 3000) {
+    const { queue, queueIndex, currentTrack } = playbackRef.current;
+    if (progressRef.current.positionMs > 3000) {
       audioEngine.seekToMs(0);
       return;
     }
@@ -393,28 +429,39 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     audioEngine.seekToMs(0);
   }, [playTrack]);
 
+  const playNextRef = useRef(playNext);
+  playNextRef.current = playNext;
+  const playPreviousRef = useRef(playPrevious);
+  playPreviousRef.current = playPrevious;
+  const showToastRef = useRef(showToast);
+  showToastRef.current = showToast;
+
   useEffect(() => {
     audioEngine.setCallbacks({
       onTimeUpdate: (positionMs, durationMs) => {
-        setPlayback((prev) =>
-          prev.positionMs === positionMs && prev.durationMs === durationMs
-            ? prev
-            : { ...prev, positionMs, durationMs }
-        );
+        setProgress((prev) => {
+          if (prev.positionMs === positionMs && prev.durationMs === durationMs) {
+            return prev;
+          }
+          const next = { positionMs, durationMs };
+          progressRef.current = next;
+          return next;
+        });
       },
       onPlayStateChange: (isPlaying) => {
-        setPlayback((prev) => ({ ...prev, isPlaying }));
+        setPlayback((prev) => (prev.isPlaying === isPlaying ? prev : { ...prev, isPlaying }));
       },
       onLoadingChange: (isLoading) => {
-        setPlayback((prev) => ({ ...prev, isLoading }));
+        setPlayback((prev) => (prev.isLoading === isLoading ? prev : { ...prev, isLoading }));
       },
       onEnded: () => {
         if (sleepTimerModeRef.current === 'end_of_track') {
+          sleepRemainingRef.current = 0;
           setSleepTimerMode('off');
           setSleepTimerRemainingSec(0);
           audioEngine.pause();
-          setPlayback((prev) => ({ ...prev, isPlaying: false }));
-          showToast('Sleep timer ended — playback paused');
+          setPlayback((prev) => (prev.isPlaying ? { ...prev, isPlaying: false } : prev));
+          showToastRef.current('Sleep timer ended — playback paused');
           return;
         }
         const { loopMode, queue } = playbackRef.current;
@@ -422,7 +469,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           audioEngine.seekToMs(0);
           void audioEngine.play(playbackRef.current.currentTrack || undefined);
         } else {
-          void playNext();
+          void playNextRef.current();
         }
       },
       onError: (msg) => {
@@ -433,24 +480,26 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
                 msg,
                 "Couldn't play this track right now. Please try again."
               );
-        setPlayback((prev) => ({ ...prev, errorMessage: displayError }));
-        showToast(displayError);
+        setPlayback((prev) =>
+          prev.errorMessage === displayError ? prev : { ...prev, errorMessage: displayError }
+        );
+        showToastRef.current(displayError);
       },
       onNext: () => {
-        void playNext();
+        void playNextRef.current();
       },
       onPrevious: () => {
-        void playPrevious();
+        void playPreviousRef.current();
       },
+      getFallbackTrack: () => playbackRef.current.currentTrack,
     });
-  }, [playNext, playPrevious, showToast]);
+  }, []);
 
   const togglePlayPause = useCallback(async () => {
     const { currentTrack, isPlaying } = playbackRef.current;
     try {
       await audioEngine.togglePlay(currentTrack || undefined, isPlaying);
     } catch (err) {
-      console.error('[vibe-player] togglePlayPause failed:', err);
       const msg = err instanceof Error ? err.message : 'Playback control failed';
       setPlayback((prev) => ({
         ...prev,
@@ -464,12 +513,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const seekToMs = useCallback((ms: number) => {
     audioEngine.seekToMs(ms);
-    setPlayback((prev) => ({ ...prev, positionMs: ms }));
+    setProgress((prev) => {
+      const next = { ...prev, positionMs: ms };
+      progressRef.current = next;
+      return next;
+    });
   }, []);
 
   const quickSeek = useCallback(
     (direction: 'forward' | 'backward') => {
-      const { positionMs, durationMs } = playbackRef.current;
+      const { positionMs, durationMs } = progressRef.current;
       const stepMs = seekStep * 1000;
       const maxDur = Math.max(durationMs, 10000);
       const target =
@@ -485,7 +538,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     const clamped = Math.min(1, Math.max(0, vol));
     audioEngine.setVolume(clamped);
     saveVolume(clamped);
-    setPlayback((prev) => ({ ...prev, volume: clamped }));
+    setPlayback((prev) => (prev.volume === clamped ? prev : { ...prev, volume: clamped }));
   }, []);
 
   const toggleLoop = useCallback(() => {
@@ -561,16 +614,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     showToast('Cleared upcoming queue');
   }, [showToast]);
 
+  const cloudUserIdRef = useRef<string | null>(null);
+  cloudUserIdRef.current = cloudUser?.id || null;
+
   const scheduleCloudSync = useCallback(() => {
-    if (!cloudUser) return;
+    if (!cloudUserIdRef.current) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(async () => {
       try {
         const res = await syncWithCloud('push');
         setLastSyncedAt(res.syncedAt);
-      } catch {}
+      } catch {
+        // Ignore background push failure
+      }
     }, 2500);
-  }, [cloudUser]);
+  }, []);
 
   const triggerCloudSync = useCallback(
     async (mode: 'merge' | 'push' | 'pull' = 'merge') => {
@@ -581,7 +639,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setLikedTracks(res.likedTracks);
         if (res.displayName) setDisplayNameState(res.displayName);
         setLastSyncedAt(res.syncedAt);
-        setCloudUser({ id: res.userId, email: res.email });
+        updateCloudUser({ id: res.userId, email: res.email });
         showToast('Cloud Save synced');
       } catch (err) {
         showToast(toFriendlyErrorMessage(err, 'Cloud sync failed. Please try again.'));
@@ -589,12 +647,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         setIsSyncing(false);
       }
     },
-    [showToast]
+    [showToast, updateCloudUser]
   );
 
   const handleSignedInSession = useCallback(
     async (userId: string, email: string | null) => {
-      setCloudUser({ id: userId, email });
+      updateCloudUser({ id: userId, email });
       if (checkedConflictUserRef.current === userId) return;
       checkedConflictUserRef.current = userId;
       try {
@@ -619,7 +677,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         checkedConflictUserRef.current = null;
       }
     },
-    [triggerCloudSync]
+    [triggerCloudSync, updateCloudUser]
   );
 
   const resolveCloudConflictMerge = useCallback(
@@ -686,7 +744,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         hash.includes('expires_in=') ||
         hash.includes('error_description=')
       ) {
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        window.history.replaceState(
+          window.history.state,
+          '',
+          window.location.pathname + window.location.search
+        );
       }
     };
 
@@ -695,7 +757,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       stripOAuthUrlHash();
       const user = data?.session?.user;
       if (user) {
-        setCloudUser({ id: user.id, email: user.email ?? null });
+        updateCloudUser({ id: user.id, email: user.email ?? null });
         if (!loadDisplayName() && user.user_metadata?.full_name) {
           const name = String(user.user_metadata.full_name).split(' ')[0];
           saveDisplayName(name);
@@ -715,7 +777,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       stripOAuthUrlHash();
       if (event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION') {
         if (session?.user) {
-          setCloudUser({ id: session.user.id, email: session.user.email ?? null });
+          updateCloudUser({ id: session.user.id, email: session.user.email ?? null });
         }
         return;
       }
@@ -723,12 +785,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (event === 'SIGNED_IN') {
           void handleSignedInSession(session.user.id, session.user.email ?? null);
         } else {
-          setCloudUser({ id: session.user.id, email: session.user.email ?? null });
+          updateCloudUser({ id: session.user.id, email: session.user.email ?? null });
         }
       } else {
         checkedConflictUserRef.current = null;
         setCloudConflict(null);
-        setCloudUser(null);
+        updateCloudUser(null);
       }
     });
 
@@ -736,7 +798,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       mounted = false;
       sub.subscription.unsubscribe();
     };
-  }, [handleSignedInSession, triggerCloudSync]);
+  }, [handleSignedInSession, triggerCloudSync, updateCloudUser]);
 
   const isLiked = useCallback(
     (videoId: string) => likedTracks.some((t) => t.videoId === videoId),
@@ -941,6 +1003,16 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (tab !== 'library') setSelectedPlaylistId(null);
   }, []);
 
+  const restoreNavState = useCallback((state: NavRestorePayload) => {
+    const normalizedTab = state.playlistId ? 'library' : state.tab;
+    setActiveTab(normalizedTab);
+    setSelectedPlaylistId(state.playlistId);
+    setNowPlayingOpen(state.nowPlaying);
+    setSettingsOpen(state.settings);
+    setLyricsOpen(state.lyrics);
+    setQueueOpen(state.queue);
+  }, []);
+
   const signInWithGoogle = useCallback(async () => {
     try {
       await signInWithGoogleOAuth();
@@ -955,10 +1027,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (uid) clearCloudConflictResolved(uid);
     checkedConflictUserRef.current = null;
     setCloudConflict(null);
-    setCloudUser(null);
+    updateCloudUser(null);
     setLastSyncedAt(null);
     showToast('Signed out — local data kept');
-  }, [cloudUser?.id, showToast]);
+  }, [cloudUser?.id, showToast, updateCloudUser]);
 
   const contextValue = useMemo<PlayerContextValue>(
     () => ({
@@ -968,6 +1040,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       setActiveTab: selectTab,
       selectedPlaylistId,
       openPlaylist,
+      restoreNavState,
       playback,
       playlists,
       likedTracks,
@@ -1040,6 +1113,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       selectTab,
       selectedPlaylistId,
       openPlaylist,
+      restoreNavState,
       playback,
       playlists,
       likedTracks,
@@ -1102,11 +1176,21 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     ]
   );
 
-  return <PlayerContext.Provider value={contextValue}>{children}</PlayerContext.Provider>;
+  return (
+    <PlayerContext.Provider value={contextValue}>
+      <PlaybackProgressContext.Provider value={progress}>
+        {children}
+      </PlaybackProgressContext.Provider>
+    </PlayerContext.Provider>
+  );
 };
 
 export function usePlayer(): PlayerContextValue {
   const ctx = useContext(PlayerContext);
   if (!ctx) throw new Error('usePlayer must be used inside PlayerProvider');
   return ctx;
+}
+
+export function usePlaybackProgress(): PlaybackProgressState {
+  return useContext(PlaybackProgressContext);
 }

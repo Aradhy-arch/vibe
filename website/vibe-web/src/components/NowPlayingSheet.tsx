@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ChevronDown,
   Heart,
@@ -18,9 +18,9 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { usePlayer } from '../context/PlayerContext';
-import { getTrackLyrics, TrackLyrics } from '../services/lyricsService';
+import { usePlaybackProgress, usePlayer } from '../context/PlayerContext';
 import { formatMs } from '../utils/format';
+import { LyricsContent } from './LyricsDrawer';
 import { SongArtwork } from './SongArtwork';
 import { TrackMenuModal } from './TrackMenuModal';
 
@@ -29,6 +29,33 @@ function formatSleepCountdown(totalSec: number): string {
   const secs = totalSec % 60;
   return `${mins}:${secs < 10 ? '0' : ''}${secs}`;
 }
+
+const NowPlayingScrubber: React.FC<{ onSeek: (ms: number) => void }> = ({ onSeek }) => {
+  const { positionMs, durationMs } = usePlaybackProgress();
+  const safeDur = Math.max(durationMs, 1000);
+  const progressPct = Math.min(100, Math.max(0, (positionMs / safeDur) * 100));
+
+  return (
+    <div className="np-scrubber">
+      <input
+        type="range"
+        className="vibe-range np-range"
+        min={0}
+        max={safeDur}
+        value={Math.min(positionMs, safeDur)}
+        onChange={(e) => onSeek(Number(e.target.value))}
+        style={{
+          background: `linear-gradient(to right, var(--np-progress) ${progressPct}%, var(--border) ${progressPct}%)`,
+        }}
+        aria-label="Seek track position"
+      />
+      <div className="np-timestamps">
+        <span>{formatMs(positionMs)}</span>
+        <span>{formatMs(durationMs)}</span>
+      </div>
+    </div>
+  );
+};
 
 export const NowPlayingSheet: React.FC = () => {
   const {
@@ -57,60 +84,11 @@ export const NowPlayingSheet: React.FC = () => {
     cancelSleepTimer,
   } = usePlayer();
 
-  const { currentTrack, isPlaying, isLoading, positionMs, durationMs, queue, queueIndex, loopMode } =
-    playback;
+  const { currentTrack, isPlaying, isLoading, queue, queueIndex, loopMode } = playback;
 
-  const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
-  const [loadingLyrics, setLoadingLyrics] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [isSleepOpen, setIsSleepOpen] = useState(false);
   const [customSleepMin, setCustomSleepMin] = useState('');
-  const activeLineRef = useRef<HTMLButtonElement | null>(null);
-
-  useEffect(() => {
-    if (!currentTrack) {
-      setLyrics(null);
-      return;
-    }
-    let cancelled = false;
-    setLoadingLyrics(true);
-    setLyrics(null);
-
-    getTrackLyrics(currentTrack.artist, currentTrack.title, currentTrack.durationSec)
-      .then((res) => {
-        if (!cancelled) setLyrics(res);
-      })
-      .finally(() => {
-        if (!cancelled) setLoadingLyrics(false);
-      });
-
-    return () => {
-      cancelled = true;
-    };
-  }, [currentTrack?.videoId, currentTrack?.artist, currentTrack?.title, currentTrack?.durationSec]);
-
-  const activeLyricIndex = useMemo(() => {
-    if (!lyrics?.synced || lyrics.synced.length === 0) return -1;
-    let idx = -1;
-    for (let i = 0; i < lyrics.synced.length; i++) {
-      if (lyrics.synced[i].timeMs <= positionMs + 220) {
-        idx = i;
-      } else {
-        break;
-      }
-    }
-    return idx;
-  }, [lyrics?.synced, positionMs]);
-
-  useEffect(() => {
-    if (isNowPlayingOpen && nowPlayingPanel === 'lyrics' && activeLineRef.current) {
-      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
-      activeLineRef.current.scrollIntoView({
-        behavior: reduced ? 'auto' : 'smooth',
-        block: 'center',
-      });
-    }
-  }, [isNowPlayingOpen, nowPlayingPanel, activeLyricIndex]);
 
   useEffect(() => {
     if (!isNowPlayingOpen) return;
@@ -126,8 +104,6 @@ export const NowPlayingSheet: React.FC = () => {
 
   if (!isNowPlayingOpen || !currentTrack) return null;
 
-  const safeDur = Math.max(durationMs, 1000);
-  const progressPct = Math.min(100, Math.max(0, (positionMs / safeDur) * 100));
   const liked = isLiked(currentTrack.videoId);
   const safeQueueIndex = Math.max(0, queueIndex || 0);
   const upNextTracks = queue.slice(safeQueueIndex + 1);
@@ -217,7 +193,7 @@ export const NowPlayingSheet: React.FC = () => {
                   </div>
                 </div>
               ) : (
-                <div className="np-queue-scroll">
+                <div className="np-queue-scroll custom-scrollbar">
                   {upNextTracks.map((t, idx) => {
                     const actualIdx = safeQueueIndex + 1 + idx;
                     return (
@@ -249,41 +225,12 @@ export const NowPlayingSheet: React.FC = () => {
             </div>
           ) : nowPlayingPanel === 'lyrics' ? (
             <div className="np-panel-box np-lyrics-panel">
-              {loadingLyrics ? (
-                <div className="np-panel-empty">
-                  <Loader2 size={28} className="spin np-accent-icon" />
-                  <div className="np-panel-empty-sub">Fetching synced lyrics...</div>
-                </div>
-              ) : lyrics?.synced && lyrics.synced.length > 0 ? (
-                <div className="np-lyrics-scroll">
-                  {lyrics.synced.map((line, idx) => {
-                    const isActive = idx === activeLyricIndex;
-                    return (
-                      <button
-                        key={`${line.timeMs}_${idx}`}
-                        ref={isActive ? activeLineRef : undefined}
-                        type="button"
-                        onClick={() => seekToMs(line.timeMs)}
-                        className={`np-lyric-line ${isActive ? 'active' : ''}`}
-                      >
-                        {line.text}
-                      </button>
-                    );
-                  })}
-                </div>
-              ) : lyrics?.plain ? (
-                <div className="np-lyrics-scroll">
-                  <pre className="plain-lyrics">{lyrics.plain}</pre>
-                </div>
-              ) : (
-                <div className="np-panel-empty">
-                  <Mic2 size={34} />
-                  <div className="np-panel-empty-title">No Lyrics Found</div>
-                  <div className="np-panel-empty-sub">
-                    Lyrics for "{currentTrack.title}" are not cataloged yet.
-                  </div>
-                </div>
-              )}
+              <LyricsContent
+                track={currentTrack}
+                isVisible={isNowPlayingOpen && nowPlayingPanel === 'lyrics'}
+                onSeek={seekToMs}
+                variant="sheet"
+              />
             </div>
           ) : (
             <div className="np-artwork-wrap">
@@ -314,24 +261,7 @@ export const NowPlayingSheet: React.FC = () => {
           </button>
         </div>
 
-        <div className="np-scrubber">
-          <input
-            type="range"
-            className="vibe-range np-range"
-            min={0}
-            max={safeDur}
-            value={Math.min(positionMs, safeDur)}
-            onChange={(e) => seekToMs(Number(e.target.value))}
-            style={{
-              background: `linear-gradient(to right, var(--np-progress) ${progressPct}%, var(--border) ${progressPct}%)`,
-            }}
-            aria-label="Seek track position"
-          />
-          <div className="np-timestamps">
-            <span>{formatMs(positionMs)}</span>
-            <span>{formatMs(durationMs)}</span>
-          </div>
-        </div>
+        <NowPlayingScrubber onSeek={seekToMs} />
 
         {/* Symmetrical 5-button Transport Controls: -Xs | Prev | Play/Pause | Next | +Xs */}
         <div className="np-controls">
@@ -389,7 +319,7 @@ export const NowPlayingSheet: React.FC = () => {
           </button>
         </div>
 
-        {/* Bottom Utility Pills: Sleep Timer | Loop | Queue (matches Android NowPlayingSheet) */}
+        {/* Bottom Utility Pills: Sleep Timer | Loop | Queue */}
         <div className="np-utility-row">
           <button
             type="button"

@@ -9,6 +9,15 @@ export interface TrackLyrics {
 }
 
 const lyricsCache = new Map<string, TrackLyrics | null>();
+const MAX_CACHE_ENTRIES = 60;
+
+function cacheLyrics(key: string, value: TrackLyrics | null): void {
+  if (lyricsCache.size >= MAX_CACHE_ENTRIES) {
+    const firstKey = lyricsCache.keys().next().value;
+    if (firstKey !== undefined) lyricsCache.delete(firstKey);
+  }
+  lyricsCache.set(key, value);
+}
 
 export function parseLrcLyrics(lrcText: string): LyricLine[] {
   if (!lrcText) return [];
@@ -50,13 +59,62 @@ function sanitizeForLyrics(text: string): string {
     .trim();
 }
 
-async function fetchWithTimeout(url: string, timeoutMs: number = 8000): Promise<Response> {
+interface LrcLibRecord {
+  trackName?: string;
+  artistName?: string;
+  duration?: number;
+  syncedLyrics?: string | null;
+  plainLyrics?: string | null;
+}
+
+function pickBestRecord(records: LrcLibRecord[], cleanArtist: string, cleanTitle: string, durationSec?: number): TrackLyrics | null {
+  if (!Array.isArray(records) || records.length === 0) return null;
+
+  const targetArtist = cleanArtist.toLowerCase();
+  const targetTitle = cleanTitle.toLowerCase();
+  let best: LrcLibRecord | null = null;
+  let bestScore = -1;
+
+  for (const r of records) {
+    if (!r.syncedLyrics && !r.plainLyrics) continue;
+    let score = 0;
+    if (r.syncedLyrics) score += 10;
+    if (r.plainLyrics) score += 2;
+
+    const rTitle = (r.trackName || '').toLowerCase();
+    const rArtist = (r.artistName || '').toLowerCase();
+    if (rTitle === targetTitle) score += 6;
+    else if (rTitle.includes(targetTitle) || targetTitle.includes(rTitle)) score += 3;
+
+    if (rArtist === targetArtist) score += 5;
+    else if (rArtist.includes(targetArtist) || targetArtist.includes(rArtist)) score += 2;
+
+    if (durationSec && durationSec > 0 && typeof r.duration === 'number') {
+      const diff = Math.abs(r.duration - durationSec);
+      if (diff <= 3) score += 5;
+      else if (diff <= 10) score += 2;
+    }
+
+    if (score > bestScore) {
+      bestScore = score;
+      best = r;
+    }
+  }
+
+  if (!best) return null;
+  const parsedSynced = best.syncedLyrics ? parseLrcLyrics(best.syncedLyrics) : null;
+  const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
+  const plain = best.plainLyrics || null;
+  return synced || plain ? { synced, plain } : null;
+}
+
+async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = window.setTimeout(() => controller.abort(), timeoutMs);
   try {
     return await fetch(url, { signal: controller.signal });
   } finally {
-    clearTimeout(timer);
+    window.clearTimeout(timer);
   }
 }
 
@@ -67,65 +125,35 @@ export async function getTrackLyrics(
 ): Promise<TrackLyrics | null> {
   const cleanArtist = sanitizeForLyrics(artist);
   const cleanTitle = sanitizeForLyrics(title);
-  const cacheKey = `${cleanArtist.toLowerCase()}:::${cleanTitle.toLowerCase()}`;
+  if (!cleanTitle) return null;
 
+  const cacheKey = `${cleanArtist.toLowerCase()}:::${cleanTitle.toLowerCase()}`;
   if (lyricsCache.has(cacheKey)) {
     return lyricsCache.get(cacheKey)!;
   }
 
+  // Use /api/search first: returns 200 [] on miss instead of noisy 404 console errors
   try {
-    let url = `https://lrclib.net/api/get?artist_name=${encodeURIComponent(cleanArtist)}&track_name=${encodeURIComponent(cleanTitle)}`;
-    if (durationSec && durationSec > 0) {
-      url += `&duration=${Math.round(durationSec)}`;
-    }
-    const res = await fetchWithTimeout(url, 8000);
-    if (res.status === 404) {
-      // Quietly treat missing track lyrics as not found before falling back to search
-    } else if (res.ok) {
-      const data = await res.json();
-      const parsedSynced = data.syncedLyrics ? parseLrcLyrics(data.syncedLyrics) : null;
-      const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
-      const plain = data.plainLyrics || null;
-      if (synced || plain) {
-        const result: TrackLyrics = { synced, plain };
-        lyricsCache.set(cacheKey, result);
-        return result;
-      }
-    }
-  } catch {
-    // Fall through to search
-  }
-
-  try {
-    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(`${cleanArtist} ${cleanTitle}`)}`;
+    const searchUrl = `https://lrclib.net/api/search?q=${encodeURIComponent(
+      `${cleanArtist} ${cleanTitle}`.trim()
+    )}`;
     const res = await fetchWithTimeout(searchUrl, 8000);
     if (res.status === 404) {
-      lyricsCache.set(cacheKey, null);
+      cacheLyrics(cacheKey, null);
       return null;
     }
     if (res.ok) {
-      const results = await res.json();
-      if (Array.isArray(results) && results.length > 0) {
-        const best =
-          results.find((r) => r.syncedLyrics && r.syncedLyrics.length > 0) ||
-          results.find((r) => r.plainLyrics && r.plainLyrics.length > 0) ||
-          results[0];
-        if (best) {
-          const parsedSynced = best.syncedLyrics ? parseLrcLyrics(best.syncedLyrics) : null;
-          const synced = parsedSynced && parsedSynced.length > 0 ? parsedSynced : null;
-          const plain = best.plainLyrics || null;
-          if (synced || plain) {
-            const result: TrackLyrics = { synced, plain };
-            lyricsCache.set(cacheKey, result);
-            return result;
-          }
-        }
+      const results = (await res.json()) as LrcLibRecord[];
+      const picked = pickBestRecord(results, cleanArtist, cleanTitle, durationSec);
+      if (picked) {
+        cacheLyrics(cacheKey, picked);
+        return picked;
       }
     }
   } catch {
-    // Ignore
+    // Quietly handle network/abort issues
   }
 
-  lyricsCache.set(cacheKey, null);
+  cacheLyrics(cacheKey, null);
   return null;
 }

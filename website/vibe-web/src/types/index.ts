@@ -72,11 +72,14 @@ export interface ToastData {
   onAction?: () => void;
 }
 
+export interface PlaybackProgressState {
+  positionMs: number;
+  durationMs: number;
+}
+
 export interface PlaybackState {
   isPlaying: boolean;
   isLoading: boolean;
-  positionMs: number;
-  durationMs: number;
   currentTrack: Track | null;
   queue: Track[];
   queueIndex: number;

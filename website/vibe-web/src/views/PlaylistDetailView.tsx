@@ -57,6 +57,11 @@ export const PlaylistDetailView: React.FC = () => {
   const playlistMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
+    setIsEditingTitle(false);
+    setIsPlaylistMenuOpen(false);
+  }, [selectedPlaylistId]);
+
+  useEffect(() => {
     if (!isPlaylistMenuOpen) return;
     const handleOutside = (event: MouseEvent | TouchEvent) => {
       if (

@@ -122,6 +122,9 @@ function handleHash() {
 }
 
 document.addEventListener('click', (e) => {
+    if (e.target.closest('#mobile-drawer a')) {
+        closeDrawer();
+    }
     const link = e.target.closest('a[data-route], a[data-section]');
     if (!link) return;
 

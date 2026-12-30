@@ -328,6 +328,20 @@ nav.scrolled {
     box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
 }
 
+.btn-web {
+    background: rgba(30, 30, 46, 0.72);
+    color: var(--text) !important;
+    border: 1.5px solid rgba(203, 166, 247, 0.28);
+    box-shadow: none;
+}
+
+.btn-web:hover {
+    background: rgba(49, 50, 68, 0.85);
+    border-color: var(--mauve);
+    color: var(--mauve) !important;
+    box-shadow: 0 8px 22px rgba(0, 0, 0, 0.26);
+}
+
 .nav-cta {
     padding: 9px 18px;
     font-size: 0.88rem;
@@ -428,7 +442,14 @@ nav.scrolled {
     display: flex;
     flex-wrap: wrap;
     gap: 14px;
-    margin-bottom: 26px;
+    margin-bottom: 12px;
+}
+
+.hero-text p.hero-web-note {
+    font-size: 0.84rem;
+    color: var(--text-muted);
+    margin-bottom: 24px;
+    line-height: 1.4;
 }
 
 .hero-meta {
@@ -875,6 +896,21 @@ footer a:hover {
     .card,
     .privacy-card {
         padding: 24px;
+    }
+}
+
+@media (max-width: 480px) {
+    .hero-actions {
+        flex-direction: column;
+        align-items: stretch;
+        max-width: 320px;
+        margin-left: auto;
+        margin-right: auto;
+        gap: 10px;
+    }
+
+    .hero-actions .btn {
+        width: 100%;
     }
 }
 

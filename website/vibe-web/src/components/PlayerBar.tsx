@@ -14,9 +14,55 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
-import { usePlayer } from '../context/PlayerContext';
+import { usePlaybackProgress, usePlayer } from '../context/PlayerContext';
 import { formatMs } from '../utils/format';
 import { SongArtwork } from './SongArtwork';
+
+const MiniPillProgress: React.FC = () => {
+  const { positionMs, durationMs } = usePlaybackProgress();
+  const maxMs = Math.max(durationMs, 1);
+  const progressPct = Math.min(100, Math.max(0, (positionMs / maxMs) * 100));
+
+  return (
+    <div className="mini-pill-progress-track" aria-hidden="true">
+      <div
+        className="mini-pill-progress-fill"
+        style={{ transform: `scaleX(${Math.max(progressPct / 100, 0.01)})` }}
+      />
+    </div>
+  );
+};
+
+const DesktopSeekRow: React.FC<{ disabled: boolean; onSeek: (ms: number) => void }> = ({
+  disabled,
+  onSeek,
+}) => {
+  const { positionMs, durationMs } = usePlaybackProgress();
+  const maxMs = Math.max(durationMs, 1);
+  const progressPct = Math.min(100, Math.max(0, (positionMs / maxMs) * 100));
+
+  return (
+    <div className="seek-row">
+      <span className="time-label">{formatMs(positionMs)}</span>
+      <div className="range-wrap">
+        <input
+          type="range"
+          className="vibe-range"
+          min={0}
+          max={maxMs}
+          value={Math.min(positionMs, maxMs)}
+          disabled={disabled}
+          onChange={(e) => onSeek(Number(e.target.value))}
+          style={{
+            background: `linear-gradient(to right, var(--np-progress) ${progressPct}%, var(--border) ${progressPct}%)`,
+          }}
+          aria-label="Seek track position"
+        />
+      </div>
+      <span className="time-label">{formatMs(durationMs)}</span>
+    </div>
+  );
+};
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -38,15 +84,12 @@ export const PlayerBar: React.FC = () => {
     setNowPlayingPanel,
   } = usePlayer();
 
-  const { currentTrack, isPlaying, isLoading, positionMs, durationMs, volume, loopMode } =
-    playback;
-  const maxMs = Math.max(durationMs, 1);
-  const progressPct = Math.min(100, Math.max(0, (positionMs / maxMs) * 100));
+  const { currentTrack, isPlaying, isLoading, volume, loopMode } = playback;
   const liked = currentTrack ? isLiked(currentTrack.videoId) : false;
 
   return (
     <>
-      {/* Mobile: Authentic Android Floating MiniPlayerPill */}
+      {/* Mobile: Floating MiniPlayerPill */}
       {currentTrack && (
         <div className="mini-player-pill" role="region" aria-label="Mini Player">
           <button
@@ -95,12 +138,7 @@ export const PlayerBar: React.FC = () => {
             </button>
           </div>
 
-          <div className="mini-pill-progress-track" aria-hidden="true">
-            <div
-              className="mini-pill-progress-fill"
-              style={{ width: `${Math.max(progressPct, 1)}%` }}
-            />
-          </div>
+          <MiniPillProgress />
         </div>
       )}
 
@@ -189,25 +227,7 @@ export const PlayerBar: React.FC = () => {
             </button>
           </div>
 
-          <div className="seek-row">
-            <span className="time-label">{formatMs(positionMs)}</span>
-            <div className="range-wrap">
-              <input
-                type="range"
-                className="vibe-range"
-                min={0}
-                max={maxMs}
-                value={Math.min(positionMs, maxMs)}
-                disabled={!currentTrack}
-                onChange={(e) => seekToMs(Number(e.target.value))}
-                style={{
-                  background: `linear-gradient(to right, var(--np-progress) ${progressPct}%, var(--border) ${progressPct}%)`,
-                }}
-                aria-label="Seek track position"
-              />
-            </div>
-            <span className="time-label">{formatMs(durationMs)}</span>
-          </div>
+          <DesktopSeekRow disabled={!currentTrack} onSeek={seekToMs} />
         </div>
 
         <div className="player-right">

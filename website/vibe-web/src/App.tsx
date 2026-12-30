@@ -10,7 +10,7 @@ import { PlayerBar } from './components/PlayerBar';
 import { QueueDrawer } from './components/QueueDrawer';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
-import { PlayerProvider, usePlayer } from './context/PlayerContext';
+import { NavRestorePayload, PlayerProvider, usePlayer } from './context/PlayerContext';
 import { ActiveTab } from './types';
 import { HomeView } from './views/HomeView';
 import { LibraryView } from './views/LibraryView';
@@ -39,39 +39,29 @@ const AppToast: React.FC = () => {
   );
 };
 
-interface VibeHistoryState {
+interface VibeHistoryState extends NavRestorePayload {
   __vibeNav: true;
-  tab: ActiveTab;
-  playlistId: string | null;
-  nowPlaying: boolean;
-  settings: boolean;
-  lyrics: boolean;
-  queue: boolean;
 }
 
-function serializeNavState(s: VibeHistoryState): string {
-  return `${s.tab}|${s.playlistId || ''}|${Number(s.nowPlaying)}|${Number(s.settings)}|${Number(s.lyrics)}|${Number(s.queue)}`;
+function serializeNavState(s: NavRestorePayload): string {
+  const tab = s.playlistId ? 'library' : s.tab;
+  return `${tab}|${s.playlistId || ''}|${Number(s.nowPlaying)}|${Number(s.settings)}|${Number(s.lyrics)}|${Number(s.queue)}`;
 }
 
 const AppShell: React.FC = () => {
   const {
     hasCompletedOnboarding,
     activeTab,
-    setActiveTab,
     selectedPlaylistId,
-    openPlaylist,
+    restoreNavState,
     isNowPlayingOpen,
-    setNowPlayingOpen,
     isSettingsOpen,
-    setSettingsOpen,
     isLyricsOpen,
-    setLyricsOpen,
     isQueueOpen,
-    setQueueOpen,
     playback,
   } = usePlayer();
 
-  const popTargetKeyRef = useRef<string | null>(null);
+  const isRestoringPopRef = useRef(false);
   const lastHistoryKeyRef = useRef<string>('');
   const wasOnboardedRef = useRef(hasCompletedOnboarding);
   const initializedHistoryRef = useRef(false);
@@ -85,22 +75,8 @@ const AppShell: React.FC = () => {
     queue: isQueueOpen,
   });
 
-  const navActionsRef = useRef({
-    openPlaylist,
-    setActiveTab,
-    setNowPlayingOpen,
-    setSettingsOpen,
-    setLyricsOpen,
-    setQueueOpen,
-  });
-  navActionsRef.current = {
-    openPlaylist,
-    setActiveTab,
-    setNowPlayingOpen,
-    setSettingsOpen,
-    setLyricsOpen,
-    setQueueOpen,
-  };
+  const restoreNavRef = useRef(restoreNavState);
+  restoreNavRef.current = restoreNavState;
 
   useEffect(() => {
     const cleanUrl = window.location.pathname + window.location.search;
@@ -108,9 +84,10 @@ const AppShell: React.FC = () => {
       window.location.hash.includes('access_token=') ||
       window.location.hash.includes('refresh_token=');
 
+    const normalizedTab: ActiveTab = selectedPlaylistId ? 'library' : activeTab;
     const currentState: VibeHistoryState = {
       __vibeNav: true,
-      tab: activeTab,
+      tab: normalizedTab,
       playlistId: selectedPlaylistId,
       nowPlaying: isNowPlayingOpen,
       settings: isSettingsOpen,
@@ -126,7 +103,6 @@ const AppShell: React.FC = () => {
       return;
     }
 
-    // Just finished onboarding/sign-in restore, or initial onboarded boot: replace entry (never leave onboarding/OAuth in back stack)
     if (!wasOnboardedRef.current || !initializedHistoryRef.current) {
       wasOnboardedRef.current = true;
       initializedHistoryRef.current = true;
@@ -138,10 +114,8 @@ const AppShell: React.FC = () => {
       return;
     }
 
-    if (popTargetKeyRef.current !== null) {
-      if (popTargetKeyRef.current === currentKey) {
-        popTargetKeyRef.current = null;
-      }
+    if (isRestoringPopRef.current) {
+      isRestoringPopRef.current = false;
       prevNavRef.current = currentState;
       lastHistoryKeyRef.current = currentKey;
       return;
@@ -169,9 +143,20 @@ const AppShell: React.FC = () => {
     prevNavRef.current = currentState;
     lastHistoryKeyRef.current = currentKey;
 
-    if (viewChanged || overlayOpened) {
+    const existingState = window.history.state as Partial<VibeHistoryState> | null;
+    const existingKey =
+      existingState && existingState.__vibeNav ? serializeNavState({
+        tab: existingState.tab || 'home',
+        playlistId: existingState.playlistId ?? null,
+        nowPlaying: Boolean(existingState.nowPlaying),
+        settings: Boolean(existingState.settings),
+        lyrics: Boolean(existingState.lyrics),
+        queue: Boolean(existingState.queue),
+      }) : '';
+
+    if ((viewChanged || overlayOpened) && existingKey !== currentKey) {
       window.history.pushState(currentState, '', cleanUrl);
-    } else if (overlayClosed) {
+    } else if (overlayClosed && existingKey !== currentKey) {
       window.history.replaceState(currentState, '', cleanUrl);
     }
   }, [
@@ -192,7 +177,7 @@ const AppShell: React.FC = () => {
         state && state.__vibeNav
           ? {
               __vibeNav: true,
-              tab: state.tab || 'home',
+              tab: state.playlistId ? 'library' : state.tab || 'home',
               playlistId: state.playlistId ?? null,
               nowPlaying: Boolean(state.nowPlaying),
               settings: Boolean(state.settings),
@@ -212,18 +197,10 @@ const AppShell: React.FC = () => {
       const targetKey = serializeNavState(nextState);
       if (targetKey === lastHistoryKeyRef.current) return;
 
-      popTargetKeyRef.current = targetKey;
-      const actions = navActionsRef.current;
-      if (nextState.playlistId) {
-        actions.openPlaylist(nextState.playlistId);
-      } else {
-        actions.openPlaylist(null);
-        actions.setActiveTab(nextState.tab);
-      }
-      actions.setNowPlayingOpen(nextState.nowPlaying);
-      actions.setSettingsOpen(nextState.settings);
-      actions.setLyricsOpen(nextState.lyrics);
-      actions.setQueueOpen(nextState.queue);
+      isRestoringPopRef.current = true;
+      prevNavRef.current = nextState;
+      lastHistoryKeyRef.current = targetKey;
+      restoreNavRef.current(nextState);
     };
 
     window.addEventListener('popstate', handlePopState);

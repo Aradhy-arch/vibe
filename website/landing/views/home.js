@@ -11,8 +11,9 @@ export function renderHome() {
 
                 <div class="hero-actions hero-animate d4">
                     <a href="https://github.com/Aradhy-arch/vibe/releases/latest/download/vibe.apk" rel="noopener" class="btn">Download APK</a>
-                    <a href="https://github.com/Aradhy-arch/vibe" target="_blank" rel="noopener" class="btn btn-outline">View Source</a>
+                    <a href="https://web-vibe.pages.dev" target="_blank" rel="noopener noreferrer" class="btn btn-web">Try Vibe Web</a>
                 </div>
+                <p class="hero-web-note hero-animate d4">On iOS or PC? Use Vibe Web right in your browser.</p>
 
                 <div class="hero-meta hero-animate d5">
                     <span>• Zero Ads &amp; Zero Telemetry</span>

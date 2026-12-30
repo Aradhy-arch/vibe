@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -48,6 +48,18 @@ export const SettingsModal: React.FC = () => {
   } = usePlayer();
 
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
+
+  useEffect(() => {
+    if (!isSettingsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (confirmDialog) setConfirmDialog(null);
+        else setSettingsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isSettingsOpen, confirmDialog, setSettingsOpen]);
 
   if (!isSettingsOpen) return null;
 
