@@ -184,7 +184,7 @@ export const HomeView: React.FC = () => {
               {newYearTheme && (
                 <>
                   <span className="ny-year-pill">2027</span>
-                  <Sparkles size={11} className="accent-icon" />
+                  <Sparkles size={11} className="gold-icon" />
                 </>
               )}
             </div>

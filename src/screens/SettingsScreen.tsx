@@ -353,7 +353,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 New Year 2027 Theme
               </Text>
               <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-                Catppuccin Mocha Mauve with lavender & rosewater rising bokeh sparkles.
+                Catppuccin Mocha Mauve with firework bursts, star twinkles & gold confetti.
               </Text>
             </View>
             <Switch

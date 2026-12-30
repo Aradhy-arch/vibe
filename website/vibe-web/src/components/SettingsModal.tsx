@@ -99,7 +99,7 @@ export const SettingsModal: React.FC = () => {
               <div className="setting-text-group">
                 <div className="setting-label">New Year 2027 Theme</div>
                 <div className="setting-desc">
-                  Catppuccin Mocha Mauve with lavender &amp; rosewater rising bokeh sparkles.
+                  Catppuccin Mocha Mauve with firework bursts, star twinkles &amp; gold confetti.
                 </div>
               </div>
               <button

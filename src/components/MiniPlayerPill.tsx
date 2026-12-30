@@ -107,7 +107,7 @@ export const MiniPlayerPill: React.FC = () => {
           styles.bar,
           {
             backgroundColor: colors.surface,
-            borderColor: isNewYear ? colors.borderAccent : colors.border,
+            borderColor: isNewYear ? 'rgba(249, 226, 175, 0.36)' : colors.border,
           },
         ]}
       >
@@ -133,7 +133,7 @@ export const MiniPlayerPill: React.FC = () => {
               </Text>
               <View style={styles.subRow}>
                 {isNewYear && (
-                  <Sparkles size={10} color={colors.mauve} strokeWidth={2.2} />
+                  <Sparkles size={10} color={colors.yellow} strokeWidth={2.2} />
                 )}
                 {downloaded && (
                   <View style={styles.offlineDotWrap}>

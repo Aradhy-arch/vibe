@@ -283,10 +283,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       <LinearGradient
         colors={
           isNewYear
-            ? ['rgba(203, 166, 247, 0.24)', 'rgba(180, 190, 254, 0.10)', colors.canvas]
+            ? ['rgba(203, 166, 247, 0.26)', 'rgba(249, 226, 175, 0.09)', colors.canvas]
             : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
         }
-        locations={[0, 0.55, 1]}
+        locations={[0, 0.5, 1]}
         style={styles.heroGradient}
       >
         <View style={styles.headerRow}>
@@ -295,8 +295,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={[
                 styles.brandBadge,
                 {
-                  backgroundColor: 'rgba(203, 166, 247, 0.15)',
-                  borderColor: colors.borderAccent,
+                  backgroundColor: isNewYear
+                    ? 'rgba(203, 166, 247, 0.18)'
+                    : 'rgba(203, 166, 247, 0.14)',
+                  borderColor: isNewYear ? 'rgba(249, 226, 175, 0.38)' : colors.borderAccent,
                 },
               ]}
             >
@@ -309,7 +311,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <View style={styles.yearBadge}>
                     <Text style={styles.yearBadgeText}>2027</Text>
                   </View>
-                  <Sparkles size={11} color={colors.mauve} />
+                  <Sparkles size={11} color={colors.yellow} />
                 </>
               )}
             </View>
@@ -363,7 +365,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 style={[
                   styles.filterChip,
                   { backgroundColor: colors.surface, borderColor: colors.border },
-                  active && { backgroundColor: colors.mauveGlow, borderColor: colors.mauve },
+                  active && {
+                    backgroundColor: colors.mauveGlow,
+                    borderColor: isNewYear ? 'rgba(249, 226, 175, 0.42)' : colors.mauve,
+                  },
                 ]}
                 activeOpacity={0.8}
               >
@@ -867,15 +872,15 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
   },
   yearBadge: {
-    backgroundColor: 'rgba(203, 166, 247, 0.18)',
-    borderColor: 'rgba(245, 224, 220, 0.28)',
+    backgroundColor: 'rgba(249, 226, 175, 0.18)',
+    borderColor: 'rgba(249, 226, 175, 0.48)',
     borderWidth: 1,
     borderRadius: 999,
-    paddingHorizontal: 5,
+    paddingHorizontal: 6,
     paddingVertical: 1,
   },
   yearBadgeText: {
-    color: '#F5E0DC',
+    color: '#F9E2AF',
     fontSize: 9.5,
     fontWeight: '800',
     letterSpacing: 0.4,

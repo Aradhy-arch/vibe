@@ -34,12 +34,9 @@ export const Sidebar: React.FC = () => {
       <div className="sidebar-brand">
         <div className="brand-left" onClick={() => setActiveTab('home')} role="button" tabIndex={0}>
           <VibeLogo size={30} />
-          <div>
-            <div className="brand-title-row">
-              <span className="brand-title">vibe</span>
-              {newYearTheme && <span className="ny-year-pill">2027</span>}
-            </div>
-            <div className="brand-sub">{newYearTheme ? 'midnight 2027' : 'pure music'}</div>
+          <div className="brand-title-row">
+            <span className="brand-title">vibe</span>
+            {newYearTheme && <span className="ny-year-pill">2027</span>}
           </div>
         </div>
 

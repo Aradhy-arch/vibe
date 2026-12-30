@@ -380,7 +380,7 @@ export const NowPlayingSheet: React.FC = () => {
       <LinearGradient
         colors={
           isNewYear
-            ? ['#31234F', '#1D1A30', colors.canvas]
+            ? ['#352354', '#221C34', colors.canvas]
             : ['#2E224A', '#1B192B', colors.canvas]
         }
         locations={[0, 0.48, 1]}
@@ -415,11 +415,11 @@ export const NowPlayingSheet: React.FC = () => {
             <View style={styles.headerCenterAbs} pointerEvents="box-none">
               <View style={styles.headerGrabber} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                {isNewYear && <Sparkles size={10} color={colors.mauve} />}
+                {isNewYear && <Sparkles size={10} color={colors.yellow} />}
                 <Text style={[styles.headerOverline, { color: colors.textSecondary }]}>
-                  {isNewYear ? 'MIDNIGHT 2027' : 'PLAYING NOW'}
+                  {isNewYear ? '2027 • PLAYING NOW' : 'PLAYING NOW'}
                 </Text>
-                {isNewYear && <Sparkles size={10} color={colors.mauve} />}
+                {isNewYear && <Sparkles size={10} color={colors.yellow} />}
               </View>
               <Text style={[styles.headerSource, { color: colors.mauve }]}>
                 {isTrackLoading
@@ -762,7 +762,7 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.playPauseButton,
-                { backgroundColor: isNewYear ? '#F5E0DC' : '#CDD6F4' },
+                { backgroundColor: isNewYear ? '#F9E2AF' : '#CDD6F4' },
               ]}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >

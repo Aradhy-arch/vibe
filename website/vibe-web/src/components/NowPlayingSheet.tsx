@@ -133,9 +133,9 @@ export const NowPlayingSheet: React.FC = () => {
           <div className="np-header-center">
             <div className="np-grabber" />
             <div className="np-overline-row">
-              {newYearTheme && <Sparkles size={10} className="accent-icon" />}
-              <span className="np-overline">{newYearTheme ? 'MIDNIGHT 2027' : 'PLAYING NOW'}</span>
-              {newYearTheme && <Sparkles size={10} className="accent-icon" />}
+              {newYearTheme && <Sparkles size={10} className="gold-icon" />}
+              <span className="np-overline">{newYearTheme ? '2027 • PLAYING NOW' : 'PLAYING NOW'}</span>
+              {newYearTheme && <Sparkles size={10} className="gold-icon" />}
             </div>
             <div className="np-source">{isLoading ? 'Loading audio...' : 'Studio Audio'}</div>
           </div>

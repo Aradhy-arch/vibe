@@ -48,9 +48,9 @@ export const NewYear2027Colors: ThemeColors = {
   // Hairline Borders
   border: '#313244',
   borderSubtle: 'rgba(49, 50, 68, 0.65)',
-  borderAccent: 'rgba(203, 166, 247, 0.30)',
+  borderAccent: 'rgba(249, 226, 175, 0.36)',
 
-  // Mauve, Lavender & Rosewater Accents
+  // Mauve, Champagne Gold & Rosewater Accents
   mauve: '#CBA6F7',
   mauveGlow: 'rgba(203, 166, 247, 0.24)',
   lavender: '#B4BEFE',
@@ -59,7 +59,7 @@ export const NewYear2027Colors: ThemeColors = {
   sapphire: '#B4BEFE',
   teal: '#94E2D5',
   green: '#A6E3A1',
-  yellow: '#F5E0DC',
+  yellow: '#F9E2AF',
   red: '#F38BA8',
 
   // Typography

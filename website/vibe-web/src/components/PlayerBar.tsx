@@ -104,7 +104,7 @@ export const PlayerBar: React.FC = () => {
             <div className="mini-pill-meta min-w-0">
               <div className="mini-pill-title truncate">{currentTrack.title}</div>
               <div className="mini-pill-sub">
-                {newYearTheme && <Sparkles size={10} className="accent-icon" />}
+                {newYearTheme && <Sparkles size={10} className="gold-icon" />}
                 <span className="truncate">
                   {isLoading ? 'Loading audio...' : currentTrack.artist}
                 </span>
