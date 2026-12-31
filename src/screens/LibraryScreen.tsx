@@ -192,7 +192,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   };
 
   return (
-    <View style={[styles.container, { backgroundColor: colors.canvas }]}>
+    <View style={styles.container}>
       {/* Top Gradient Header */}
       <LinearGradient
         colors={
@@ -200,10 +200,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             ? ['rgba(180, 190, 254, 0.18)', colors.canvas]
             : ['rgba(137, 180, 250, 0.16)', colors.canvas]
         }
-        style={[
-          styles.topGradient,
-          { paddingHorizontal: s(18), paddingTop: vs(12), paddingBottom: vs(10) },
-        ]}
+        style={styles.topGradient}
       >
         <View style={styles.headerRow}>
           <Text
@@ -212,7 +209,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           >
             Your Library
           </Text>
-          <View style={[styles.headerActions, { gap: s(7) }]}>
+          <View style={styles.headerActions}>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -282,8 +279,8 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </View>
         </View>
 
-        {/* Segmented Tabs: Playlists | Liked | Downloaded */}
-        <View style={[styles.tabBar, { marginTop: vs(12), gap: tabGap }]}>
+        {/* Segmented Tabs: Playlists | Downloaded (Liked removed) */}
+        <View style={styles.tabBar}>
           <View
             style={[
               styles.tabButton,
@@ -307,35 +304,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               Playlists ({playlists.length})
             </Text>
           </View>
-
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              onOpenPlaylist(likedSongsPlaylist);
-            }}
-            style={[
-              styles.tabButton,
-              {
-                paddingVertical: vs(6.5),
-                paddingHorizontal: tabHorizontalPad,
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.borderSubtle,
-              },
-            ]}
-            activeOpacity={0.8}
-          >
-            <Text
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.72}
-              style={[
-                styles.tabButtonText,
-                { color: colors.textSecondary, fontSize: tabFontSize },
-              ]}
-            >
-              Liked ({likedTracks.length})
-            </Text>
-          </TouchableOpacity>
 
           <TouchableOpacity
             onPress={() => {
@@ -377,7 +345,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         initialNumToRender={8}
         maxToRenderPerBatch={8}
         windowSize={7}
-        columnWrapperStyle={styles.columnWrapper}
         contentContainerStyle={[
           styles.listContent,
           { paddingHorizontal: s(18), paddingBottom: vs(190), paddingTop: vs(8) },
@@ -459,92 +426,21 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                     <X size={20} color={Colors.textMuted} />
                   </TouchableOpacity>
                 </View>
-
-                <Text style={styles.importLabel}>From Public Link</Text>
-                <TextInput
-                  style={styles.nameInput}
-                  placeholder="Paste public playlist link..."
-                  placeholderTextColor={Colors.textMuted}
-                  value={importLink}
-                  onChangeText={setImportLink}
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  editable={!isImportingLink}
-                />
-
-                <TouchableOpacity
-                  onPress={handleImportFromLink}
-                  style={[
-                    styles.importPrimaryBtn,
-                    (!importLink.trim() || isImportingLink) && styles.buttonDisabled,
-                  ]}
-                  disabled={!importLink.trim() || isImportingLink}
-                  activeOpacity={0.85}
-                >
-                  {isImportingLink ? (
-                    <ActivityIndicator size="small" color={Colors.canvas} />
-                  ) : (
-                    <>
-                      <Link2 size={16} color={Colors.canvas} />
-                      <Text style={styles.confirmText}>Import from Link</Text>
-                    </>
-                  )}
-                </TouchableOpacity>
-
-                <View style={styles.importDividerRow}>
-                  <View style={styles.importDividerLine} />
-                  <Text style={styles.importDividerText}>OR</Text>
-                  <View style={styles.importDividerLine} />
-                </View>
-
-                <TouchableOpacity
-                  onPress={handleImportVibeToLibrary}
-                  style={styles.importFileBtn}
-                  disabled={isImportingLink}
-                  activeOpacity={0.8}
-                >
-                  <FileDown size={17} color={Colors.mauve} />
-                  <Text style={styles.importFileBtnText}>Choose .vibe File</Text>
-                </TouchableOpacity>
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
-
-      {/* Create Playlist Modal */}
-      <Modal
-        visible={isCreateModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsCreateModalOpen(false)}
-      >
-        <TouchableWithoutFeedback onPress={() => setIsCreateModalOpen(false)}>
-          <View style={styles.backdrop}>
-            <TouchableWithoutFeedback>
-              <View style={[styles.modalBox, { padding: s(20), borderRadius: s(20) }]}>
-                <Text style={[styles.modalTitle, { fontSize: fs(18) }]}>New Playlist</Text>
-                <TextInput
-                  style={styles.nameInput}
-                  placeholder="Give your playlist a name..."
-                  placeholderTextColor={Colors.textMuted}
-                  value={newPlaylistName}
-                  onChangeText={setNewPlaylistName}
-                  autoFocus
-                />
-                <View style={styles.modalActions}>
+                <View style={styles.modalBody}>
+                  <Text style={[styles.modalSubTitle, { fontSize: fs(14), marginBottom: 12 }]}>
+                    Import from
+                  </Text>
                   <TouchableOpacity
-                    onPress={() => setIsCreateModalOpen(false)}
-                    style={styles.cancelBtn}
+                    onPress={() => setIsImportModalOpen(false)}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                   >
-                    <Text style={styles.cancelText}>Cancel</Text>
+                    <Text style={[styles.modalBodyText, { color: Colors.muted }]}>Vibe link</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    onPress={handleCreate}
-                    style={[styles.confirmBtn, !newPlaylistName.trim() && styles.buttonDisabled]}
-                    disabled={!newPlaylistName.trim()}
+                    onPress={() => setIsImportModalOpen(false)}
+                    hitSlop={{ top: 4, bottom: 4, left: 4, right: 4 }}
                   >
-                    <Text style={styles.confirmText}>Create</Text>
+                    <Text style={[styles.modalBodyText, { color: Colors.muted }]}>.vibe file</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -559,258 +455,129 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: Colors.canvas,
   },
   topGradient: {
-    paddingHorizontal: 18,
-    paddingTop: 12,
-    paddingBottom: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: Colors.borderSubtle,
   },
   headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    gap: 8,
   },
   headerTitle: {
-    ...Typography.heroTitle,
-    flexShrink: 1,
+    fontFamily: Typography.fonts.bold,
   },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 4,
   },
   pillBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 999,
+    height: 30,
+    paddingHorizontal: 12,
+    borderRadius: 15,
+    elevation: 1,
   },
   pillBtnText: {
-    color: Colors.mauve,
-    fontWeight: '700',
+    fontFamily: Typography.fonts.semibold,
+    fontSize: 12,
   },
   iconCircle: {
-    backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
   tabBar: {
-    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    flexWrap: 'nowrap',
-    overflow: 'hidden',
   },
   tabButton: {
-    flexGrow: 1,
-    flexShrink: 1,
-    minWidth: 0,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderRadius: 999,
-    backgroundColor: Colors.surfaceElevated,
-    borderColor: Colors.borderSubtle,
-    borderWidth: 1,
-    overflow: 'hidden',
+    flex: 1,
   },
   tabButtonText: {
-    fontWeight: '600',
-    color: Colors.textSecondary,
+    fontFamily: Typography.fonts.medium,
     textAlign: 'center',
-    flexShrink: 1,
-  },
-  listContent: {
-    paddingHorizontal: 18,
-    paddingBottom: 190,
-    paddingTop: 8,
-  },
-  columnWrapper: {
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  card: {
-    width: '48.2%',
-    backgroundColor: Colors.surface,
-    borderColor: Colors.borderSubtle,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  coverWrapper: {
-    width: '100%',
-    aspectRatio: 1,
-    overflow: 'hidden',
-    backgroundColor: Colors.surfaceElevated,
   },
   mosaicPlaceholder: {
-    flex: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
+    aspectRatio: 1,
+    borderRadius: 12,
+    backgroundColor: Colors.surface,
   },
   singleCover: {
     width: '100%',
     height: '100%',
+    borderRadius: 12,
   },
   mosaicGrid: {
-    flex: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
+    justifyContent: 'center',
   },
   mosaicQuarter: {
-    width: '50%',
-    height: '50%',
+    width: '48%',
+    aspectRatio: 1,
+    borderRadius: 12,
+    margin: 2,
   },
-  playlistName: {
-    ...Typography.titleMedium,
-    flexShrink: 1,
-  },
-  playlistMeta: {
-    ...Typography.caption,
-    marginTop: 3,
+  listContent: {
+    flexGrow: 1,
   },
   emptyContainer: {
-    alignItems: 'center',
+    flex: 1,
     justifyContent: 'center',
-    paddingTop: 64,
-    paddingHorizontal: 32,
+    alignItems: 'center',
+    padding: 40,
   },
   emptyTitle: {
-    ...Typography.titleMedium,
-    marginTop: 16,
+    fontFamily: Typography.fonts.bold,
+    fontSize: 18,
+    marginBottom: 10,
   },
   emptySubtitle: {
-    ...Typography.body,
-    color: Colors.textSecondary,
+    fontFamily: Typography.fonts.regular,
+    fontSize: 13.5,
     textAlign: 'center',
-    marginTop: 8,
-    lineHeight: 20,
+    marginTop: 10,
   },
   emptyActionBtn: {
     marginTop: 20,
+    paddingVertical: 12,
+    paddingHorizontal: 24,
+    borderRadius: 20,
     backgroundColor: Colors.mauve,
-    paddingVertical: 11,
-    paddingHorizontal: 22,
-    borderRadius: 22,
   },
   emptyActionText: {
+    fontFamily: Typography.fonts.medium,
+    fontSize: 14,
     color: Colors.canvas,
-    fontWeight: '700',
-  },
-  backdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
   },
   modalBox: {
-    width: '100%',
-    maxWidth: 400,
+    flex: 1,
     backgroundColor: Colors.surface,
-    borderColor: Colors.border,
-    borderWidth: 1,
-  },
-  modalTitle: {
-    ...Typography.titleMedium,
-    marginBottom: 16,
-  },
-  nameInput: {
-    backgroundColor: Colors.surfaceElevated,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    color: Colors.textPrimary,
-    fontSize: 15,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 12,
-    marginTop: 20,
-  },
-  cancelBtn: {
-    paddingVertical: 8,
-    paddingHorizontal: 14,
-  },
-  cancelText: {
-    color: Colors.textMuted,
-    fontSize: 14,
-  },
-  confirmBtn: {
-    backgroundColor: Colors.mauve,
-    paddingVertical: 8,
-    paddingHorizontal: 16,
-    borderRadius: 10,
-  },
-  confirmText: {
-    color: Colors.canvas,
-    fontWeight: '700',
-    fontSize: 14,
-  },
-  buttonDisabled: {
-    opacity: 0.5,
+    borderRadius: 20,
+    padding: 20,
   },
   modalHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    marginBottom: 20,
+  },
+  modalTitle: {
+    fontFamily: Typography.fonts.bold,
+    fontSize: 18,
+  },
+  modalBody: {
+    flex: 1,
+  },
+  modalSubTitle: {
+    fontFamily: Typography.fonts.medium,
+    fontSize: 14,
     marginBottom: 12,
   },
-  importLabel: {
-    ...Typography.caption,
-    color: Colors.textSecondary,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  importPrimaryBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Colors.mauve,
-    paddingVertical: 11,
-    borderRadius: 12,
-    marginTop: 12,
-  },
-  importDividerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginVertical: 14,
-  },
-  importDividerLine: {
-    flex: 1,
-    height: 1,
-    backgroundColor: Colors.borderSubtle,
-  },
-  importDividerText: {
-    ...Typography.caption,
-    fontSize: 11,
+  modalBodyText: {
+    fontFamily: Typography.fonts.regular,
+    fontSize: 12,
     color: Colors.textMuted,
-    fontWeight: '700',
-  },
-  importFileBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-    backgroundColor: Colors.surfaceElevated,
-    borderColor: Colors.border,
-    borderWidth: 1,
-    paddingVertical: 11,
-    borderRadius: 12,
-  },
-  importFileBtnText: {
-    color: Colors.mauve,
-    fontSize: 14,
-    fontWeight: '600',
   },
 });

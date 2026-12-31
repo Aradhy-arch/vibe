@@ -78,26 +78,26 @@ export async function getDismissedApkVersion(): Promise<string | null> {
 export async function dismissApkVersion(version: string): Promise<void> {
   try {
     const db = await getDatabase();
-    await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
-      DISMISSED_APK_KEY,
-      version,
-    ]);
+    await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [DISMISSED_APK_KEY, version]);
   } catch {}
 }
 
 export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
   try {
-    const currentVersion = Constants.expoConfig?.version || '1.0.0';
+    const rawCurrentVersion = Constants.expoConfig?.version || '1.0.0';
+    const currentVersion = rawCurrentVersion.replace(/^v/i, '');
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
 
     let res: Response;
     try {
-      res = await fetch(GITHUB_LATEST_RELEASE_URL, {
+      res = await fetch(`${GITHUB_LATEST_RELEASE_URL}?t=${Date.now()}`, {
         signal: controller.signal,
         headers: {
           Accept: 'application/vnd.github+json',
           'User-Agent': 'VibeMusic/1.0',
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          Pragma: 'no-cache',
         },
       });
     } finally {
@@ -122,7 +122,7 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
       return null;
     }
 
-    const latestVersion = (data.tag_name || '').trim();
+    const latestVersion = (data.tag_name || '').trim().replace(/^v/i, '');
     if (!latestVersion || !isNewerVersion(latestVersion, currentVersion)) {
       return null;
     }
@@ -149,8 +149,8 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
     const changelogBullets = extractBullets(data.body || '');
 
     return {
-      currentVersion: currentVersion.replace(/^v/i, ''),
-      latestVersion: latestVersion.replace(/^v/i, ''),
+      currentVersion,
+      latestVersion,
       changelogBullets,
       apkUrl,
       releaseUrl,
