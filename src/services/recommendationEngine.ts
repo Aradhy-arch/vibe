@@ -28,6 +28,17 @@ const sessionServedTrackIds = new Set<string>();
 const sessionArtistSkipCounts = new Map<string, { count: number; untilMs: number }>();
 const sessionGenreSkipCounts = new Map<string, { count: number; untilMs: number }>();
 
+export type CulturalSphere =
+  | 'hindi_retro'
+  | 'hindi_modern'
+  | 'punjabi'
+  | 'south_indian'
+  | 'kpop'
+  | 'jpop'
+  | 'latin'
+  | 'western'
+  | 'unknown';
+
 const DEFAULT_GENRE_VALENCE: Record<string, number> = {
   Shoegaze: 0.25,
   'Post-Punk': 0.22,
@@ -51,6 +62,11 @@ const DEFAULT_GENRE_VALENCE: Record<string, number> = {
   'Indie R&B': 0.52,
   Electronic: 0.74,
   'Lo-Fi': 0.48,
+  'Retro Bollywood': 0.62,
+  'Ghazal & Sufi': 0.40,
+  Bollywood: 0.68,
+  Punjabi: 0.78,
+  'K-Pop': 0.84,
 };
 
 /** Maps liked/played genres to adjacent styles, moods, and eras for discovery expansion. */
@@ -74,6 +90,10 @@ export const ADJACENT_GENRE_MAP: Record<string, string[]> = {
   Funk: ['Psychedelic Soul', 'Soul', 'Indie Pop', 'Chillwave'],
   'Indie R&B': ['Soul', 'Bedroom Pop', 'Psychedelic Soul', 'Romantic'],
   Country: ['Acoustic & Folk', 'Indie Folk', 'Slowcore'],
+  'Retro Bollywood': ['Ghazal & Sufi', 'Bollywood'],
+  'Ghazal & Sufi': ['Retro Bollywood', 'Bollywood'],
+  Bollywood: ['Retro Bollywood', 'Ghazal & Sufi', 'Punjabi'],
+  Punjabi: ['Bollywood'],
 };
 
 const GENRE_DISCOVERY_PHRASES: Record<string, string[]> = {
@@ -94,7 +114,133 @@ const GENRE_DISCOVERY_PHRASES: Record<string, string[]> = {
   'Psychedelic Pop': ['neo psychedelia indie pop', 'kaleidoscope synth pop indie'],
   Funk: ['modern boogie funk indie groove', 'tight bassline nu-funk'],
   Pop: ['left-field synth pop indie', 'sleek nocturnal pop'],
+  'Retro Bollywood': [
+    'classic hindi retro bollywood songs mohammed rafi lata mangeshkar',
+    'evergreen 70s 80s bollywood hits rd burman asha bhosle',
+    'golden era hindi melodies mukesh hemant kumar manna dey',
+  ],
+  'Ghazal & Sufi': [
+    'classic hindi ghazals jagjit singh ghulam ali',
+    'soulful sufi bollywood retro melodies',
+  ],
+  Bollywood: [
+    '90s 2000s bollywood romantic hits sonu nigam shreya ghoshal',
+    'melodic hindi songs kk mohit chauhan pritam',
+  ],
+  Punjabi: ['melodic punjabi hits diljit dosanjh amrinder gill'],
 };
+
+const HINDI_RETRO_REGEX =
+  /\b(kishore\s*kumar|mohammed\s*rafi|mohd\.?\s*rafi|lata\s*mangeshkar|asha\s*bhosle|mukesh|r\.?\s*d\.?\s*burman|rd\s*burman|s\.?\s*d\.?\s*burman|sd\s*burman|manna\s*dey|hemant\s*kumar|geeta\s*dutt|talat\s*mahmood|mahendra\s*kapoor|shamshad\s*begum|noor\s*jehan|suraiya|laxmikant[\s-]*pyarelal|kalyanji[\s-]*anandji|shankar[\s-]*jaikishan|o\.?\s*p\.?\s*nayyar|madan\s*mohan|salil\s*chowdhury|naushad|khayyam|jagjit\s*singh|ghulam\s*ali|mehdi\s*hassan|pankaj\s*udhas|bhupinder\s*singh|chitra\s*singh|amit\s*kumar|shailendra\s*singh|retro\s*bollywood|old\s*hindi|purane\s*geet|golden\s*era\s*hindi|evergreen\s*hindi)\b/i;
+
+const HINDI_MODERN_REGEX =
+  /\b(arijit\s*singh|kumar\s*sanu|udit\s*narayan|alka\s*yagnik|sonu\s*nigam|shreya\s*ghoshal|mohit\s*chauhan|atif\s*aslam|pritam|a\.?\s*r\.?\s*rahman|shankar[\s-]*ehsaan[\s-]*loy|vishal[\s-]*shekhar|amit\s*trivedi|lucky\s*ali|prateek\s*kuhad|anuv\s*jain|ritviz|jubin\s*nautiyal|rahat\s*fateh\s*ali|nusrat\s*fateh\s*ali|sunidhi\s*chauhan|kavita\s*krishnamurthy|abhijeet|shaan|armaan\s*malik|darshan\s*raval|papon|kailash\s*kher|mithoon|sachin[\s-]*jigar|vishal\s*mishra|bollywood|hindi)\b|[\u0900-\u097F]/i;
+
+const PUNJABI_REGEX =
+  /\b(diljit\s*dosanjh|sidhu\s*moose\s*wala|ap\s*dhillon|karan\s*aujla|guru\s*randhawa|gurdas\s*maan|babbu\s*maan|amrinder\s*gill|shubh|harrdy\s*sandhu|b\s*praak|satinder\s*sartaaj|punjabi)\b|[\u0A00-\u0A7F]/i;
+
+const SOUTH_INDIAN_REGEX =
+  /\b(ilaiyaraaja|anirudh\s*ravichander|s\.?\s*p\.?\s*balasubrahmanyam|sid\s*sriram|harris\s*jayaraj|yuvan\s*shankar|devi\s*sri\s*prasad|thaman\s*s|tamil|telugu|malayalam|kannada)\b|[\u0B80-\u0BFF\u0C00-\u0C7F\u0C80-\u0CFF\u0D00-\u0D7F]/i;
+
+const KPOP_REGEX =
+  /\b(bts|blackpink|twice|stray\s*kids|exo|newjeans|seventeen|jung\s*kook|jungkook|jimin|suga|j-hope|jin|red\s*velvet|aespa|le\s*sserafim|ive|nct|enhypen|tomorrow\s*x\s*together|txt|k-?pop)\b|[\uAC00-\uD7AF]/i;
+
+const JPOP_REGEX =
+  /\b(yoasobi|kenshi\s*yonezu|fujii\s*kaze|official\s*hige\s*dandism|king\s*gnu|aimyon|j-?pop)\b|[\u3040-\u30FF]/i;
+
+const LATIN_REGEX =
+  /\b(bad\s*bunny|j\s*balvin|karol\s*g|shakira|daddy\s*yankee|peso\s*pluma|feid|rauw\s*alejandro|maluma|rosalia|reggaeton|latin)\b/i;
+
+const WESTERN_GENRES = new Set([
+  'Shoegaze',
+  'Dream Pop',
+  'Bedroom Pop',
+  'Indie Rock',
+  'Indie Pop',
+  'Psychedelic Soul',
+  'Soul',
+  'Post-Punk',
+  'Indie Folk',
+  'Acoustic & Folk',
+  'Chillwave',
+  'Slowcore',
+  'Indie R&B',
+  'Alternative',
+  'Psychedelic Pop',
+  'Funk',
+  'Country',
+  'Pop',
+  'Romantic',
+  'Electronic',
+  'Lo-Fi',
+]);
+
+export const SPHERE_ADJACENT_ARTISTS: Record<CulturalSphere, string[]> = {
+  hindi_retro: [
+    'Mohammed Rafi',
+    'Lata Mangeshkar',
+    'Asha Bhosle',
+    'Mukesh',
+    'R. D. Burman',
+    'S. D. Burman',
+    'Manna Dey',
+    'Hemant Kumar',
+    'Talat Mahmood',
+    'Geeta Dutt',
+    'Jagjit Singh',
+    'Laxmikant-Pyarelal',
+  ],
+  hindi_modern: [
+    'Sonu Nigam',
+    'Shreya Ghoshal',
+    'KK',
+    'Mohit Chauhan',
+    'A. R. Rahman',
+    'Kumar Sanu',
+    'Udit Narayan',
+    'Alka Yagnik',
+    'Lucky Ali',
+    'Arijit Singh',
+  ],
+  punjabi: [
+    'Diljit Dosanjh',
+    'Amrinder Gill',
+    'Gurdas Maan',
+    'Karan Aujla',
+    'AP Dhillon',
+    'Satinder Sartaaj',
+  ],
+  south_indian: [
+    'Ilaiyaraaja',
+    'S. P. Balasubrahmanyam',
+    'A. R. Rahman',
+    'Anirudh Ravichander',
+    'Harris Jayaraj',
+    'Sid Sriram',
+  ],
+  kpop: ['NewJeans', 'IU', 'Twice', 'Seventeen', 'EXO'],
+  jpop: ['Fujii Kaze', 'Kenshi Yonezu', 'Yoasobi', 'Aimyon'],
+  latin: ['Bad Bunny', 'Karol G', 'Feid', 'Rauw Alejandro'],
+  western: [],
+  unknown: [],
+};
+
+export function getAdjacentArtistsForSphere(sphere: CulturalSphere): string[] {
+  return SPHERE_ADJACENT_ARTISTS[sphere] || [];
+}
+
+export function inferTrackCulturalSphere(track: Pick<Track, 'title' | 'artist' | 'genre'>): CulturalSphere {
+  const blob = `${track.artist || ''} ${track.title || ''} ${track.genre || ''}`;
+  if (HINDI_RETRO_REGEX.test(blob)) return 'hindi_retro';
+  if (PUNJABI_REGEX.test(blob)) return 'punjabi';
+  if (SOUTH_INDIAN_REGEX.test(blob)) return 'south_indian';
+  if (HINDI_MODERN_REGEX.test(blob)) return 'hindi_modern';
+  if (KPOP_REGEX.test(blob)) return 'kpop';
+  if (JPOP_REGEX.test(blob)) return 'jpop';
+  if (LATIN_REGEX.test(blob)) return 'latin';
+  if (track.genre && WESTERN_GENRES.has(track.genre.trim())) return 'western';
+  return 'unknown';
+}
 
 export function normalizeArtistKey(artist: string): string {
   const cleaned = (artist || '')
@@ -123,6 +269,13 @@ export function inferTrackGenre(track: Track): string | undefined {
     return track.genre.trim();
   }
   const blob = `${track.title} ${track.artist}`.toLowerCase();
+  if (/ghazal|qawwali|jagjit\s*singh|ghulam\s*ali|mehdi\s*hassan/.test(blob)) {
+    return 'Ghazal & Sufi';
+  }
+  if (HINDI_RETRO_REGEX.test(blob)) return 'Retro Bollywood';
+  if (PUNJABI_REGEX.test(blob)) return 'Punjabi';
+  if (HINDI_MODERN_REGEX.test(blob)) return 'Bollywood';
+  if (KPOP_REGEX.test(blob)) return 'K-Pop';
   if (/shoegaze|fuzz|reverb/.test(blob)) return 'Shoegaze';
   if (/dream\s*pop|ethereal|haze/.test(blob)) return 'Dream Pop';
   if (/bedroom|lo-?fi|cassette/.test(blob)) return 'Bedroom Pop';
@@ -248,6 +401,9 @@ export interface UserTasteProfile {
   artistAffinity: Map<string, number>;
   genreAffinity: Map<string, number>;
   adjacentGenreAffinity: Map<string, number>;
+  sphereAffinity: Map<CulturalSphere, number>;
+  dominantSphere: CulturalSphere;
+  allowedSpheres: Set<CulturalSphere>;
   topArtists: string[];
   topGenres: string[];
   adjacentExpansionGenres: string[];
@@ -275,10 +431,17 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
   const artistAffinity = new Map<string, number>();
   const genreAffinity = new Map<string, number>();
   const adjacentGenreAffinity = new Map<string, number>();
+  const sphereAffinity = new Map<CulturalSphere, number>();
   const familiarArtistKeys = new Set<string>();
   const familiarGenres = new Set<string>();
   const excludedSignatures = new Set<string>();
   const overplayedArtistKeys = new Set<string>();
+
+  const bumpSphere = (trackLike: Pick<Track, 'title' | 'artist' | 'genre'>, delta: number) => {
+    const sphere = inferTrackCulturalSphere(trackLike);
+    if (sphere === 'unknown') return;
+    sphereAffinity.set(sphere, (sphereAffinity.get(sphere) || 0) + delta);
+  };
 
   const bumpArtist = (name: string, delta: number) => {
     const key = normalizeArtistKey(name);
@@ -303,10 +466,16 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
     const key = normalizeArtistKey(artist);
     const scaled = weight < 0 ? weight * 3.0 : Math.min(weight, 6) * 1.4;
     artistAffinity.set(key, (artistAffinity.get(key) || 0) + scaled);
+    if (weight > 0) {
+      bumpSphere({ title: '', artist }, Math.min(weight, 6) * 1.2);
+    }
   }
   for (const [genre, weight] of Object.entries(preferenceWeights.genres)) {
     const scaled = weight < 0 ? weight * 3.2 : weight * 2.2;
     bumpGenre(genre, scaled);
+    if (weight > 0) {
+      bumpSphere({ title: '', artist: '', genre }, Math.min(weight, 6));
+    }
   }
 
   // 2. Explicit likes carry strong genre/mood taste signals while distinct artist likes stay balanced
@@ -323,6 +492,7 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
       bumpArtist(track.artist, artistSeen === 0 ? 2.4 : 0.8);
     }
 
+    bumpSphere(track, 2.5);
     const inferred = inferTrackGenre(track);
     if (inferred) {
       familiarGenres.add(inferred);
@@ -340,6 +510,7 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
     const key = normalizeArtistKey(r.artist);
     familiarArtistKeys.add(key);
     artistPlayCounts.set(key, (artistPlayCounts.get(key) || 0) + 1);
+    bumpSphere({ title: r.title, artist: r.artist }, 1.6);
 
     const matchingCandidate = candidateMap.get(r.videoId);
     const valence = matchingCandidate ? getTrackValence(matchingCandidate) : 0.5;
@@ -363,6 +534,7 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
     excludedSignatures.add(buildTrackSignature(d.title, d.artist));
     const key = normalizeArtistKey(d.artist);
     familiarArtistKeys.add(key);
+    bumpSphere({ title: d.title, artist: d.artist }, 1.8);
     if (!seenDownloadArtists.has(key)) {
       seenDownloadArtists.add(key);
       bumpArtist(d.artist, 2.0);
@@ -373,6 +545,7 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
   for (const artist of playlistArtists) {
     const key = normalizeArtistKey(artist);
     familiarArtistKeys.add(key);
+    bumpSphere({ title: '', artist }, 1.2);
     if (!seenPlaylistArtists.has(key)) {
       seenPlaylistArtists.add(key);
       bumpArtist(artist, 1.8);
@@ -423,10 +596,29 @@ export async function buildUserTasteProfile(candidateMap: Map<string, Track>): P
     .filter(([genre, score]) => score > 0 && !topGenres.slice(0, 1).includes(genre))
     .map(([genre]) => genre);
 
+  const rankedSpheres = Array.from(sphereAffinity.entries())
+    .filter(([_, score]) => score > 0)
+    .sort((a, b) => b[1] - a[1]);
+
+  const dominantSphere: CulturalSphere = rankedSpheres[0]?.[0] || 'unknown';
+  const topSphereScore = rankedSpheres[0]?.[1] || 0;
+  const allowedSpheres = new Set<CulturalSphere>();
+  if (dominantSphere !== 'unknown') {
+    allowedSpheres.add(dominantSphere);
+    for (const [sphere, score] of rankedSpheres) {
+      if (score >= topSphereScore * 0.25) {
+        allowedSpheres.add(sphere);
+      }
+    }
+  }
+
   return {
     artistAffinity,
     genreAffinity,
     adjacentGenreAffinity,
+    sphereAffinity,
+    dominantSphere,
+    allowedSpheres,
     topArtists,
     topGenres,
     adjacentExpansionGenres,
@@ -483,15 +675,26 @@ export async function getSmartRecommendations(
     return true;
   });
 
+  const sphereAnchoredPool =
+    profile.dominantSphere !== 'unknown'
+      ? eligibleCandidates.filter((t) => {
+          const s = inferTrackCulturalSphere(t);
+          return s === 'unknown' || profile.allowedSpheres.has(s);
+        })
+      : eligibleCandidates;
+
+  const candidatePool = sphereAnchoredPool.length >= 6 ? sphereAnchoredPool : eligibleCandidates;
+
   const discoveryCandidates: { track: Track; score: number; isAdjacentOrNew: boolean }[] = [];
   const cooldownFallbackCandidates: { track: Track; score: number; isAdjacentOrNew: boolean }[] = [];
 
-  for (const rawTrack of eligibleCandidates) {
+  for (const rawTrack of candidatePool) {
     const inferredGenre = inferTrackGenre(rawTrack);
     const track: Track = inferredGenre && !rawTrack.genre
       ? { ...rawTrack, genre: inferredGenre }
       : { ...rawTrack };
 
+    const trackSphere = inferTrackCulturalSphere(track);
     const artistKey = normalizeArtistKey(track.artist);
     const isFamiliarArtist = profile.familiarArtistKeys.has(artistKey);
     const isAdjacentGenre = inferredGenre
@@ -505,10 +708,20 @@ export async function getSmartRecommendations(
     const adjacentScore = inferredGenre ? profile.adjacentGenreAffinity.get(inferredGenre) || 0 : 0;
     const valence = getTrackValence(track);
 
-    // Favor style & adjacent mood alignment + novel artists rather than literal artist echoing
+    // Favor style & adjacent mood alignment + novel artists anchored to the user's language & era
     let score = 6.0 + genreAffinityScore * 1.4 + adjacentScore * 1.6;
+    if (profile.dominantSphere !== 'unknown') {
+      if (trackSphere === profile.dominantSphere) {
+        score += 6.5;
+      } else if (profile.allowedSpheres.has(trackSphere)) {
+        score += 2.5;
+      } else if (trackSphere !== 'unknown') {
+        score -= 25.0; // Strictly avoid unrelated languages/eras (e.g. K-Pop/Western pop for classic Hindi)
+      }
+    }
+
     if (isNovelArtist) {
-      score += 3.2; // Fresh artist bonus to avoid echoing known catalog
+      score += 3.2; // Fresh artist bonus within anchored sphere
     } else {
       score += artistAffinityScore * 0.55;
     }

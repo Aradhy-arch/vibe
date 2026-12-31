@@ -447,6 +447,7 @@ const MainNavigator: React.FC = () => {
         <View style={styles.contentView}>
           {selectedPlaylist ? (
             <PlaylistDetailScreen
+              key={selectedPlaylist.id}
               playlist={selectedPlaylist}
               onBack={() => setSelectedPlaylist(null)}
             />

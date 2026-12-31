@@ -33,7 +33,6 @@ import {
 } from '../types';
 import { importPlaylistFromUrl, pickAndParseVibePlaylist } from '../services/vibePlaylistService';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
-import { PlaylistDetailScreen } from './PlaylistDetailScreen';
 
 interface LibraryScreenProps {
   onOpenPlaylist: (playlist: Playlist) => void;
@@ -83,7 +82,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     [downloadedTracks]
   );
 
-  const [activeTab, setActiveTab] = useState<'playlists' | 'liked' | 'downloaded'>('playlists');
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [newPlaylistName, setNewPlaylistName] = useState('');
   const [isImportModalOpen, setIsImportModalOpen] = useState(false);
@@ -283,42 +281,32 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 
         {/* Segmented Tabs: Playlists | Liked | Downloaded */}
         <View style={[styles.tabBar, { marginTop: vs(12), gap: s(6) }]}>
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setActiveTab('playlists');
-            }}
+          <View
             style={[
               styles.tabButton,
               {
                 paddingVertical: vs(6.5),
                 paddingHorizontal: isCompact ? s(10) : s(12),
-                backgroundColor: colors.surfaceElevated,
-                borderColor: colors.borderSubtle,
-              },
-              activeTab === 'playlists' && {
                 backgroundColor: colors.mauve,
                 borderColor: colors.mauve,
               },
             ]}
-            activeOpacity={0.8}
           >
             <Text
               numberOfLines={1}
               style={[
                 styles.tabButtonText,
-                { color: colors.textSecondary, fontSize: fs(12.5) },
-                activeTab === 'playlists' && { color: colors.canvas, fontWeight: '700' },
+                { color: colors.canvas, fontSize: fs(12.5), fontWeight: '700' },
               ]}
             >
               Playlists ({playlists.length})
             </Text>
-          </TouchableOpacity>
+          </View>
 
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setActiveTab('liked');
+              onOpenPlaylist(likedSongsPlaylist);
             }}
             style={[
               styles.tabButton,
@@ -328,10 +316,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.borderSubtle,
               },
-              activeTab === 'liked' && {
-                backgroundColor: colors.mauve,
-                borderColor: colors.mauve,
-              },
             ]}
             activeOpacity={0.8}
           >
@@ -340,7 +324,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               style={[
                 styles.tabButtonText,
                 { color: colors.textSecondary, fontSize: fs(12.5) },
-                activeTab === 'liked' && { color: colors.canvas, fontWeight: '700' },
               ]}
             >
               Liked ({likedTracks.length})
@@ -350,7 +333,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setActiveTab('downloaded');
+              onOpenPlaylist(downloadsPlaylist);
             }}
             style={[
               styles.tabButton,
@@ -360,10 +343,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.borderSubtle,
               },
-              activeTab === 'downloaded' && {
-                backgroundColor: colors.mauve,
-                borderColor: colors.mauve,
-              },
             ]}
             activeOpacity={0.8}
           >
@@ -372,7 +351,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               style={[
                 styles.tabButtonText,
                 { color: colors.textSecondary, fontSize: fs(12.5) },
-                activeTab === 'downloaded' && { color: colors.canvas, fontWeight: '700' },
               ]}
             >
               Downloaded ({downloadedTracks.length})
@@ -381,87 +359,71 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </View>
       </LinearGradient>
 
-      {/* Tab Content */}
-      {activeTab === 'playlists' ? (
-        <FlatList
-          key="library-playlists-grid"
-          data={playlists}
-          keyExtractor={(item) => item.id}
-          numColumns={2}
-          initialNumToRender={8}
-          maxToRenderPerBatch={8}
-          windowSize={7}
-          columnWrapperStyle={styles.columnWrapper}
-          contentContainerStyle={[
-            styles.listContent,
-            { paddingHorizontal: s(18), paddingBottom: vs(190), paddingTop: vs(8) },
-          ]}
-          renderItem={({ item }) => (
-            <TouchableOpacity
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                onOpenPlaylist(item);
-              }}
-              style={[
-                styles.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.borderSubtle,
-                  padding: s(10),
-                  borderRadius: s(14),
-                },
-              ]}
-              activeOpacity={0.82}
-            >
-              <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
-                {renderCoverMosaic(item.artworkPreviews)}
-              </View>
-              <Text
-                style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
-                numberOfLines={1}
-              >
-                {item.name}
-              </Text>
-              <Text style={[styles.playlistMeta, { color: colors.textSecondary, fontSize: fs(11.5) }]}>
-                {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
-                {(item.totalDurationSec || 0) > 0
-                  ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
-                  : ''}
-              </Text>
-            </TouchableOpacity>
-          )}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <FolderPlus size={s(46)} color={Colors.textMuted} />
-              <Text style={[styles.emptyTitle, { fontSize: fs(18) }]}>No Playlists Yet</Text>
-              <Text style={[styles.emptySubtitle, { fontSize: fs(13.5) }]}>
-                Create your first playlist and start curating your own music library.
-              </Text>
-              <TouchableOpacity
-                onPress={() => setIsCreateModalOpen(true)}
-                style={styles.emptyActionBtn}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.emptyActionText, { fontSize: fs(14) }]}>Create Playlist</Text>
-              </TouchableOpacity>
+      {/* Playlists Grid */}
+      <FlatList
+        key="library-playlists-grid"
+        data={playlists}
+        keyExtractor={(item) => item.id}
+        numColumns={2}
+        initialNumToRender={8}
+        maxToRenderPerBatch={8}
+        windowSize={7}
+        columnWrapperStyle={styles.columnWrapper}
+        contentContainerStyle={[
+          styles.listContent,
+          { paddingHorizontal: s(18), paddingBottom: vs(190), paddingTop: vs(8) },
+        ]}
+        renderItem={({ item }) => (
+          <TouchableOpacity
+            onPress={() => {
+              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+              onOpenPlaylist(item);
+            }}
+            style={[
+              styles.card,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.borderSubtle,
+                padding: s(10),
+                borderRadius: s(14),
+              },
+            ]}
+            activeOpacity={0.82}
+          >
+            <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
+              {renderCoverMosaic(item.artworkPreviews)}
             </View>
-          }
-        />
-      ) : activeTab === 'liked' ? (
-        <PlaylistDetailScreen
-          key="library-liked-preset"
-          playlist={likedSongsPlaylist}
-          onBack={() => setActiveTab('playlists')}
-          embedded
-        />
-      ) : (
-        <PlaylistDetailScreen
-          key="library-downloads-preset"
-          playlist={downloadsPlaylist}
-          onBack={() => setActiveTab('playlists')}
-          embedded
-        />
-      )}
+            <Text
+              style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
+              numberOfLines={1}
+            >
+              {item.name}
+            </Text>
+            <Text style={[styles.playlistMeta, { color: colors.textSecondary, fontSize: fs(11.5) }]}>
+              {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
+              {(item.totalDurationSec || 0) > 0
+                ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
+                : ''}
+            </Text>
+          </TouchableOpacity>
+        )}
+        ListEmptyComponent={
+          <View style={styles.emptyContainer}>
+            <FolderPlus size={s(46)} color={Colors.textMuted} />
+            <Text style={[styles.emptyTitle, { fontSize: fs(18) }]}>No Playlists Yet</Text>
+            <Text style={[styles.emptySubtitle, { fontSize: fs(13.5) }]}>
+              Create your first playlist and start curating your own music library.
+            </Text>
+            <TouchableOpacity
+              onPress={() => setIsCreateModalOpen(true)}
+              style={styles.emptyActionBtn}
+              activeOpacity={0.8}
+            >
+              <Text style={[styles.emptyActionText, { fontSize: fs(14) }]}>Create Playlist</Text>
+            </TouchableOpacity>
+          </View>
+        }
+      />
 
       {/* Import Playlist Modal (Link or .vibe File) */}
       <Modal

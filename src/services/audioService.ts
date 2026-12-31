@@ -15,10 +15,13 @@ import {
 } from '../db/database';
 import { RecentTrack, Track } from '../types';
 import {
+  CulturalSphere,
   enforceArtistDiversityCap,
+  getAdjacentArtistsForSphere,
   getAdjacentGenres,
   getDiscoveryQueriesForGenre,
   getSmartRecommendations,
+  inferTrackCulturalSphere,
   inferTrackGenre,
   isArtistInCooldown,
   normalizeArtistKey,
@@ -362,7 +365,7 @@ async function fetchAppleTopSongs(): Promise<Track[]> {
 
 /**
  * Generates diverse, taste-expanding discovery queries using explicit likes,
- * adjacent genres/moods, and distinct artists instead of echoing one favorite artist.
+ * adjacent genres/moods, and distinct artists anchored to the user's language, era, and vibe.
  */
 function generateTasteProfilingQueries(
   likedTracks: Track[],
@@ -370,7 +373,7 @@ function generateTasteProfilingQueries(
   playlistArtists: string[],
   weights: { artists: Record<string, number>; genres: Record<string, number> },
   penalizedArtistKeys: Set<string>
-): string[] {
+): { queries: string[]; dominantSphere: CulturalSphere } {
   const queries: string[] = [];
   const seenQueries = new Set<string>();
   const addQuery = (q: string) => {
@@ -379,6 +382,27 @@ function generateTasteProfilingQueries(
     seenQueries.add(clean.toLowerCase());
     queries.push(clean);
   };
+
+  // 0. Infer dominant cultural sphere (language + era) from likes, recents, playlists, weights
+  const sphereScores = new Map<CulturalSphere, number>();
+  const bumpSphere = (t: Pick<Track, 'title' | 'artist' | 'genre'>, delta: number) => {
+    const s = inferTrackCulturalSphere(t);
+    if (s !== 'unknown') {
+      sphereScores.set(s, (sphereScores.get(s) || 0) + delta);
+    }
+  };
+  for (const t of likedTracks) bumpSphere(t, 2.5);
+  for (const r of recents) bumpSphere({ title: r.title, artist: r.artist }, 1.6);
+  for (const pa of playlistArtists) bumpSphere({ title: '', artist: pa }, 1.2);
+  for (const [artist, score] of Object.entries(weights.artists)) {
+    if (score > 0) bumpSphere({ title: '', artist }, Math.min(score, 6) * 1.2);
+  }
+  for (const [genre, score] of Object.entries(weights.genres)) {
+    if (score > 0) bumpSphere({ title: '', artist: '', genre }, Math.min(score, 6));
+  }
+
+  const rankedSpheres = Array.from(sphereScores.entries()).sort((a, b) => b[1] - a[1]);
+  const dominantSphere: CulturalSphere = rankedSpheres[0]?.[0] || 'unknown';
 
   // 1. Collect explicit genre & adjacent-genre signals from likes + swipe weights
   const genreScores = new Map<string, number>();
@@ -416,7 +440,7 @@ function generateTasteProfilingQueries(
   const tryPushArtist = (name: string) => {
     const key = normalizeArtistKey(name);
     if (!key || seenArtistKeys.has(key) || penalizedArtistKeys.has(key)) return;
-    if ((playCountByArtist.get(key) || 0) >= 4) return; // Don't keep echoing overplayed artist
+    if ((playCountByArtist.get(key) || 0) >= 4) return;
     if (isArtistInCooldown(name)) return;
     seenArtistKeys.add(key);
     candidateArtists.push(name);
@@ -429,13 +453,27 @@ function generateTasteProfilingQueries(
   for (const pa of playlistArtists) tryPushArtist(pa);
   for (const r of recents) tryPushArtist(r.artist);
 
-  // Query for "artists like X" / adjacent mix instead of raw "X Full Song"
   if (candidateArtists.length > 0) {
     const pickIdx = Math.floor(Math.random() * Math.min(candidateArtists.length, 4));
     addQuery(`artists similar to ${candidateArtists[pickIdx]}`);
   }
 
-  // 3. Always include fresh cross-genre discovery queries for breadth
+  // 3. Sphere-anchored adjacent artist & era queries so non-Western/retro listeners never drift to English/K-Pop
+  if (dominantSphere !== 'unknown' && dominantSphere !== 'western') {
+    const sphereArtists = getAdjacentArtistsForSphere(dominantSphere).filter((name) => {
+      const key = normalizeArtistKey(name);
+      return !penalizedArtistKeys.has(key) && !isArtistInCooldown(name);
+    });
+    const shuffled = [...sphereArtists].sort(() => Math.random() - 0.5);
+    for (const adjArtist of shuffled) {
+      if (queries.length >= 4) break;
+      const suffix = dominantSphere === 'hindi_retro' ? 'classic hindi songs' : 'best songs';
+      addQuery(`${adjArtist} ${suffix}`);
+    }
+    return { queries, dominantSphere };
+  }
+
+  // 4. Western / empty-profile discovery fallback
   const discoveryDefaults = [
     'indie dream pop rising artists mix',
     'neo soul psychedelic groove mix',
@@ -448,7 +486,7 @@ function generateTasteProfilingQueries(
     addQuery(s);
   }
 
-  return queries;
+  return { queries, dominantSphere };
 }
 
 /**
@@ -506,8 +544,8 @@ export async function getRecommendations(
     rawCandidates.push(t);
   };
 
-  // 1. Taste-Profiling Query Pipeline (likes + adjacent genres + distinct artists)
-  const tasteQueries = generateTasteProfilingQueries(
+  // 1. Taste-Profiling Query Pipeline (likes + adjacent genres + distinct artists anchored to language/era)
+  const { queries: tasteQueries, dominantSphere } = generateTasteProfilingQueries(
     likedTracks,
     recents,
     playlistArtists,
@@ -531,8 +569,8 @@ export async function getRecommendations(
     }
   }
 
-  // 2. Related Tracks fallback if distinct artist candidates < 8
-  if (rawCandidates.length < 8) {
+  // 2. Related Tracks anchored to user's actual liked/recent seeds
+  if (rawCandidates.length < 15) {
     const candidateSeeds = seedVideoIds && seedVideoIds.length > 0
       ? seedVideoIds
       : [...likedTracks.slice(0, 2).map((l) => l.videoId), ...recents.slice(0, 2).map((r) => r.videoId)];
@@ -550,19 +588,23 @@ export async function getRecommendations(
     }
   }
 
-  // 3. Built-in Discoveries (diverse genre pool)
-  for (const t of BUILTIN_CRATE_DISCOVERIES) {
-    pushCandidate(t);
-  }
+  // 3. Only inject Western built-in discoveries / US charts for Western or empty profiles (or offline emergency)
+  const allowWesternFallbacks =
+    dominantSphere === 'western' || dominantSphere === 'unknown' || rawCandidates.length < 4;
 
-  // 4. Cloud top charts fallback
-  if (rawCandidates.length < 12) {
-    try {
-      const cloudTracks = await fetchAppleTopSongs();
-      for (const t of cloudTracks) {
-        pushCandidate(t);
-      }
-    } catch {}
+  if (allowWesternFallbacks) {
+    for (const t of BUILTIN_CRATE_DISCOVERIES) {
+      pushCandidate(t);
+    }
+
+    if (rawCandidates.length < 12) {
+      try {
+        const cloudTracks = await fetchAppleTopSongs();
+        for (const t of cloudTracks) {
+          pushCandidate(t);
+        }
+      } catch {}
+    }
   }
 
   // Primary diversity ranker (enforces max 1 track per artist, adjacent expansion, cooldowns)

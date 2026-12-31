@@ -191,6 +191,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const batchPauseRef = useRef(false);
 
   const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
+  const [isLoadingTracks, setIsLoadingTracks] = useState<boolean>(!isSpecialCollection);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -204,6 +205,19 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   } | null>(null);
 
   const loadTracks = useCallback(async () => {
+    if (isLikedSongs || isDownloads) return;
+    setIsLoadingTracks(true);
+    try {
+      const items = await getTracksForPlaylist(playlist.id);
+      setTracks(items);
+    } catch (e) {
+      console.warn('Error loading playlist tracks', e);
+    } finally {
+      setIsLoadingTracks(false);
+    }
+  }, [isDownloads, isLikedSongs, playlist.id]);
+
+  useEffect(() => {
     if (isLikedSongs) {
       setTracks(
         likedTracks.map((t, idx) => ({
@@ -217,6 +231,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
           position: idx,
         }))
       );
+      setIsLoadingTracks(false);
       return;
     }
     if (isDownloads) {
@@ -232,19 +247,27 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
           position: idx,
         }))
       );
+      setIsLoadingTracks(false);
       return;
     }
-    try {
-      const items = await getTracksForPlaylist(playlist.id);
-      setTracks(items);
-    } catch (e) {
-      console.warn('Error loading playlist tracks', e);
-    }
-  }, [downloadedTracks, isDownloads, isLikedSongs, likedTracks, playlist.id]);
 
-  useEffect(() => {
-    loadTracks();
-  }, [loadTracks]);
+    let cancelled = false;
+    setIsLoadingTracks(true);
+    getTracksForPlaylist(playlist.id)
+      .then((items) => {
+        if (!cancelled) setTracks(items);
+      })
+      .catch((e) => {
+        console.warn('Error loading playlist tracks', e);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingTracks(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [downloadedTracks, isDownloads, isLikedSongs, likedTracks, playlist.id]);
 
   const formatDuration = (sec: number) => {
     const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
@@ -841,29 +864,35 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
           />
         )}
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            {isLikedSongs ? (
-              <Heart size={s(46)} color={Colors.mauve} />
-            ) : isDownloads ? (
-              <ArrowDownToLine size={s(46)} color="#74C7EC" />
-            ) : (
-              <ListMusic size={s(46)} color={Colors.textMuted} />
-            )}
-            <Text style={[styles.emptyText, { fontSize: fs(16) }]}>
-              {isLikedSongs
-                ? 'No liked songs yet.'
-                : isDownloads
-                  ? 'No offline music yet.'
-                  : 'This playlist has no songs yet.'}
-            </Text>
-            <Text style={[styles.emptySubtext, { fontSize: fs(13.5) }]}>
-              {isLikedSongs
-                ? 'Tap the heart icon on any track to save it here.'
-                : isDownloads
-                  ? 'Tap download on any track in Now Playing or a playlist to listen offline.'
-                  : 'Search for tracks or tap the menu icon above to import a .vibe playlist.'}
-            </Text>
-          </View>
+          isLoadingTracks ? (
+            <View style={styles.emptyContainer}>
+              <ActivityIndicator size="large" color={Colors.mauve} />
+            </View>
+          ) : (
+            <View style={styles.emptyContainer}>
+              {isLikedSongs ? (
+                <Heart size={s(46)} color={Colors.mauve} />
+              ) : isDownloads ? (
+                <ArrowDownToLine size={s(46)} color="#74C7EC" />
+              ) : (
+                <ListMusic size={s(46)} color={Colors.textMuted} />
+              )}
+              <Text style={[styles.emptyText, { fontSize: fs(16) }]}>
+                {isLikedSongs
+                  ? 'No liked songs yet.'
+                  : isDownloads
+                    ? 'No offline music yet.'
+                    : 'This playlist has no songs yet.'}
+              </Text>
+              <Text style={[styles.emptySubtext, { fontSize: fs(13.5) }]}>
+                {isLikedSongs
+                  ? 'Tap the heart icon on any track to save it here.'
+                  : isDownloads
+                    ? 'Tap download on any track in Now Playing or a playlist to listen offline.'
+                    : 'Search for tracks or tap the menu icon above to import a .vibe playlist.'}
+              </Text>
+            </View>
+          )
         }
       />
 
