@@ -68,6 +68,77 @@ export function toFriendlyErrorMessage(
     return 'No internet connection — check your connection and try again.';
   }
 
+  // Map specific ExoPlayer / NewPipe / YouTube / HTTP errors to friendly messages BEFORE generic filter
+  // Unrecognized input format / codec issues
+  if (
+    lower.includes('unrecognizedinputformat') ||
+    lower.includes('unrecognized format') ||
+    lower.includes('codec') ||
+    lower.includes('unsupported') ||
+    lower.includes('format not supported')
+  ) {
+    return 'Audio format not supported — try a different track.';
+  }
+
+  // NewPipe / YouTube extraction failures
+  if (
+    lower.includes('extractionexception') ||
+    lower.includes('extraction failed') ||
+    lower.includes('newpipe') && (lower.includes('extract') || lower.includes('parse') || lower.includes('fail'))
+  ) {
+    return 'Could not extract audio stream — the track may be unavailable.';
+  }
+
+  // Parsing / manifest errors
+  if (
+    lower.includes('parsingexception') ||
+    lower.includes('parsing failed') ||
+    lower.includes('manifest') ||
+    lower.includes('dash') && lower.includes('error')
+  ) {
+    return 'Could not load track info — please try again.';
+  }
+
+  // HTTP status codes with context
+  if (lower.includes('403') || lower.includes('forbidden')) {
+    return 'Content blocked or unavailable in your region.';
+  }
+  if (lower.includes('404') || lower.includes('not found')) {
+    return 'Track no longer available.';
+  }
+  if (lower.includes('429') || lower.includes('too many requests')) {
+    return 'Too many requests — please wait a moment and try again.';
+  }
+  if (lower.includes('500') || lower.includes('502') || lower.includes('503') || lower.includes('504')) {
+    return 'Music service temporarily unavailable — please try again shortly.';
+  }
+
+  // Generic playback exception
+  if (
+    lower.includes('playbackexception') ||
+    (lower.includes('exoplayer') && (lower.includes('error') || lower.includes('fail')))
+  ) {
+    return 'Playback failed — check your connection and try again.';
+  }
+
+  // HTTP data source errors
+  if (
+    lower.includes('httpdatasource') ||
+    lower.includes('datasource') && (lower.includes('error') || lower.includes('fail'))
+  ) {
+    return 'Could not load audio stream — please try again.';
+  }
+
+  // reCAPTCHA / bot detection
+  if (lower.includes('recaptcha')) {
+    return 'Access restricted — please try again later.';
+  }
+
+  // SQLite / database errors
+  if (lower.includes('sqlite')) {
+    return 'Local data error — please restart the app.';
+  }
+
   // Strip/hide any Java/Kotlin/Android/NewPipe/ExoPlayer/SQLite/stacktrace internals
   if (
     trimmed.includes('\n') ||
@@ -76,32 +147,16 @@ export function toFriendlyErrorMessage(
     lower.includes('call to function') ||
     lower.includes('caused by:') ||
     lower.includes('org.schabi') ||
-    lower.includes('newpipe') ||
     lower.includes('java.') ||
     lower.includes('javax.') ||
     lower.includes('android.') ||
     lower.includes('androidx.') ||
     lower.includes('kotlin.') ||
     lower.includes('okhttp') ||
-    lower.includes('exoplayer') ||
     lower.includes('media3') ||
-    lower.includes('playbackexception') ||
-    lower.includes('httpdatasource') ||
-    lower.includes('datasource') ||
-    lower.includes('unrecognizedinputformat') ||
-    lower.includes('extractionexception') ||
-    lower.includes('parsingexception') ||
-    lower.includes('recaptcha') ||
     lower.includes('source error') ||
     lower.includes('error_code') ||
-    lower.includes('403') ||
-    lower.includes('404') ||
-    lower.includes('429') ||
-    lower.includes('500') ||
-    lower.includes('502') ||
-    lower.includes('503') ||
     lower.includes('exception') ||
-    lower.includes('sqlite') ||
     lower.includes('unexpectednativetype')
   ) {
     return fallback;

@@ -268,7 +268,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [downloadedTracks, isDownloads, isLikedSongs, likedTracks, playlist.id]);
+  }, [downloadedTracks, isDownloads, isLikedSongs, playlist.id]);
 
   const formatDuration = (sec: number) => {
     const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;

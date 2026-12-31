@@ -218,6 +218,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const deckIconSize = Math.max(15, Math.round(deckCircleSize * 0.45));
   const cardStackHeight = getRecommendCardHeight(width, height, s) + vs(26);
 
+  // Dynamic action button sizing based on available width
+  const useWindowDimensions = require('react-native').useWindowDimensions;
+  const windowWidth = useWindowDimensions().width;
+  const isNarrowScreen = windowWidth < 380;
+  const adaptiveCircleSize = isNarrowScreen ? s(38) : deckCircleSize;
+  const adaptiveIconSize = isNarrowScreen ? Math.max(14, Math.round(adaptiveCircleSize * 0.4)) : deckIconSize;
+  const adaptiveActionGap = isNarrowScreen ? s(6) : actionRowGap;
+
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
   const [isRefreshingCrate, setIsRefreshingCrate] = useState<boolean>(false);
@@ -841,7 +849,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <View style={styles.badgeRow}>
               <Sparkles size={s(16)} color={colors.mauve} />
               <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(17) }]}>
-                {isNewYear ? '2027 Vibes' : 'Discover For You'}
+                {isNewYear ? '2027 Vibes' : (() => {
+                  const h = new Date().getHours();
+                  if (h >= 5 && h < 12) return 'Morning Vibes';
+                  if (h >= 12 && h < 17) return 'Afternoon Vibes';
+                  if (h >= 17 && h < 22) return 'Evening Vibes';
+                  return 'Late Night Vibes';
+                })()}
               </Text>
             </View>
             <TouchableOpacity
@@ -1058,7 +1072,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </View>
               ) : (
                 topCard && (
-                  <View style={[styles.deckActionBar, { gap: actionRowGap }]}>
+                  <View style={[styles.deckActionBar, { gap: adaptiveActionGap }]}>
                     <TouchableOpacity
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1068,14 +1082,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         styles.deckActionCircle,
                         styles.deckSkipBtn,
                         {
-                          width: deckCircleSize,
-                          height: deckCircleSize,
-                          borderRadius: deckCircleSize / 2,
+                          width: adaptiveCircleSize,
+                          height: adaptiveCircleSize,
+                          borderRadius: adaptiveCircleSize / 2,
+                          flexShrink: 1,
                         },
                       ]}
                       accessibilityLabel="Skip track"
                     >
-                      <X size={deckIconSize} color={Colors.red} />
+                      <X size={adaptiveIconSize} color={Colors.red} />
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1086,14 +1101,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={[
                         styles.deckActionCircle,
                         {
-                          width: deckCircleSize,
-                          height: deckCircleSize,
-                          borderRadius: deckCircleSize / 2,
+                          width: adaptiveCircleSize,
+                          height: adaptiveCircleSize,
+                          borderRadius: adaptiveCircleSize / 2,
+                          flexShrink: 1,
                         },
                       ]}
                       accessibilityLabel="Add to playlist"
                     >
-                      <ListPlus size={deckIconSize} color={Colors.textPrimary} />
+                      <ListPlus size={adaptiveIconSize} color={Colors.textPrimary} />
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1104,9 +1120,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       style={[
                         styles.deckActionCircle,
                         {
-                          width: deckCircleSize,
-                          height: deckCircleSize,
-                          borderRadius: deckCircleSize / 2,
+                          width: adaptiveCircleSize,
+                          height: adaptiveCircleSize,
+                          borderRadius: adaptiveCircleSize / 2,
+                          flexShrink: 1,
                         },
                         isLiked(topCard.videoId) && {
                           borderColor: colors.mauve,
@@ -1116,7 +1133,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       accessibilityLabel={isLiked(topCard.videoId) ? 'Unlike track' : 'Like track'}
                     >
                       <Heart
-                        size={deckIconSize}
+                        size={adaptiveIconSize}
                         color={isLiked(topCard.videoId) ? colors.mauve : colors.textPrimary}
                         fill={isLiked(topCard.videoId) ? colors.mauve : 'none'}
                       />
@@ -1130,6 +1147,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                           paddingVertical: vs(10),
                           paddingHorizontal: isCompact ? s(10) : s(14),
                           gap: s(5),
+                          flexShrink: 1,
+                          minWidth: 0,
                         },
                       ]}
                       activeOpacity={0.85}
@@ -1154,14 +1173,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         styles.deckActionCircle,
                         styles.deckQueueBtn,
                         {
-                          width: deckCircleSize,
-                          height: deckCircleSize,
-                          borderRadius: deckCircleSize / 2,
+                          width: adaptiveCircleSize,
+                          height: adaptiveCircleSize,
+                          borderRadius: adaptiveCircleSize / 2,
+                          flexShrink: 1,
                         },
                       ]}
                       accessibilityLabel="Add to queue"
                     >
-                      <Plus size={deckIconSize} color={Colors.mauve} />
+                      <Plus size={adaptiveIconSize} color={Colors.mauve} />
                     </TouchableOpacity>
                   </View>
                 )
@@ -1434,6 +1454,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 4,
     overflow: 'hidden',
+    flexWrap: 'wrap',
   },
   deckActionCircle: {
     width: 40,
@@ -1485,6 +1506,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
     overflow: 'hidden',
+    flexWrap: 'wrap',
   },
   crateBtn: {
     flex: 1,

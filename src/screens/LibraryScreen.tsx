@@ -356,7 +356,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <Text
               numberOfLines={1}
               adjustsFontSizeToFit
-              minimumFontScale={0.72}
+              minimumFontScale={0.65}
               style={[
                 styles.tabButtonText,
                 { color: colors.textSecondary, fontSize: tabFontSize },

@@ -392,6 +392,8 @@ const MainNavigator: React.FC = () => {
     }
   };
 
+  const isLikedOrDownloads = selectedPlaylist?.id === LIKED_SONGS_PLAYLIST_ID || selectedPlaylist?.id === DOWNLOADS_PLAYLIST_ID;
+
   if (isCheckingOnboarding) {
     return <View style={styles.container} />;
   }
