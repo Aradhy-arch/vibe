@@ -2,13 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AppState,
   BackHandler,
-  Modal,
   PermissionsAndroid,
   Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
-  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -17,7 +15,6 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
-  DownloadCloud,
   Home as HomeIcon,
   Library as LibraryIcon,
   RotateCcw,
@@ -58,10 +55,7 @@ import {
   signInWithGoogleCustomTab,
   signOutFromCloud,
 } from './src/services/cloudSyncService';
-import {
-  checkForSilentOtaUpdateIfDue,
-  reloadAppliedOtaUpdate,
-} from './src/services/otaUpdateService';
+import { checkForSilentOtaUpdateIfDue } from './src/services/otaUpdateService';
 import { supabase } from './src/services/supabaseClient';
 import {
   importResolvedVibePayload,
@@ -156,7 +150,6 @@ const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [apkUpdateInfo, setApkUpdateInfo] = useState<ApkUpdateInfo | null>(null);
-  const [isOtaReadyModalOpen, setIsOtaReadyModalOpen] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const [isCheckingOnboarding, setIsCheckingOnboarding] = useState<boolean>(true);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(true);
@@ -198,13 +191,7 @@ const MainNavigator: React.FC = () => {
     };
 
     const triggerSilentOtaCheck = () => {
-      checkForSilentOtaUpdateIfDue()
-        .then((ready) => {
-          if (ready) {
-            setIsOtaReadyModalOpen(true);
-          }
-        })
-        .catch(() => {});
+      checkForSilentOtaUpdateIfDue().catch(() => {});
     };
 
     if (supabase) {
@@ -653,63 +640,6 @@ const MainNavigator: React.FC = () => {
           });
         }}
       />
-
-      {/* Silent Background EAS OTA Update Ready Modal */}
-      <Modal
-        visible={isOtaReadyModalOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setIsOtaReadyModalOpen(false)}
-      >
-        <TouchableWithoutFeedback onPress={() => setIsOtaReadyModalOpen(false)}>
-          <View style={styles.otaModalOverlay}>
-            <TouchableWithoutFeedback>
-              <View
-                style={[
-                  styles.otaModalCard,
-                  { backgroundColor: colors.surface, borderColor: colors.borderAccent, padding: s(20), borderRadius: s(20) },
-                ]}
-              >
-                <View style={styles.otaIconWrap}>
-                  <DownloadCloud size={s(24)} color={colors.mauve} />
-                </View>
-                <Text style={[styles.otaTitle, { color: colors.textPrimary, fontSize: fs(17.5) }]}>
-                  Update Ready
-                </Text>
-                <Text style={[styles.otaDesc, { color: colors.textSecondary, fontSize: fs(13.5) }]}>
-                  A new Vibe update has been downloaded. Restart now to apply the latest improvements.
-                </Text>
-                <View style={styles.otaBtnRow}>
-                  <TouchableOpacity
-                    onPress={() => setIsOtaReadyModalOpen(false)}
-                    style={[styles.otaLaterBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
-                    activeOpacity={0.8}
-                  >
-                    <Text style={[styles.otaLaterText, { color: colors.textPrimary, fontSize: fs(13.5) }]}>
-                      Later
-                    </Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
-                      reloadAppliedOtaUpdate().catch(() => {
-                        setIsOtaReadyModalOpen(false);
-                        showToast('Could not restart automatically');
-                      });
-                    }}
-                    style={[styles.otaApplyBtn, { backgroundColor: colors.mauve }]}
-                    activeOpacity={0.85}
-                  >
-                    <Text style={[styles.otaApplyText, { color: colors.canvas, fontSize: fs(13.5) }]}>
-                      Restart & Apply
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            </TouchableWithoutFeedback>
-          </View>
-        </TouchableWithoutFeedback>
-      </Modal>
     </View>
   );
 };
@@ -843,65 +773,5 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: Colors.mauve,
     fontWeight: '700',
-  },
-  otaModalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.78)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 24,
-  },
-  otaModalCard: {
-    width: '100%',
-    maxWidth: 380,
-    borderWidth: 1,
-    alignItems: 'center',
-  },
-  otaIconWrap: {
-    width: 50,
-    height: 50,
-    borderRadius: 25,
-    backgroundColor: 'rgba(203, 166, 247, 0.14)',
-    borderColor: Colors.borderAccent,
-    borderWidth: 1,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginBottom: 12,
-  },
-  otaTitle: {
-    fontWeight: '800',
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  otaDesc: {
-    textAlign: 'center',
-    lineHeight: 20,
-    marginBottom: 20,
-  },
-  otaBtnRow: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: 10,
-  },
-  otaLaterBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  otaLaterText: {
-    fontWeight: '600',
-  },
-  otaApplyBtn: {
-    flex: 1,
-    paddingVertical: 12,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  otaApplyText: {
-    fontWeight: '800',
   },
 });

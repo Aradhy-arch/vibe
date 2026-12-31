@@ -10,7 +10,7 @@ let lastAttemptedInSessionMs = 0;
 
 /**
  * Checks for an EAS OTA update silently if 48+ hours have elapsed since the last check.
- * Downloads any available update quietly in the background and returns true when ready to apply.
+ * Downloads any available update quietly and reloads automatically to apply it with no UI prompt.
  */
 export async function checkForSilentOtaUpdateIfDue(): Promise<boolean> {
   if (!Updates.isEnabled) return false;
@@ -42,7 +42,11 @@ export async function checkForSilentOtaUpdateIfDue(): Promise<boolean> {
       }
 
       const fetchResult = await Updates.fetchUpdateAsync();
-      return Boolean(fetchResult.isNew);
+      if (fetchResult.isNew) {
+        await Updates.reloadAsync();
+        return true;
+      }
+      return false;
     } catch {
       return false;
     } finally {
@@ -51,8 +55,4 @@ export async function checkForSilentOtaUpdateIfDue(): Promise<boolean> {
   })();
 
   return inFlightOtaPromise;
-}
-
-export async function reloadAppliedOtaUpdate(): Promise<void> {
-  await Updates.reloadAsync();
 }
