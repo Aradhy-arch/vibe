@@ -52,7 +52,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     showToast,
   } = usePlayer();
   const { colors, isNewYear } = useAppTheme();
-  const { s, fs, vs, isCompact } = useResponsive();
+  const { width, s, fs, vs, isCompact } = useResponsive();
+  const tabHorizontalPad = width < 380 ? s(6) : s(10);
+  const tabFontSize = width < 380 ? fs(11.5) : fs(12.5);
+  const tabGap = isCompact ? s(5) : s(6);
 
   const likedSongsPlaylist = useMemo<Playlist>(
     () => ({
@@ -280,13 +283,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </View>
 
         {/* Segmented Tabs: Playlists | Liked | Downloaded */}
-        <View style={[styles.tabBar, { marginTop: vs(12), gap: s(6) }]}>
+        <View style={[styles.tabBar, { marginTop: vs(12), gap: tabGap }]}>
           <View
             style={[
               styles.tabButton,
               {
                 paddingVertical: vs(6.5),
-                paddingHorizontal: isCompact ? s(10) : s(12),
+                paddingHorizontal: tabHorizontalPad,
                 backgroundColor: colors.mauve,
                 borderColor: colors.mauve,
               },
@@ -294,9 +297,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           >
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={[
                 styles.tabButtonText,
-                { color: colors.canvas, fontSize: fs(12.5), fontWeight: '700' },
+                { color: colors.canvas, fontSize: tabFontSize, fontWeight: '700' },
               ]}
             >
               Playlists ({playlists.length})
@@ -312,7 +317,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               styles.tabButton,
               {
                 paddingVertical: vs(6.5),
-                paddingHorizontal: isCompact ? s(10) : s(12),
+                paddingHorizontal: tabHorizontalPad,
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.borderSubtle,
               },
@@ -321,9 +326,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           >
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={[
                 styles.tabButtonText,
-                { color: colors.textSecondary, fontSize: fs(12.5) },
+                { color: colors.textSecondary, fontSize: tabFontSize },
               ]}
             >
               Liked ({likedTracks.length})
@@ -339,7 +346,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               styles.tabButton,
               {
                 paddingVertical: vs(6.5),
-                paddingHorizontal: isCompact ? s(10) : s(12),
+                paddingHorizontal: tabHorizontalPad,
                 backgroundColor: colors.surfaceElevated,
                 borderColor: colors.borderSubtle,
               },
@@ -348,9 +355,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           >
             <Text
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.72}
               style={[
                 styles.tabButtonText,
-                { color: colors.textSecondary, fontSize: fs(12.5) },
+                { color: colors.textSecondary, fontSize: tabFontSize },
               ]}
             >
               Downloaded ({downloadedTracks.length})
@@ -396,6 +405,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
             <Text
               style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
               numberOfLines={1}
+              adjustsFontSizeToFit
+              minimumFontScale={0.75}
+              ellipsizeMode="tail"
             >
               {item.name}
             </Text>
@@ -590,19 +602,29 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   tabBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'nowrap',
+    overflow: 'hidden',
   },
   tabButton: {
+    flexGrow: 1,
+    flexShrink: 1,
+    minWidth: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
     borderRadius: 999,
     backgroundColor: Colors.surfaceElevated,
     borderColor: Colors.borderSubtle,
     borderWidth: 1,
+    overflow: 'hidden',
   },
   tabButtonText: {
     fontWeight: '600',
     color: Colors.textSecondary,
+    textAlign: 'center',
+    flexShrink: 1,
   },
   listContent: {
     paddingHorizontal: 18,
@@ -618,6 +640,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderColor: Colors.borderSubtle,
     borderWidth: 1,
+    overflow: 'hidden',
   },
   coverWrapper: {
     width: '100%',
@@ -645,6 +668,7 @@ const styles = StyleSheet.create({
   },
   playlistName: {
     ...Typography.titleMedium,
+    flexShrink: 1,
   },
   playlistMeta: {
     ...Typography.caption,

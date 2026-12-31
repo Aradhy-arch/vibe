@@ -11,9 +11,12 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
+  Easing,
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
+  withRepeat,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
@@ -205,10 +208,20 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   } = usePlayer();
   const { colors, isNewYear } = useAppTheme();
   const { width, height, s, fs, vs, isCompact } = useResponsive();
+  const horizontalPadding = s(18);
+  const actionRowWidth = Math.max(240, width - horizontalPadding * 2);
+  const actionRowGap = isCompact ? s(6) : s(8);
+  const deckCircleSize = Math.min(
+    s(42),
+    Math.floor((actionRowWidth - actionRowGap * 4) * 0.14)
+  );
+  const deckIconSize = Math.max(15, Math.round(deckCircleSize * 0.45));
   const cardStackHeight = getRecommendCardHeight(width, height, s) + vs(26);
 
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
+  const [isRefreshingCrate, setIsRefreshingCrate] = useState<boolean>(false);
+  const [crateEmptyNotice, setCrateEmptyNotice] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [activeFilter, setActiveFilter] = useState<HomeFilter>('all');
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
@@ -216,6 +229,26 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [displayName, setDisplayName] = useState<string>('');
   const [greetingSeed, setGreetingSeed] = useState<number>(() => Math.floor(Math.random() * 4));
   const previewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isLoadingRecsRef = useRef<boolean>(false);
+  const refreshRotation = useSharedValue(0);
+
+  useEffect(() => {
+    if (isRefreshingCrate) {
+      refreshRotation.value = 0;
+      refreshRotation.value = withRepeat(
+        withTiming(360, { duration: 750, easing: Easing.linear }),
+        -1,
+        false
+      );
+    } else {
+      cancelAnimation(refreshRotation);
+      refreshRotation.value = 0;
+    }
+  }, [isRefreshingCrate, refreshRotation]);
+
+  const refreshSpinStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${refreshRotation.value}deg` }],
+  }));
 
   useEffect(() => {
     getAppProfile()
@@ -257,8 +290,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     }
   }, []);
 
-  const loadRecommendations = useCallback(async () => {
+  const loadRecommendations = useCallback(async (replaceExisting: boolean = false) => {
+    if (isLoadingRecsRef.current) return;
+    isLoadingRecsRef.current = true;
     setIsLoadingRecs(true);
+    if (replaceExisting) {
+      setIsRefreshingCrate(true);
+    }
+    setCrateEmptyNotice(null);
+
     try {
       const currentDeck = recommendationsRef.current;
       const existingDeckIds =
@@ -266,24 +306,48 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       const recs = await getRecommendations(undefined, currentTrackIdRef.current, existingDeckIds);
       if (recs && recs.length > 0) {
-        setRecommendations((prev) => {
-          if (prev.length === 0) return recs;
-          const existingIds = new Set(prev.map((t) => t.videoId));
-          const uniqueToAdd = recs.filter((t) => !existingIds.has(t.videoId));
-          return [...prev, ...uniqueToAdd];
-        });
+        if (replaceExisting) {
+          setRecommendations(recs);
+        } else {
+          setRecommendations((prev) => {
+            if (prev.length === 0) return recs;
+            const existingIds = new Set(prev.map((t) => t.videoId));
+            const uniqueToAdd = recs.filter((t) => !existingIds.has(t.videoId));
+            return [...prev, ...uniqueToAdd];
+          });
+        }
         VibeAudio.setRecommendedTrack(recs[0]).catch(() => {});
+      } else if (replaceExisting) {
+        setRecommendations([]);
+        setCrateEmptyNotice(
+          'No fresh tracks found right now. Try again in a moment or reset dismissed history in Settings.'
+        );
+      } else if (currentDeck.length === 0) {
+        setCrateEmptyNotice('No tracks available right now. Tap Refresh Crate to try again.');
       }
     } catch (e) {
       console.warn('Failed to load recommendations', e);
+      if (replaceExisting && recommendationsRef.current.length === 0) {
+        setCrateEmptyNotice('Could not reach music service right now. Tap Refresh Crate to retry.');
+      } else if (replaceExisting) {
+        showToast('Could not refresh crate right now');
+      }
     } finally {
+      isLoadingRecsRef.current = false;
       setIsLoadingRecs(false);
+      setIsRefreshingCrate(false);
       setIsRefreshing(false);
     }
-  }, []);
+  }, [showToast]);
+
+  const handleRefreshCrate = useCallback(() => {
+    if (isLoadingRecsRef.current) return;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    void loadRecommendations(true);
+  }, [loadRecommendations]);
 
   useEffect(() => {
-    loadRecommendations();
+    void loadRecommendations(false);
   }, [loadRecommendations]);
 
   const handleSwipeLeftDismiss = useCallback(
@@ -407,7 +471,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             getAppProfile()
               .then((p) => setDisplayName(p.displayName || ''))
               .catch(() => {});
-            loadRecommendations();
+            loadRecommendations(true);
           }}
           tintColor={colors.mauve}
           colors={[colors.mauve]}
@@ -647,6 +711,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <Text
                     style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    ellipsizeMode="tail"
                   >
                     Liked Songs
                   </Text>
@@ -682,6 +749,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   <Text
                     style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
                     numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    ellipsizeMode="tail"
                   >
                     Downloads
                   </Text>
@@ -771,37 +841,63 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <View style={styles.badgeRow}>
               <Sparkles size={s(16)} color={colors.mauve} />
               <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(17) }]}>
-                {isNewYear ? '2027 Midnight Vibes' : 'Discover For You'}
+                {isNewYear ? '2027 Vibes' : 'Discover For You'}
               </Text>
             </View>
             <TouchableOpacity
-              onPress={() => {
-                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                loadRecommendations();
-              }}
+              onPress={handleRefreshCrate}
+              disabled={isLoadingRecs || isRefreshingCrate}
               style={styles.refreshIconBtn}
+              hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+              accessibilityLabel="Refresh crate"
             >
-              <RefreshCw size={s(16)} color={colors.textSecondary} />
+              <Animated.View style={refreshSpinStyle}>
+                <RefreshCw
+                  size={s(16)}
+                  color={isRefreshingCrate ? colors.mauve : colors.textSecondary}
+                />
+              </Animated.View>
             </TouchableOpacity>
           </View>
 
-          {isLoadingRecs && recommendations.length === 0 ? (
-            <View style={[styles.cardLoadingContainer, { height: cardStackHeight }]}>
+          {isRefreshingCrate || (isLoadingRecs && recommendations.length === 0) ? (
+            <View
+              style={[
+                styles.cardLoadingContainer,
+                {
+                  height: cardStackHeight,
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  borderWidth: 1,
+                  borderRadius: s(20),
+                },
+              ]}
+            >
               <ActivityIndicator size="large" color={colors.mauve} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary, marginTop: vs(12), fontSize: fs(13) }]}>
+                {isRefreshingCrate ? 'Refreshing crate...' : 'Loading picks...'}
+              </Text>
             </View>
           ) : recommendations.length === 0 ? (
-            <View style={styles.cardEmptyContainer}>
-              <Text style={styles.emptyText}>
-                {isNewYear
-                  ? "You've spun through the 2027 midnight crate!"
-                  : "You've explored the current crate!"}
+            <View
+              style={[
+                styles.cardEmptyContainer,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+              ]}
+            >
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                {crateEmptyNotice
+                  ? crateEmptyNotice
+                  : isNewYear
+                    ? "You've spun through the 2027 crate!"
+                    : "You've explored the current crate!"}
               </Text>
               <TouchableOpacity
-                onPress={loadRecommendations}
-                style={styles.reloadBtn}
+                onPress={handleRefreshCrate}
+                style={[styles.reloadBtn, { backgroundColor: colors.mauve }]}
                 activeOpacity={0.8}
               >
-                <Text style={styles.reloadBtnText}>Refresh Crate</Text>
+                <Text style={[styles.reloadBtnText, { color: colors.canvas }]}>Refresh Crate</Text>
               </TouchableOpacity>
             </View>
           ) : (
@@ -917,12 +1013,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <Text style={[styles.insightPillText, { fontSize: fs(11.5) }]} numberOfLines={1}>
                       {topCard.isExploratory
                         ? isNewYear
-                          ? 'Midnight explore • Broadens your 2027 taste'
+                          ? '2027 explore • Broadens your taste profile'
                           : 'Explore pick • Broadens your taste profile'
                         : topCard.genre
-                          ? `${isNewYear ? '2027 party mix' : 'Picked for you'} • Matches your ${topCard.genre} taste`
+                          ? `${isNewYear ? '2027 Vibes' : 'Picked for you'} • Matches your ${topCard.genre} taste`
                           : isNewYear
-                            ? '2027 Midnight crate • Party & after-hours picks'
+                            ? '2027 Vibes • Fresh picks tailored to your taste'
                             : 'Picked for you • Based on your listening & likes'}
                     </Text>
                   </View>
@@ -962,15 +1058,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </View>
               ) : (
                 topCard && (
-                  <View style={styles.deckActionBar}>
+                  <View style={[styles.deckActionBar, { gap: actionRowGap }]}>
                     <TouchableOpacity
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                         handleSwipeLeftDismiss(topCard);
                       }}
-                      style={[styles.deckActionCircle, styles.deckSkipBtn]}
+                      style={[
+                        styles.deckActionCircle,
+                        styles.deckSkipBtn,
+                        {
+                          width: deckCircleSize,
+                          height: deckCircleSize,
+                          borderRadius: deckCircleSize / 2,
+                        },
+                      ]}
+                      accessibilityLabel="Skip track"
                     >
-                      <X size={20} color={Colors.red} />
+                      <X size={deckIconSize} color={Colors.red} />
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -978,9 +1083,17 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                         setPlaylistTargetTrack(topCard);
                       }}
-                      style={styles.deckActionCircle}
+                      style={[
+                        styles.deckActionCircle,
+                        {
+                          width: deckCircleSize,
+                          height: deckCircleSize,
+                          borderRadius: deckCircleSize / 2,
+                        },
+                      ]}
+                      accessibilityLabel="Add to playlist"
                     >
-                      <ListPlus size={19} color={Colors.textPrimary} />
+                      <ListPlus size={deckIconSize} color={Colors.textPrimary} />
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -990,6 +1103,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       }}
                       style={[
                         styles.deckActionCircle,
+                        {
+                          width: deckCircleSize,
+                          height: deckCircleSize,
+                          borderRadius: deckCircleSize / 2,
+                        },
                         isLiked(topCard.videoId) && {
                           borderColor: colors.mauve,
                           backgroundColor: colors.mauveGlow,
@@ -998,7 +1116,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                       accessibilityLabel={isLiked(topCard.videoId) ? 'Unlike track' : 'Like track'}
                     >
                       <Heart
-                        size={19}
+                        size={deckIconSize}
                         color={isLiked(topCard.videoId) ? colors.mauve : colors.textPrimary}
                         fill={isLiked(topCard.videoId) ? colors.mauve : 'none'}
                       />
@@ -1006,11 +1124,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
                     <TouchableOpacity
                       onPress={() => handleCardTap(topCard)}
-                      style={styles.deckPlayPill}
+                      style={[
+                        styles.deckPlayPill,
+                        {
+                          paddingVertical: vs(10),
+                          paddingHorizontal: isCompact ? s(10) : s(14),
+                          gap: s(5),
+                        },
+                      ]}
                       activeOpacity={0.85}
                     >
-                      <Play size={16} color={Colors.canvas} fill={Colors.canvas} />
-                      <Text style={styles.deckPlayText}>Play Now</Text>
+                      <Play size={s(14)} color={Colors.canvas} fill={Colors.canvas} />
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.78}
+                        style={[styles.deckPlayText, { fontSize: fs(13) }]}
+                      >
+                        Play Now
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -1018,9 +1150,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                         handleSwipeRightQueue(topCard);
                       }}
-                      style={[styles.deckActionCircle, styles.deckQueueBtn]}
+                      style={[
+                        styles.deckActionCircle,
+                        styles.deckQueueBtn,
+                        {
+                          width: deckCircleSize,
+                          height: deckCircleSize,
+                          borderRadius: deckCircleSize / 2,
+                        },
+                      ]}
+                      accessibilityLabel="Add to queue"
                     >
-                      <Plus size={20} color={Colors.mauve} />
+                      <Plus size={deckIconSize} color={Colors.mauve} />
                     </TouchableOpacity>
                   </View>
                 )
@@ -1286,16 +1427,19 @@ const styles = StyleSheet.create({
     top: 0,
   },
   deckActionBar: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: 14,
+    justifyContent: 'space-between',
+    gap: 8,
     marginTop: 4,
+    overflow: 'hidden',
   },
   deckActionCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    flexShrink: 1,
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
@@ -1311,31 +1455,41 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(203, 166, 247, 0.1)',
   },
   deckPlayPill: {
+    flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     backgroundColor: Colors.mauve,
-    paddingVertical: 11,
-    paddingHorizontal: 20,
+    paddingVertical: 10,
+    paddingHorizontal: 14,
     borderRadius: 999,
+    overflow: 'hidden',
   },
   deckPlayText: {
     color: Colors.canvas,
     fontSize: 13.5,
     fontWeight: '800',
+    flexShrink: 1,
   },
   crateBottomSection: {
     marginTop: 6,
     gap: 12,
   },
   crateActionRow: {
+    width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
+    overflow: 'hidden',
   },
   crateBtn: {
     flex: 1,
+    flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -1345,6 +1499,7 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surfaceElevated,
     borderColor: Colors.border,
     borderWidth: 1,
+    overflow: 'hidden',
   },
   crateSkipBtn: {
     backgroundColor: 'rgba(243, 139, 168, 0.08)',

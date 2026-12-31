@@ -423,7 +423,8 @@ function generateTasteProfilingQueries(
     .sort((a, b) => b[1] - a[1])
     .map(([g]) => g);
 
-  for (const g of rankedGenres.slice(0, 2)) {
+  const shuffledGenres = [...rankedGenres.slice(0, 3)].sort(() => Math.random() - 0.5);
+  for (const g of shuffledGenres.slice(0, 2)) {
     const phrases = getDiscoveryQueriesForGenre(g);
     addQuery(phrases[Math.floor(Math.random() * phrases.length)]);
   }
@@ -454,8 +455,13 @@ function generateTasteProfilingQueries(
   for (const r of recents) tryPushArtist(r.artist);
 
   if (candidateArtists.length > 0) {
-    const pickIdx = Math.floor(Math.random() * Math.min(candidateArtists.length, 4));
-    addQuery(`artists similar to ${candidateArtists[pickIdx]}`);
+    const pickIdx = Math.floor(Math.random() * Math.min(candidateArtists.length, 10));
+    const templates = [
+      `artists similar to ${candidateArtists[pickIdx]}`,
+      `${candidateArtists[pickIdx]} radio mix`,
+      `songs like ${candidateArtists[pickIdx]}`,
+    ];
+    addQuery(templates[Math.floor(Math.random() * templates.length)]);
   }
 
   // 3. Sphere-anchored adjacent artist & era queries so non-Western/retro listeners never drift to English/K-Pop
@@ -465,22 +471,28 @@ function generateTasteProfilingQueries(
       return !penalizedArtistKeys.has(key) && !isArtistInCooldown(name);
     });
     const shuffled = [...sphereArtists].sort(() => Math.random() - 0.5);
+    const suffixes =
+      dominantSphere === 'hindi_retro'
+        ? ['classic hindi songs', 'evergreen hits', 'old hindi melodies', 'best retro songs']
+        : ['best songs', 'top hits', 'acoustic melodies', 'essential mix'];
     for (const adjArtist of shuffled) {
       if (queries.length >= 4) break;
-      const suffix = dominantSphere === 'hindi_retro' ? 'classic hindi songs' : 'best songs';
+      const suffix = suffixes[Math.floor(Math.random() * suffixes.length)];
       addQuery(`${adjArtist} ${suffix}`);
     }
     return { queries, dominantSphere };
   }
 
-  // 4. Western / empty-profile discovery fallback
+  // 4. Western / empty-profile discovery fallback (shuffled so refreshes vary)
   const discoveryDefaults = [
     'indie dream pop rising artists mix',
     'neo soul psychedelic groove mix',
     'chill bedroom pop hidden gems',
     'modern shoegaze atmospheric indie',
     'mellow indie folk acoustic discovery',
-  ];
+    'late night chillwave dream synth mix',
+    'melodic indie rock new bands',
+  ].sort(() => Math.random() - 0.5);
   for (const s of discoveryDefaults) {
     if (queries.length >= 4) break;
     addQuery(s);
@@ -569,11 +581,14 @@ export async function getRecommendations(
     }
   }
 
-  // 2. Related Tracks anchored to user's actual liked/recent seeds
-  if (rawCandidates.length < 15) {
-    const candidateSeeds = seedVideoIds && seedVideoIds.length > 0
-      ? seedVideoIds
-      : [...likedTracks.slice(0, 2).map((l) => l.videoId), ...recents.slice(0, 2).map((r) => r.videoId)];
+  // 2. Related Tracks anchored to user's actual liked/recent seeds (sampled for variety across refreshes)
+  if (rawCandidates.length < 18) {
+    const poolSeeds = [
+      ...likedTracks.slice(0, 8).map((l) => l.videoId),
+      ...recents.slice(0, 8).map((r) => r.videoId),
+    ].sort(() => Math.random() - 0.5);
+    const candidateSeeds =
+      seedVideoIds && seedVideoIds.length > 0 ? seedVideoIds : poolSeeds;
 
     for (const seedId of candidateSeeds.slice(0, 3)) {
       try {
@@ -613,13 +628,19 @@ export async function getRecommendations(
     return enforceArtistDiversityCap(ranked, 25, false);
   }
 
-  // Resilient fallback if all candidates were excluded/filtered: still enforce strict artist cap
-  const fallbackEligible = BUILTIN_CRATE_DISCOVERIES.filter(
-    (t) =>
-      (!currentTrackId || t.videoId !== currentTrackId) &&
-      !penalizedArtistKeys.has(normalizeArtistKey(t.artist))
-  );
-  return enforceArtistDiversityCap(fallbackEligible, 20, false);
+  // Resilient fallback if all candidates were excluded/filtered:
+  // Only use Western built-ins when sphere allows it, and never re-serve current deck or excluded tracks
+  if (allowWesternFallbacks) {
+    const fallbackEligible = BUILTIN_CRATE_DISCOVERIES.filter(
+      (t) =>
+        !excludedSet.has(t.videoId) &&
+        (!currentTrackId || t.videoId !== currentTrackId) &&
+        !penalizedArtistKeys.has(normalizeArtistKey(t.artist))
+    );
+    return enforceArtistDiversityCap(fallbackEligible, 20, false);
+  }
+
+  return [];
 }
 
 export async function dismissRecommendation(videoId: string): Promise<void> {

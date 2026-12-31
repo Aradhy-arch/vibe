@@ -205,14 +205,21 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
 
                   <TouchableOpacity
                     onPress={handleUseCloudConfirm}
-                    style={[styles.dangerBtn, { backgroundColor: colors.red }]}
+                    style={[
+                      styles.dangerBtn,
+                      {
+                        backgroundColor: 'rgba(243, 139, 168, 0.14)',
+                        borderColor: 'rgba(243, 139, 168, 0.36)',
+                        borderWidth: 1,
+                      },
+                    ]}
                     disabled={isWorking}
                     activeOpacity={0.85}
                   >
                     {isWorking ? (
-                      <ActivityIndicator size="small" color={colors.canvas} />
+                      <ActivityIndicator size="small" color={colors.red} />
                     ) : (
-                      <Text style={[styles.dangerBtnText, { color: colors.canvas }]}>
+                      <Text style={[styles.dangerBtnText, { color: colors.red }]}>
                         Replace Local with Cloud
                       </Text>
                     )}

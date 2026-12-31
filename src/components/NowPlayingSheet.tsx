@@ -210,6 +210,7 @@ export const NowPlayingSheet: React.FC = () => {
   const [isLyricsVisible, setIsLyricsVisible] = useState(false);
   const [isQueueVisible, setIsQueueVisible] = useState(false);
   const [isSleepTimerVisible, setIsSleepTimerVisible] = useState(false);
+  const [isRemoveDownloadConfirmOpen, setIsRemoveDownloadConfirmOpen] = useState(false);
   const [customSleepMinutes, setCustomSleepMinutes] = useState('');
   const [lyrics, setLyrics] = useState<TrackLyrics | null>(null);
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
@@ -428,17 +429,31 @@ export const NowPlayingSheet: React.FC = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
 
     if (downloaded) {
-      await removeDownload(currentTrack.videoId);
+      setIsRemoveDownloadConfirmOpen(true);
     } else {
       await downloadTrack(currentTrack);
     }
   };
 
+  const confirmRemoveDownload = async () => {
+    if (!currentTrack) return;
+    setIsRemoveDownloadConfirmOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    await removeDownload(currentTrack.videoId);
+  };
+
   useEffect(() => {
-    if (!isNowPlayingExpanded || (!isSleepTimerVisible && !isAddToPlaylistVisible)) {
+    if (
+      !isNowPlayingExpanded ||
+      (!isSleepTimerVisible && !isAddToPlaylistVisible && !isRemoveDownloadConfirmOpen)
+    ) {
       return;
     }
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (isRemoveDownloadConfirmOpen) {
+        setIsRemoveDownloadConfirmOpen(false);
+        return true;
+      }
       if (isSleepTimerVisible) {
         setIsSleepTimerVisible(false);
         return true;
@@ -450,7 +465,7 @@ export const NowPlayingSheet: React.FC = () => {
       return false;
     });
     return () => sub.remove();
-  }, [isNowPlayingExpanded, isSleepTimerVisible, isAddToPlaylistVisible]);
+  }, [isNowPlayingExpanded, isSleepTimerVisible, isAddToPlaylistVisible, isRemoveDownloadConfirmOpen]);
 
   if (!currentTrack || !isNowPlayingExpanded) return null;
 
@@ -492,16 +507,37 @@ export const NowPlayingSheet: React.FC = () => {
           </TouchableOpacity>
 
           <GestureDetector gesture={dismissGesture}>
-            <View style={styles.headerCenterAbs} pointerEvents="box-none">
+            <View
+              style={[
+                styles.headerCenterAbs,
+                { left: s(74), right: s(74) },
+              ]}
+              pointerEvents="box-none"
+            >
               <View style={styles.headerGrabber} />
-              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                {isNewYear && <Sparkles size={10} color={colors.yellow} />}
-                <Text style={[styles.headerOverline, { color: colors.textSecondary }]}>
-                  {isNewYear ? '2027 • PLAYING NOW' : 'PLAYING NOW'}
+              <View style={styles.headerOverlineRow}>
+                {isNewYear && screenWidth >= 340 && (
+                  <Sparkles size={s(9)} color={colors.yellow} style={{ flexShrink: 0 }} />
+                )}
+                <Text
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                  style={[
+                    styles.headerOverline,
+                    { color: colors.textSecondary, fontSize: fs(10.5) },
+                  ]}
+                >
+                  {isNewYear ? '2027 • Playing Now' : 'Playing Now'}
                 </Text>
-                {isNewYear && <Sparkles size={10} color={colors.yellow} />}
+                {isNewYear && screenWidth >= 340 && (
+                  <Sparkles size={s(9)} color={colors.yellow} style={{ flexShrink: 0 }} />
+                )}
               </View>
-              <Text style={[styles.headerSource, { color: colors.mauve }]}>
+              <Text
+                numberOfLines={1}
+                style={[styles.headerSource, { color: colors.mauve, fontSize: fs(12) }]}
+              >
                 {isTrackLoading
                   ? 'Loading audio...'
                   : downloaded
@@ -1095,6 +1131,65 @@ export const NowPlayingSheet: React.FC = () => {
             </View>
           </View>
         )}
+
+        {/* Confirm Remove Downloaded Track Overlay */}
+        {isRemoveDownloadConfirmOpen && (
+          <View style={styles.confirmOverlayAbsolute}>
+            <Pressable
+              style={StyleSheet.absoluteFill}
+              onPress={() => setIsRemoveDownloadConfirmOpen(false)}
+            />
+            <View
+              style={[
+                styles.confirmModalBox,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                  padding: s(20),
+                  borderRadius: s(20),
+                },
+              ]}
+            >
+              <View
+                style={[
+                  styles.confirmIconWrap,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+              >
+                <Trash2 size={s(20)} color="rgba(243, 139, 168, 0.88)" />
+              </View>
+              <Text style={[styles.confirmTitle, { color: colors.textPrimary, fontSize: fs(18) }]}>
+                Remove Download?
+              </Text>
+              <Text style={[styles.confirmDesc, { color: colors.textSecondary, fontSize: fs(13.5) }]}>
+                Remove "{currentTrack.title}" from offline downloads? You can download it again anytime.
+              </Text>
+              <View style={styles.confirmActions}>
+                <TouchableOpacity
+                  onPress={() => setIsRemoveDownloadConfirmOpen(false)}
+                  style={[
+                    styles.confirmCancelBtn,
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.confirmCancelText, { color: colors.textSecondary, fontSize: fs(14) }]}>
+                    Cancel
+                  </Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  onPress={confirmRemoveDownload}
+                  style={styles.confirmRemoveBtn}
+                  activeOpacity={0.85}
+                >
+                  <Text style={[styles.confirmRemoveText, { color: colors.red, fontSize: fs(14) }]}>
+                    Remove
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        )}
     </View>
   );
 };
@@ -1124,10 +1219,18 @@ const styles = StyleSheet.create({
   },
   headerCenterAbs: {
     position: 'absolute',
-    left: 84,
-    right: 84,
+    left: 76,
+    right: 76,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  headerOverlineRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+    maxWidth: '100%',
   },
   headerIconBtn: {
     width: 38,
@@ -1157,10 +1260,12 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   headerOverline: {
-    fontSize: 10,
+    fontSize: 10.5,
     fontWeight: '700',
-    letterSpacing: 1.4,
+    letterSpacing: 0.6,
     color: Colors.textSecondary,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   headerSource: {
     fontSize: 12,
@@ -1587,6 +1692,70 @@ const styles = StyleSheet.create({
   sleepCustomSetText: {
     color: Colors.canvas,
     fontSize: 14,
+    fontWeight: '700',
+  },
+  confirmOverlayAbsolute: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 85,
+    backgroundColor: 'rgba(0, 0, 0, 0.72)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  confirmModalBox: {
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  confirmIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  confirmTitle: {
+    ...Typography.titleMedium,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  confirmDesc: {
+    ...Typography.body,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: {
+    fontWeight: '600',
+  },
+  confirmRemoveBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: 'rgba(243, 139, 168, 0.14)',
+    borderColor: 'rgba(243, 139, 168, 0.36)',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmRemoveText: {
     fontWeight: '700',
   },
 });

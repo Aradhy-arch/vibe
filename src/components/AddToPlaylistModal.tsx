@@ -176,8 +176,14 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
                 style={[styles.playlistRow, { borderBottomColor: colors.borderSubtle }]}
                 activeOpacity={0.7}
               >
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.playlistName, { color: colors.textPrimary }]} numberOfLines={1}>
+                <View style={{ flex: 1, minWidth: 0, marginRight: 8 }}>
+                  <Text
+                    style={[styles.playlistName, { color: colors.textPrimary }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                    ellipsizeMode="tail"
+                  >
                     {item.name}
                   </Text>
                   <Text style={[styles.playlistMeta, { color: colors.textSecondary }]}>

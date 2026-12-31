@@ -187,6 +187,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const [isBatchPaused, setIsBatchPaused] = useState(false);
   const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
+  const [downloadRemoveTarget, setDownloadRemoveTarget] = useState<PlaylistTrack | null>(null);
   const batchCancelRef = useRef(false);
   const batchPauseRef = useRef(false);
 
@@ -447,13 +448,21 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       return;
     }
     if (isDownloads) {
-      await removeDownload(item.videoId);
-      showToast(`Removed "${item.title}" from Downloads`);
+      setDownloadRemoveTarget(item);
       return;
     }
     await removeTrackFromPlaylist(item.id);
     setTracks((prev) => prev.filter((t) => t.id !== item.id));
     showToast(`Removed "${item.title}"`);
+  };
+
+  const confirmRemoveDownloadedTrack = async () => {
+    if (!downloadRemoveTarget) return;
+    const target = downloadRemoveTarget;
+    setDownloadRemoveTarget(null);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    await removeDownload(target.videoId);
+    showToast(`Removed "${target.title}" from Downloads`);
   };
 
   const handleDeletePlaylist = () => {
@@ -727,7 +736,13 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                   />
                 ) : isSpecialCollection ? (
                   <View style={styles.titleRow}>
-                    <Text style={[styles.playlistTitle, { fontSize: fs(23) }]} numberOfLines={2}>
+                    <Text
+                      style={[styles.playlistTitle, { fontSize: fs(23) }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      ellipsizeMode="tail"
+                    >
                       {isLikedSongs ? 'Liked Songs' : 'Downloads'}
                     </Text>
                   </View>
@@ -737,10 +752,16 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     style={styles.titleRow}
                     activeOpacity={0.75}
                   >
-                    <Text style={[styles.playlistTitle, { fontSize: fs(23) }]} numberOfLines={2}>
+                    <Text
+                      style={[styles.playlistTitle, { fontSize: fs(23) }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      ellipsizeMode="tail"
+                    >
                       {editedTitle}
                     </Text>
-                    <Edit2 size={s(15)} color={Colors.textSecondary} style={{ marginLeft: 8 }} />
+                    <Edit2 size={s(15)} color={Colors.textSecondary} style={{ marginLeft: 8, flexShrink: 0 }} />
                   </TouchableOpacity>
                 )}
 
@@ -1146,7 +1167,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
 
                     {!isSpecialCollection && (
                       <>
-                        <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
+                        <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>MANAGE</Text>
 
                         <TouchableOpacity
                           onPress={() => {
@@ -1157,14 +1178,14 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                           style={styles.menuItem}
                           activeOpacity={0.7}
                         >
-                          <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
-                            <Trash2 size={18} color={Colors.red} />
+                          <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated, borderColor: Colors.border, borderWidth: 1 }]}>
+                            <Trash2 size={18} color="rgba(243, 139, 168, 0.85)" />
                           </View>
                           <View style={styles.menuItemTextGroup}>
-                            <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
+                            <Text style={[styles.menuItemTitle, { color: Colors.textPrimary }]}>
                               Delete Playlist
                             </Text>
-                            <Text style={styles.menuItemSubtitle}>Permanently remove this playlist</Text>
+                            <Text style={styles.menuItemSubtitle}>Remove this playlist from your library</Text>
                           </View>
                         </TouchableOpacity>
                       </>
@@ -1306,13 +1327,13 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
             <TouchableWithoutFeedback>
               <View style={[styles.confirmModalBox, { padding: s(20), borderRadius: s(20) }]}>
                 <View style={styles.confirmIconWrap}>
-                  <Trash2 size={s(22)} color={Colors.red} />
+                  <Trash2 size={s(20)} color="rgba(243, 139, 168, 0.88)" />
                 </View>
                 <Text style={[styles.confirmTitle, { fontSize: fs(18) }]}>
                   Delete Playlist?
                 </Text>
                 <Text style={[styles.confirmDesc, { fontSize: fs(13.5) }]}>
-                  Are you sure you want to delete "{editedTitle}"? This removes the playlist permanently from your library.
+                  Are you sure you want to delete "{editedTitle}"? This removes the playlist from your library.
                 </Text>
                 <View style={styles.confirmActions}>
                   <TouchableOpacity
@@ -1328,6 +1349,48 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     activeOpacity={0.85}
                   >
                     <Text style={[styles.confirmDeleteText, { fontSize: fs(14) }]}>Delete</Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+
+      {/* Confirm Remove Downloaded Track Modal */}
+      <Modal
+        visible={!!downloadRemoveTarget}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDownloadRemoveTarget(null)}
+      >
+        <TouchableWithoutFeedback onPress={() => setDownloadRemoveTarget(null)}>
+          <View style={styles.linkModalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={[styles.confirmModalBox, { padding: s(20), borderRadius: s(20) }]}>
+                <View style={styles.confirmIconWrap}>
+                  <Trash2 size={s(20)} color="rgba(243, 139, 168, 0.88)" />
+                </View>
+                <Text style={[styles.confirmTitle, { fontSize: fs(18) }]}>
+                  Remove Download?
+                </Text>
+                <Text style={[styles.confirmDesc, { fontSize: fs(13.5) }]}>
+                  Remove "{downloadRemoveTarget?.title}" from offline downloads? You can download it again anytime.
+                </Text>
+                <View style={styles.confirmActions}>
+                  <TouchableOpacity
+                    onPress={() => setDownloadRemoveTarget(null)}
+                    style={styles.confirmCancelBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.confirmCancelText, { fontSize: fs(14) }]}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={confirmRemoveDownloadedTrack}
+                    style={styles.confirmDeleteBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.confirmDeleteText, { fontSize: fs(14) }]}>Remove</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1402,14 +1465,18 @@ const styles = StyleSheet.create({
   },
   heroTextCol: {
     flex: 1,
+    minWidth: 0,
+    flexShrink: 1,
   },
   titleRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexShrink: 1,
   },
   playlistTitle: {
     ...Typography.heroTitle,
     fontSize: 24,
+    flexShrink: 1,
   },
   editTitleInput: {
     ...Typography.heroTitle,
@@ -1638,16 +1705,16 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 380,
     backgroundColor: Colors.surface,
-    borderColor: Colors.borderAccent,
+    borderColor: Colors.border,
     borderWidth: 1,
     alignItems: 'center',
   },
   confirmIconWrap: {
-    width: 48,
-    height: 48,
-    borderRadius: 24,
-    backgroundColor: 'rgba(243, 139, 168, 0.14)',
-    borderColor: 'rgba(243, 139, 168, 0.35)',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
     borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
@@ -1682,19 +1749,21 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   confirmCancelText: {
-    color: Colors.textPrimary,
+    color: Colors.textSecondary,
     fontWeight: '600',
   },
   confirmDeleteBtn: {
     flex: 1,
     paddingVertical: 12,
     borderRadius: 12,
-    backgroundColor: Colors.red,
+    backgroundColor: 'rgba(243, 139, 168, 0.14)',
+    borderColor: 'rgba(243, 139, 168, 0.36)',
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
   confirmDeleteText: {
-    color: Colors.canvas,
-    fontWeight: '800',
+    color: Colors.red,
+    fontWeight: '700',
   },
 });

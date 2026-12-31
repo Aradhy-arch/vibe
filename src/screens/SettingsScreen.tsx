@@ -637,14 +637,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 style={[
                   styles.actionBtn,
                   {
-                    backgroundColor: 'rgba(243, 139, 168, 0.10)',
+                    backgroundColor: colors.surfaceElevated,
                     borderColor: colors.border,
                   },
                 ]}
                 activeOpacity={0.8}
               >
-                <Trash2 size={16} color={colors.red} />
-                <Text style={[styles.actionBtnText, { color: colors.red, fontSize: fs(13.5) }]}>
+                <Trash2 size={16} color="rgba(243, 139, 168, 0.85)" />
+                <Text style={[styles.actionBtnText, { color: colors.textPrimary, fontSize: fs(13.5) }]}>
                   Clear Recently Played Songs
                 </Text>
               </TouchableOpacity>
@@ -968,21 +968,16 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 <View
                   style={[
                     styles.modalIconWrap,
-                    confirmDialog.isDestructive
-                      ? {
-                          backgroundColor: 'rgba(243, 139, 168, 0.15)',
-                          borderColor: colors.red,
-                        }
-                      : {
-                          backgroundColor: colors.mauveGlow,
-                          borderColor: colors.peach,
-                        },
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                    },
                   ]}
                 >
                   {confirmDialog.isDestructive ? (
-                    <AlertTriangle size={24} color={colors.red} />
+                    <AlertTriangle size={22} color="rgba(243, 139, 168, 0.88)" />
                   ) : (
-                    <RotateCcw size={24} color={colors.peach} />
+                    <RotateCcw size={22} color={colors.mauve} />
                   )}
                 </View>
                 <TouchableOpacity
@@ -1006,11 +1001,11 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                   onPress={() => setConfirmDialog(null)}
                   style={[
                     styles.modalCancelBtn,
-                    { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                    { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
                   ]}
                   activeOpacity={0.8}
                 >
-                  <Text style={[styles.modalCancelText, { color: colors.textPrimary }]}>
+                  <Text style={[styles.modalCancelText, { color: colors.textSecondary }]}>
                     Cancel
                   </Text>
                 </TouchableOpacity>
@@ -1020,12 +1015,22 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                   style={[
                     styles.modalConfirmBtn,
                     confirmDialog.isDestructive
-                      ? { backgroundColor: colors.red, borderColor: colors.red }
-                      : { backgroundColor: colors.peach, borderColor: colors.peach },
+                      ? {
+                          backgroundColor: 'rgba(243, 139, 168, 0.14)',
+                          borderColor: 'rgba(243, 139, 168, 0.36)',
+                        }
+                      : { backgroundColor: colors.mauve, borderColor: colors.mauve },
                   ]}
                   activeOpacity={0.8}
                 >
-                  <Text style={[styles.modalConfirmText, { color: colors.canvas }]}>
+                  <Text
+                    style={[
+                      styles.modalConfirmText,
+                      {
+                        color: confirmDialog.isDestructive ? colors.red : colors.canvas,
+                      },
+                    ]}
+                  >
                     {confirmDialog.confirmLabel}
                   </Text>
                 </TouchableOpacity>
@@ -1259,16 +1264,12 @@ const styles = StyleSheet.create({
   },
   modalCard: {
     width: '100%',
+    maxWidth: 380,
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
-    borderWidth: 1.5,
-    borderRadius: 24,
-    padding: 22,
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 10 },
-    shadowOpacity: 0.5,
-    shadowRadius: 18,
-    elevation: 10,
+    borderWidth: 1,
+    borderRadius: 20,
+    padding: 20,
   },
   modalIconRow: {
     flexDirection: 'row',
