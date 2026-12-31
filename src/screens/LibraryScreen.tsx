@@ -279,7 +279,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </View>
         </View>
 
-        {/* Segmented Tabs: Playlists | Downloaded (Liked removed) */}
+        {/* Segmented Tabs: Playlists | Downloaded */}
         <View style={styles.tabBar}>
           <View
             style={[
