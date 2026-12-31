@@ -7,6 +7,7 @@ import {
 } from 'react-native';
 import { Search as SearchIcon, Settings as SettingsIcon, X as ClearIcon } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors } from '../theme/catppuccin';
 
 interface TopSearchBarProps {
@@ -20,6 +21,7 @@ export const TopSearchBar: React.FC<TopSearchBarProps> = ({
   onOpenSettings,
   isSearching,
 }) => {
+  const { s, fs } = useResponsive();
   const [query, setQuery] = useState('');
 
   // Debounce search query changes by 350ms
@@ -42,11 +44,11 @@ export const TopSearchBar: React.FC<TopSearchBarProps> = ({
   };
 
   return (
-    <View style={styles.container}>
-      <View style={styles.searchPill}>
-        <SearchIcon size={18} color={Colors.textSecondary} style={styles.searchIcon} />
+    <View style={[styles.container, { paddingHorizontal: s(16), gap: s(10) }]}>
+      <View style={[styles.searchPill, { height: s(42), paddingHorizontal: s(13) }]}>
+        <SearchIcon size={s(17)} color={Colors.textSecondary} style={styles.searchIcon} />
         <TextInput
-          style={styles.input}
+          style={[styles.input, { fontSize: fs(14.5) }]}
           placeholder="Search..."
           placeholderTextColor={Colors.textMuted}
           value={query}

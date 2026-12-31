@@ -24,6 +24,7 @@ import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { VibeLogo } from '../components/VibeLogo';
 import { seedPreferenceWeights, updateAppProfile } from '../db/database';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
 
 interface OnboardingScreenProps {
@@ -70,6 +71,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   onComplete,
   onGoogleSignIn,
 }) => {
+  const { s, fs, isCompact } = useResponsive();
+  const artistTileWidth = isCompact ? '48%' : '31%';
   const [step, setStep] = useState<number>(1);
   const [displayName, setDisplayName] = useState<string>('');
   const [selectedLanguages, setSelectedLanguages] = useState<string[]>([]);
@@ -205,7 +208,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
   };
 
   return (
-    <SafeAreaView style={styles.container}>
+    <SafeAreaView style={[styles.container, { paddingHorizontal: s(20) }]}>
       {/* Progress Dots */}
       <View style={styles.progressRow}>
         {[1, 2, 3, 4, 5].map((dot) => (
@@ -357,7 +360,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                     <TouchableOpacity
                       key={artist}
                       onPress={() => toggleItem(selectedArtists, setSelectedArtists, artist)}
-                      style={[styles.artistTile, selected && styles.artistTileSelected]}
+                      style={[styles.artistTile, { width: artistTileWidth }, selected && styles.artistTileSelected]}
                       activeOpacity={0.8}
                     >
                       <View style={[styles.artistAvatar, selected && styles.artistAvatarSelected]}>
@@ -388,7 +391,7 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
                 </Text>
               </TouchableOpacity>
               <TouchableOpacity onPress={() => goToStep(4)} style={styles.skipBtn}>
-                <Text style={styles.skipText}>Skip if you don't care about artists</Text>
+                <Text style={styles.skipText}>Skip</Text>
               </TouchableOpacity>
             </View>
           </Animated.View>
@@ -452,8 +455,8 @@ export const OnboardingScreen: React.FC<OnboardingScreenProps> = ({
               <Animated.View style={[styles.rocketCircle, rocketAnimatedStyle]}>
                 <Rocket size={40} color={Colors.mauve} />
               </Animated.View>
-              <Text style={styles.doneHeadline}>You're All Set</Text>
-              <Text style={styles.doneSubtext}>
+              <Text style={[styles.doneHeadline, { fontSize: fs(28) }]}>You're All Set</Text>
+              <Text style={[styles.doneSubtext, { fontSize: fs(14.5) }]}>
                 {displayName.trim()
                   ? `Welcome, ${displayName.trim()}. Your offline-first music library is ready.`
                   : 'Your offline-first music library is ready.'}

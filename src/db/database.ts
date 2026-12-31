@@ -594,6 +594,8 @@ export async function getSettings(): Promise<AppSettings> {
   const smartAudioMatch = map.get('smart_audio_match') !== 'false';
   const loopEnabled = map.get('loop_enabled') === 'true';
   const newYearTheme = map.get('new_year_2027_theme') !== 'false';
+  const pinLikedToHome = map.get('pin_liked_to_home') === 'true';
+  const pinDownloadsToHome = map.get('pin_downloads_to_home') === 'true';
 
   return {
     keepPlayingOnClose: keepPlaying,
@@ -601,6 +603,8 @@ export async function getSettings(): Promise<AppSettings> {
     smartAudioMatch,
     loopEnabled,
     newYearTheme,
+    pinLikedToHome,
+    pinDownloadsToHome,
   };
 }
 
@@ -618,11 +622,32 @@ export async function updateSetting<K extends keyof AppSettings>(
       ? 'smart_audio_match'
       : key === 'newYearTheme'
       ? 'new_year_2027_theme'
+      : key === 'pinLikedToHome'
+      ? 'pin_liked_to_home'
+      : key === 'pinDownloadsToHome'
+      ? 'pin_downloads_to_home'
       : 'loop_enabled';
 
   await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
     dbKey,
     String(value),
+  ]);
+}
+
+export async function getSettingValue(key: string): Promise<string | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<{ value: string }>(
+    'SELECT value FROM settings WHERE key = ?',
+    [key]
+  );
+  return row ? row.value : null;
+}
+
+export async function setSettingValue(key: string, value: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+    key,
+    value,
   ]);
 }
 

@@ -14,6 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { getPlaylistsContainingTrack } from '../db/database';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 
@@ -32,6 +33,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
 }) => {
   const { playlists, createPlaylist, addTrackToPlaylist, showToast } = usePlayer();
   const { colors } = useAppTheme();
+  const { s, fs } = useResponsive();
   const accentCol = colors.mauve;
   const accentBg = colors.mauveGlow;
   const [isCreatingNew, setIsCreatingNew] = useState(false);
@@ -92,7 +94,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({
       <View
         style={[
           styles.modalContent,
-          { backgroundColor: colors.surface, borderColor: colors.border },
+          { backgroundColor: colors.surface, borderColor: colors.border, padding: s(18), borderRadius: s(20) },
         ]}
       >
         <View style={styles.header}>

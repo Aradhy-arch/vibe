@@ -15,7 +15,7 @@ export const LikedSongsBadge: React.FC<LikedSongsBadgeProps> = React.memo(
 
     return (
       <LinearGradient
-        colors={['#CBA6F7', '#9B72CF']}
+        colors={['#B4BEFE', '#CBA6F7']}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
         style={[
@@ -29,8 +29,8 @@ export const LikedSongsBadge: React.FC<LikedSongsBadgeProps> = React.memo(
       >
         <Heart
           size={resolvedIconSize}
-          color="#11111B"
-          fill="#11111B"
+          color="#FFFFFF"
+          fill="#FFFFFF"
         />
       </LinearGradient>
     );

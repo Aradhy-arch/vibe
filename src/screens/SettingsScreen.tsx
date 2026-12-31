@@ -1,7 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   Modal,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -15,6 +17,7 @@ import {
   ArrowLeft,
   Check,
   CheckCircle2,
+  ChevronRight,
   Cloud,
   Database,
   DownloadCloud,
@@ -35,6 +38,7 @@ import { CloudConflictModal } from '../components/CloudConflictModal';
 import { VibeLogo } from '../components/VibeLogo';
 import { getAppProfile } from '../db/database';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { clearAllDismissed } from '../services/audioService';
 import {
   CloudBackupSnapshot,
@@ -61,6 +65,25 @@ type UpdateStatusState =
   | 'unavailable'
   | 'error';
 
+type SettingsPage =
+  | 'hub'
+  | 'appearance'
+  | 'playback'
+  | 'storage'
+  | 'cloud'
+  | 'updates'
+  | 'about';
+
+const PAGE_TITLES: Record<SettingsPage, string> = {
+  hub: 'Settings',
+  appearance: 'Appearance',
+  playback: 'Music & Playback',
+  storage: 'Storage & History',
+  cloud: 'Cloud Save',
+  updates: 'App Updates',
+  about: 'About Vibe',
+};
+
 interface SettingsScreenProps {
   onBack: () => void;
 }
@@ -77,6 +100,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists } = usePlayer();
   const { colors, isNewYear } = useAppTheme();
+  const { s, fs, vs } = useResponsive();
+  const [activePage, setActivePage] = useState<SettingsPage>('hub');
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
   const [updateStatus, setUpdateStatus] = useState<UpdateStatusState>('idle');
   const [updateMessage, setUpdateMessage] = useState<string>('');
@@ -305,6 +330,80 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
   const seekOptions: SeekStep[] = [5, 10, 15];
 
+  useEffect(() => {
+    if (Platform.OS !== 'android' || activePage === 'hub') return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      setActivePage('hub');
+      return true;
+    });
+    return () => sub.remove();
+  }, [activePage]);
+
+  const handleBackNavigation = () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (activePage !== 'hub') {
+      setActivePage('hub');
+    } else {
+      onBack();
+    }
+  };
+
+  const openSubPage = (page: SettingsPage) => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    setActivePage(page);
+  };
+
+  const hubCategories: {
+    page: SettingsPage;
+    title: string;
+    subtitle: string;
+    icon: React.ReactNode;
+    iconBg: string;
+  }[] = [
+    {
+      page: 'appearance',
+      title: 'Appearance',
+      subtitle: 'New Year 2027 theme & accents',
+      icon: <Sparkles size={s(19)} color={colors.mauve} />,
+      iconBg: 'rgba(203, 166, 247, 0.14)',
+    },
+    {
+      page: 'playback',
+      title: 'Music & Playback',
+      subtitle: 'Background playback, seek step & audio match',
+      icon: <Volume2 size={s(19)} color={colors.sapphire} />,
+      iconBg: 'rgba(137, 180, 250, 0.14)',
+    },
+    {
+      page: 'storage',
+      title: 'Storage & History',
+      subtitle: 'Recently played & recommendation resets',
+      icon: <Database size={s(19)} color={colors.peach} />,
+      iconBg: 'rgba(250, 179, 135, 0.14)',
+    },
+    {
+      page: 'cloud',
+      title: 'Cloud Save',
+      subtitle: cloudUserId ? 'Connected to Google backup' : 'Optional backup for library & likes',
+      icon: <Cloud size={s(19)} color={colors.mauve} />,
+      iconBg: 'rgba(203, 166, 247, 0.14)',
+    },
+    {
+      page: 'updates',
+      title: 'App Updates',
+      subtitle: 'Over-the-air updates & channel info',
+      icon: <DownloadCloud size={s(19)} color={colors.green} />,
+      iconBg: 'rgba(166, 227, 161, 0.14)',
+    },
+    {
+      page: 'about',
+      title: 'About',
+      subtitle: 'Purity, identity & creator credits',
+      icon: <ShieldCheck size={s(19)} color={colors.sapphire} />,
+      iconBg: 'rgba(116, 199, 236, 0.14)',
+    },
+  ];
+
   return (
     <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       {/* Top Bar */}
@@ -312,476 +411,514 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         style={[
           styles.topBar,
           {
-            paddingTop: Math.max(insets.top, 12) + 6,
+            paddingHorizontal: s(16),
+            paddingVertical: vs(11),
+            paddingTop: Math.max(insets.top, 12) + 4,
             borderBottomColor: colors.borderSubtle,
           },
         ]}
       >
         <TouchableOpacity
-          onPress={onBack}
+          onPress={handleBackNavigation}
           style={styles.backBtn}
           hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+          accessibilityLabel={activePage === 'hub' ? 'Close Settings' : 'Back to Settings'}
         >
-          <ArrowLeft size={22} color={colors.textPrimary} />
+          <ArrowLeft size={s(21)} color={colors.textPrimary} />
         </TouchableOpacity>
-        <Text style={[styles.topBarTitle, { color: colors.textPrimary }]}>Settings</Text>
-        <View style={{ width: 22 }} />
+        <Text
+          style={[styles.topBarTitle, { color: colors.textPrimary, fontSize: fs(17.5) }]}
+          numberOfLines={1}
+        >
+          {PAGE_TITLES[activePage]}
+        </Text>
+        <View style={{ width: s(32) }} />
       </View>
 
       <ScrollView
         contentContainerStyle={[
           styles.scrollContent,
-          { paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 40 },
+          { padding: s(18), paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + vs(40) },
         ]}
         showsVerticalScrollIndicator={false}
       >
-        {/* APPEARANCE SECTION */}
-        <View style={styles.sectionHeaderRow}>
-          <Sparkles size={18} color={colors.mauve} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Appearance</Text>
-        </View>
-
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.settingMainRow}>
-            <View style={styles.settingTextGroup}>
-              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-                New Year 2027 Theme
-              </Text>
-              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-                Catppuccin Mocha Mauve with firework bursts, star twinkles & gold confetti.
-              </Text>
-            </View>
-            <Switch
-              value={settings.newYearTheme}
-              onValueChange={handleNewYearThemeToggle}
-              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
-              thumbColor={settings.newYearTheme ? colors.peach : colors.textMuted}
-            />
-          </View>
-        </View>
-
-        {/* MUSIC & PLAYBACK SECTION */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 10 }]}>
-          <Volume2 size={18} color={colors.mauve} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Music & Playback</Text>
-        </View>
-
-        {/* 1. Keep Playing When Closed Toggle */}
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.settingMainRow}>
-            <View style={styles.settingTextGroup}>
-              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-                Keep Playing When Closed
-              </Text>
-              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-                Keeps audio playing seamlessly via the background MediaSession service even when vibe is closed from Recent Apps.
-              </Text>
-            </View>
-            <Switch
-              value={settings.keepPlayingOnClose}
-              onValueChange={handleKeepPlayingToggle}
-              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
-              thumbColor={settings.keepPlayingOnClose ? colors.canvas : colors.textMuted}
-            />
-          </View>
-        </View>
-
-        {/* 2. Seek Step Selector */}
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>Seek Step</Text>
-          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-            Sets the jump duration for the quick-seek forward/backward pills in Now Playing.
-          </Text>
-          <View style={styles.pillSelectorRow}>
-            {seekOptions.map((opt) => {
-              const isSelected = settings.seekStep === opt;
-              return (
-                <TouchableOpacity
-                  key={opt}
-                  onPress={() => handleSeekStepSelect(opt)}
+        {activePage === 'hub' && (
+          <View style={styles.hubList}>
+            {hubCategories.map((cat) => (
+              <TouchableOpacity
+                key={cat.page}
+                onPress={() => openSubPage(cat.page)}
+                style={[
+                  styles.hubRowCard,
+                  {
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                    padding: s(14),
+                    borderRadius: s(16),
+                  },
+                ]}
+                activeOpacity={0.8}
+              >
+                <View
                   style={[
-                    styles.selectorPill,
-                    { backgroundColor: colors.surfacePill, borderColor: colors.border },
-                    isSelected && {
-                      borderColor: colors.mauve,
-                      backgroundColor: colors.mauveGlow,
+                    styles.hubIconWrap,
+                    {
+                      backgroundColor: cat.iconBg,
+                      width: s(40),
+                      height: s(40),
+                      borderRadius: s(12),
                     },
                   ]}
-                  activeOpacity={0.8}
                 >
+                  {cat.icon}
+                </View>
+                <View style={styles.hubTextGroup}>
                   <Text
-                    style={[
-                      styles.selectorPillText,
-                      { color: colors.textSecondary },
-                      isSelected && { color: colors.mauve, fontWeight: '700' },
-                    ]}
+                    style={[styles.hubRowTitle, { color: colors.textPrimary, fontSize: fs(15) }]}
+                    numberOfLines={1}
                   >
-                    ±{opt}s
+                    {cat.title}
                   </Text>
-                  {isSelected && <Check size={14} color={colors.mauve} style={{ marginLeft: 4 }} />}
-                </TouchableOpacity>
-              );
-            })}
+                  <Text
+                    style={[styles.hubRowSub, { color: colors.textSecondary, fontSize: fs(12) }]}
+                    numberOfLines={1}
+                  >
+                    {cat.subtitle}
+                  </Text>
+                </View>
+                <ChevronRight size={s(18)} color={colors.textMuted} />
+              </TouchableOpacity>
+            ))}
           </View>
-        </View>
+        )}
 
-        {/* 3. Smart Audio Match */}
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.settingMainRow}>
-            <View style={styles.settingTextGroup}>
-              <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-                Smart Audio Match
-              </Text>
-              <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-                Prioritizes pure official song audio tracks and studio recordings over music videos and live covers.
-              </Text>
+        {/* APPEARANCE SUB-SCREEN */}
+        {activePage === 'appearance' && (
+          <View
+            style={[
+              styles.settingCard,
+              { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+            ]}
+          >
+            <View style={styles.settingMainRow}>
+              <View style={styles.settingTextGroup}>
+                <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                  New Year 2027 Theme
+                </Text>
+                <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                  Catppuccin Mocha Mauve with firework bursts, star twinkles & gold confetti.
+                </Text>
+              </View>
+              <Switch
+                value={settings.newYearTheme}
+                onValueChange={handleNewYearThemeToggle}
+                trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+                thumbColor={settings.newYearTheme ? colors.peach : colors.textMuted}
+              />
             </View>
-            <Switch
-              value={settings.smartAudioMatch}
-              onValueChange={handleSmartAudioMatchToggle}
-              trackColor={{ false: colors.surfacePill, true: colors.mauve }}
-              thumbColor={settings.smartAudioMatch ? colors.canvas : colors.textMuted}
-            />
           </View>
-        </View>
+        )}
 
-        {/* STORAGE & CACHE SECTION */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <Database size={18} color={colors.peach} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-            Storage & History
-          </Text>
-        </View>
-
-        {/* 4. Clear Recently Played */}
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-            Recently Played History
-          </Text>
-          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-            Clear your local recent playback log and reset the Quick Resume horizontal strip.
-          </Text>
-          <TouchableOpacity
-            onPress={promptClearRecents}
-            style={[
-              styles.actionBtn,
-              {
-                backgroundColor: 'rgba(243, 139, 168, 0.10)',
-                borderColor: colors.border,
-              },
-            ]}
-            activeOpacity={0.8}
-          >
-            <Trash2 size={16} color={colors.red} />
-            <Text style={[styles.actionBtnText, { color: colors.red }]}>
-              Clear Recently Played Songs
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* 5. Clear Dismissed Recommendations */}
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-            Recommendations History
-          </Text>
-          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-            Clear your swipe-dismissed tracks database to bring all previously skipped songs back into rotation.
-          </Text>
-          <TouchableOpacity
-            onPress={promptClearDismissed}
-            style={[
-              styles.actionBtn,
-              { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
-            ]}
-            activeOpacity={0.8}
-          >
-            <RotateCcw size={16} color={colors.peach} />
-            <Text style={[styles.actionBtnText, { color: colors.peach }]}>
-              Reset Dismissed Recommendations
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* APP UPDATES SECTION */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <DownloadCloud size={18} color={colors.green} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>App Updates</Text>
-        </View>
-
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-            Over-the-Air Updates
-          </Text>
-          <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-            Check for crash fixes and UI improvements directly over EAS Update without reinstalling the APK.
-          </Text>
-          <Text style={[styles.updateMetaText, { color: colors.textMuted }]}>
-            Channel: {currentChannel} • {currentUpdateLabel}
-          </Text>
-
-          {updateMessage.length > 0 && (
+        {/* MUSIC & PLAYBACK SUB-SCREEN */}
+        {activePage === 'playback' && (
+          <>
             <View
               style={[
-                styles.updateStatusBanner,
-                { backgroundColor: colors.surfacePill, borderColor: colors.border },
-                updateStatus === 'error' && {
-                  backgroundColor: 'rgba(243, 139, 168, 0.08)',
-                },
-                (updateStatus === 'ready' || updateStatus === 'upToDate') && {
-                  backgroundColor: colors.surfaceElevated,
-                },
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
               ]}
             >
-              {updateStatus === 'upToDate' || updateStatus === 'ready' ? (
-                <CheckCircle2 size={15} color={colors.green} />
-              ) : updateStatus === 'error' ? (
-                <AlertTriangle size={15} color={colors.red} />
-              ) : (
-                <RefreshCw size={15} color={colors.mauve} />
-              )}
-              <Text style={[styles.updateStatusText, { color: colors.textPrimary }]}>
-                {updateMessage}
-              </Text>
+              <View style={styles.settingMainRow}>
+                <View style={styles.settingTextGroup}>
+                  <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                    Keep Playing When Closed
+                  </Text>
+                  <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                    Keeps audio playing seamlessly via the background MediaSession service even when vibe is closed from Recent Apps.
+                  </Text>
+                </View>
+                <Switch
+                  value={settings.keepPlayingOnClose}
+                  onValueChange={handleKeepPlayingToggle}
+                  trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+                  thumbColor={settings.keepPlayingOnClose ? colors.canvas : colors.textMuted}
+                />
+              </View>
             </View>
-          )}
 
-          {updateStatus === 'ready' ? (
-            <TouchableOpacity
-              onPress={handleApplyUpdate}
+            <View
               style={[
-                styles.actionBtn,
-                { backgroundColor: colors.mauve, borderColor: colors.mauve },
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
               ]}
-              activeOpacity={0.8}
             >
-              <RotateCcw size={16} color={colors.canvas} />
-              <Text style={[styles.actionBtnText, { color: colors.canvas }]}>
-                Restart & Apply Update
+              <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                Seek Step
               </Text>
-            </TouchableOpacity>
-          ) : (
-            <TouchableOpacity
-              onPress={handleCheckForUpdates}
-              disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
+              <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Sets the jump duration for the quick-seek forward/backward pills in Now Playing.
+              </Text>
+              <View style={styles.pillSelectorRow}>
+                {seekOptions.map((opt) => {
+                  const isSelected = settings.seekStep === opt;
+                  return (
+                    <TouchableOpacity
+                      key={opt}
+                      onPress={() => handleSeekStepSelect(opt)}
+                      style={[
+                        styles.selectorPill,
+                        { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                        isSelected && {
+                          borderColor: colors.mauve,
+                          backgroundColor: colors.mauveGlow,
+                        },
+                      ]}
+                      activeOpacity={0.8}
+                    >
+                      <Text
+                        style={[
+                          styles.selectorPillText,
+                          { color: colors.textSecondary, fontSize: fs(13.5) },
+                          isSelected && { color: colors.mauve, fontWeight: '700' },
+                        ]}
+                      >
+                        ±{opt}s
+                      </Text>
+                      {isSelected && <Check size={14} color={colors.mauve} style={{ marginLeft: 4 }} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            </View>
+
+            <View
               style={[
-                styles.actionBtn,
-                {
-                  backgroundColor: colors.mauveGlow,
-                  borderColor: colors.borderAccent,
-                },
-                (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.7 },
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
               ]}
-              activeOpacity={0.8}
             >
-              {updateStatus === 'checking' || updateStatus === 'downloading' ? (
-                <ActivityIndicator size="small" color={colors.mauve} />
-              ) : (
-                <RefreshCw size={16} color={colors.mauve} />
-              )}
-              <Text style={[styles.actionBtnText, { color: colors.mauve }]}>
-                {updateStatus === 'checking'
-                  ? 'Checking for Updates...'
-                  : updateStatus === 'downloading'
-                    ? 'Downloading Update...'
-                    : 'Check for Updates'}
+              <View style={styles.settingMainRow}>
+                <View style={styles.settingTextGroup}>
+                  <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                    Smart Audio Match
+                  </Text>
+                  <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                    Prioritizes pure official song audio tracks and studio recordings over music videos and live covers.
+                  </Text>
+                </View>
+                <Switch
+                  value={settings.smartAudioMatch}
+                  onValueChange={handleSmartAudioMatchToggle}
+                  trackColor={{ false: colors.surfacePill, true: colors.mauve }}
+                  thumbColor={settings.smartAudioMatch ? colors.canvas : colors.textMuted}
+                />
+              </View>
+            </View>
+          </>
+        )}
+
+        {/* STORAGE & HISTORY SUB-SCREEN */}
+        {activePage === 'storage' && (
+          <>
+            <View
+              style={[
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+              ]}
+            >
+              <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                Recently Played History
               </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* CLOUD SAVE SECTION */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <Cloud size={18} color={colors.mauve} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Cloud Save</Text>
-        </View>
-
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View>
-            <Text style={[styles.settingLabel, { color: colors.textPrimary }]}>
-              {cloudUserId ? 'Connected to Google' : 'Offline Local Mode'}
-            </Text>
-            <Text style={[styles.settingDesc, { color: colors.textSecondary }]}>
-              {cloudUserId
-                ? `${cloudEmail ? `${cloudEmail} • ` : ''}${
-                    lastSyncedAt
-                      ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
-                      : 'Ready to sync (auto-syncs every 2 days)'
-                  }`
-                : 'Optional backup for playlists, likes & taste profile. Audio files stay local.'}
-            </Text>
-            {cloudError && (
-              <Text style={[styles.settingDesc, { color: colors.red, marginTop: 6 }]}>
-                {cloudError}
+              <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Clear your local recent playback log and reset the Quick Resume grid on Home.
               </Text>
-            )}
-          </View>
-
-          {cloudUserId ? (
-            <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
               <TouchableOpacity
-                onPress={handleSyncNow}
-                disabled={isCloudBusy}
+                onPress={promptClearRecents}
+                style={[
+                  styles.actionBtn,
+                  {
+                    backgroundColor: 'rgba(243, 139, 168, 0.10)',
+                    borderColor: colors.border,
+                  },
+                ]}
+                activeOpacity={0.8}
+              >
+                <Trash2 size={16} color={colors.red} />
+                <Text style={[styles.actionBtnText, { color: colors.red, fontSize: fs(13.5) }]}>
+                  Clear Recently Played Songs
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View
+              style={[
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+              ]}
+            >
+              <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                Recommendations History
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Clear your swipe-dismissed tracks database to bring all previously skipped songs back into rotation.
+              </Text>
+              <TouchableOpacity
+                onPress={promptClearDismissed}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: colors.surfaceElevated, borderColor: colors.border },
+                ]}
+                activeOpacity={0.8}
+              >
+                <RotateCcw size={16} color={colors.peach} />
+                <Text style={[styles.actionBtnText, { color: colors.peach, fontSize: fs(13.5) }]}>
+                  Reset Dismissed Recommendations
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </>
+        )}
+
+        {/* APP UPDATES SUB-SCREEN */}
+        {activePage === 'updates' && (
+          <View
+            style={[
+              styles.settingCard,
+              { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+            ]}
+          >
+            <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+              Over-the-Air Updates
+            </Text>
+            <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+              Check for crash fixes and UI improvements directly over EAS Update without reinstalling the APK.
+            </Text>
+            <Text style={[styles.updateMetaText, { color: colors.textMuted, fontSize: fs(12) }]}>
+              Channel: {currentChannel} • {currentUpdateLabel}
+            </Text>
+
+            {updateMessage.length > 0 && (
+              <View
+                style={[
+                  styles.updateStatusBanner,
+                  { backgroundColor: colors.surfacePill, borderColor: colors.border },
+                  updateStatus === 'error' && {
+                    backgroundColor: 'rgba(243, 139, 168, 0.08)',
+                  },
+                  (updateStatus === 'ready' || updateStatus === 'upToDate') && {
+                    backgroundColor: colors.surfaceElevated,
+                  },
+                ]}
+              >
+                {updateStatus === 'upToDate' || updateStatus === 'ready' ? (
+                  <CheckCircle2 size={15} color={colors.green} />
+                ) : updateStatus === 'error' ? (
+                  <AlertTriangle size={15} color={colors.red} />
+                ) : (
+                  <RefreshCw size={15} color={colors.mauve} />
+                )}
+                <Text style={[styles.updateStatusText, { color: colors.textPrimary, fontSize: fs(12.5) }]}>
+                  {updateMessage}
+                </Text>
+              </View>
+            )}
+
+            {updateStatus === 'ready' ? (
+              <TouchableOpacity
+                onPress={handleApplyUpdate}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: colors.mauve, borderColor: colors.mauve },
+                ]}
+                activeOpacity={0.8}
+              >
+                <RotateCcw size={16} color={colors.canvas} />
+                <Text style={[styles.actionBtnText, { color: colors.canvas, fontSize: fs(13.5) }]}>
+                  Restart & Apply Update
+                </Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                onPress={handleCheckForUpdates}
+                disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
                 style={[
                   styles.actionBtn,
                   {
                     backgroundColor: colors.mauveGlow,
                     borderColor: colors.borderAccent,
-                    flex: 1,
-                    marginTop: 0,
                   },
+                  (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.7 },
+                ]}
+                activeOpacity={0.8}
+              >
+                {updateStatus === 'checking' || updateStatus === 'downloading' ? (
+                  <ActivityIndicator size="small" color={colors.mauve} />
+                ) : (
+                  <RefreshCw size={16} color={colors.mauve} />
+                )}
+                <Text style={[styles.actionBtnText, { color: colors.mauve, fontSize: fs(13.5) }]}>
+                  {updateStatus === 'checking'
+                    ? 'Checking for Updates...'
+                    : updateStatus === 'downloading'
+                      ? 'Downloading Update...'
+                      : 'Check for Updates'}
+                </Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        )}
+
+        {/* CLOUD SAVE SUB-SCREEN */}
+        {activePage === 'cloud' && (
+          <View
+            style={[
+              styles.settingCard,
+              { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+            ]}
+          >
+            <View>
+              <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
+                {cloudUserId ? 'Connected to Google' : 'Offline Local Mode'}
+              </Text>
+              <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                {cloudUserId
+                  ? `${cloudEmail ? `${cloudEmail} • ` : ''}${
+                      lastSyncedAt
+                        ? `Last synced ${new Date(lastSyncedAt).toLocaleString()}`
+                        : 'Ready to sync'
+                    }`
+                  : 'Optional backup for playlists, likes & taste profile. Audio files stay local.'}
+              </Text>
+              {cloudError && (
+                <Text style={[styles.settingDesc, { color: colors.red, marginTop: 6, fontSize: fs(12.5) }]}>
+                  {cloudError}
+                </Text>
+              )}
+            </View>
+
+            {cloudUserId ? (
+              <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
+                <TouchableOpacity
+                  onPress={handleSyncNow}
+                  disabled={isCloudBusy}
+                  style={[
+                    styles.actionBtn,
+                    {
+                      backgroundColor: colors.mauveGlow,
+                      borderColor: colors.borderAccent,
+                      flex: 1,
+                      marginTop: 0,
+                    },
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  {isCloudBusy ? (
+                    <ActivityIndicator size="small" color={colors.mauve} />
+                  ) : (
+                    <RefreshCw size={15} color={colors.mauve} />
+                  )}
+                  <Text style={[styles.actionBtnText, { color: colors.mauve, fontSize: fs(13.5) }]}>
+                    Sync Now
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  onPress={handleCloudSignOut}
+                  disabled={isCloudBusy}
+                  style={[
+                    styles.actionBtn,
+                    {
+                      backgroundColor: colors.surfaceElevated,
+                      borderColor: colors.border,
+                      flex: 1,
+                      marginTop: 0,
+                    },
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  <LogOut size={15} color={colors.textSecondary} />
+                  <Text style={[styles.actionBtnText, { color: colors.textSecondary, fontSize: fs(13.5) }]}>
+                    Sign Out
+                  </Text>
+                </TouchableOpacity>
+              </View>
+            ) : (
+              <TouchableOpacity
+                onPress={handleCloudSignIn}
+                disabled={isCloudBusy}
+                style={[
+                  styles.actionBtn,
+                  { backgroundColor: colors.mauveGlow, borderColor: colors.borderAccent },
                 ]}
                 activeOpacity={0.8}
               >
                 {isCloudBusy ? (
                   <ActivityIndicator size="small" color={colors.mauve} />
                 ) : (
-                  <RefreshCw size={15} color={colors.mauve} />
+                  <Cloud size={16} color={colors.mauve} />
                 )}
-                <Text style={[styles.actionBtnText, { color: colors.mauve }]}>Sync Now</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={handleCloudSignOut}
-                disabled={isCloudBusy}
-                style={[
-                  styles.actionBtn,
-                  {
-                    backgroundColor: colors.surfaceElevated,
-                    borderColor: colors.border,
-                    flex: 1,
-                    marginTop: 0,
-                  },
-                ]}
-                activeOpacity={0.8}
-              >
-                <LogOut size={15} color={colors.textSecondary} />
-                <Text style={[styles.actionBtnText, { color: colors.textSecondary }]}>
-                  Sign Out
+                <Text style={[styles.actionBtnText, { color: colors.mauve, fontSize: fs(13.5) }]}>
+                  Sign in with Google
                 </Text>
               </TouchableOpacity>
-            </View>
-          ) : (
-            <TouchableOpacity
-              onPress={handleCloudSignIn}
-              disabled={isCloudBusy}
-              style={[
-                styles.actionBtn,
-                { backgroundColor: colors.mauveGlow, borderColor: colors.borderAccent },
-              ]}
-              activeOpacity={0.8}
-            >
-              {isCloudBusy ? (
-                <ActivityIndicator size="small" color={colors.mauve} />
-              ) : (
-                <Cloud size={16} color={colors.mauve} />
-              )}
-              <Text style={[styles.actionBtnText, { color: colors.mauve }]}>
-                Sign in with Google
-              </Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* PHILOSOPHY & PURITY SECTION */}
-        <View style={[styles.sectionHeaderRow, { marginTop: 24 }]}>
-          <ShieldCheck size={18} color={colors.sapphire} />
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
-            Purity & Identity
-          </Text>
-        </View>
-
-        <View
-          style={[
-            styles.settingCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <VibeLogo size={28} />
-            <View>
-              <Text style={[styles.brandTitle, { color: colors.mauve }]}>
-                vibe
-              </Text>
-              <Text style={[styles.brandSubtitle, { color: colors.textSecondary }]}>
-                Version 1.0.0{isNewYear ? ' • 2027' : ''}
-              </Text>
-            </View>
+            )}
           </View>
-          <Text style={[styles.brandPhilosophy, { color: colors.textSecondary }]}>
-            Built strictly by the people, for the people. Zero ads, optional Cloud Save, zero telemetry, and 100% offline-first.
-          </Text>
-        </View>
+        )}
 
-        {/* CREATOR & CREDITS CARD */}
-        <View
-          style={[
-            styles.settingCard,
-            styles.creditCard,
-            { backgroundColor: colors.surface, borderColor: colors.border },
-          ]}
-        >
-          <View style={styles.creditHeaderRow}>
+        {/* ABOUT SUB-SCREEN */}
+        {activePage === 'about' && (
+          <>
             <View
               style={[
-                styles.heartBadge,
-                {
-                  backgroundColor: 'rgba(243, 139, 168, 0.2)',
-                },
+                styles.settingCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
               ]}
             >
-              <Heart size={16} color={colors.red} fill={colors.red} />
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <VibeLogo size={s(28)} />
+                <View>
+                  <Text style={[styles.brandTitle, { color: colors.mauve, fontSize: fs(20) }]}>
+                    vibe
+                  </Text>
+                  <Text style={[styles.brandSubtitle, { color: colors.textSecondary, fontSize: fs(12.5) }]}>
+                    Version 1.0.0{isNewYear ? ' • 2027' : ''}
+                  </Text>
+                </View>
+              </View>
+              <Text style={[styles.brandPhilosophy, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Built strictly by the people, for the people. Zero ads, optional Cloud Save, zero telemetry, and 100% offline-first.
+              </Text>
             </View>
-            <Text style={[styles.creditHeading, { color: colors.mauve }]}>
-              Creator Credits
-            </Text>
-          </View>
-          <Text style={[styles.creditText, { color: colors.textPrimary }]}>
-            Made with ❤️ by <Text style={[styles.creditAuthor, { color: colors.peach }]}>Aradhy</Text>
-          </Text>
-          <Text style={[styles.creditTagline, { color: colors.textMuted }]}>
-            vibe • Pure listening without compromise, telemetry, or accounts.
-          </Text>
-        </View>
+
+            <View
+              style={[
+                styles.settingCard,
+                styles.creditCard,
+                { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
+              ]}
+            >
+              <View style={styles.creditHeaderRow}>
+                <View
+                  style={[
+                    styles.heartBadge,
+                    { backgroundColor: 'rgba(243, 139, 168, 0.2)' },
+                  ]}
+                >
+                  <Heart size={16} color={colors.red} fill={colors.red} />
+                </View>
+                <Text style={[styles.creditHeading, { color: colors.mauve, fontSize: fs(15) }]}>
+                  Creator Credits
+                </Text>
+              </View>
+              <Text style={[styles.creditText, { color: colors.textPrimary, fontSize: fs(14) }]}>
+                Made with ❤️ by <Text style={[styles.creditAuthor, { color: colors.peach }]}>Aradhy</Text>
+              </Text>
+              <Text style={[styles.creditTagline, { color: colors.textMuted, fontSize: fs(12) }]}>
+                vibe • Pure listening without compromise, telemetry, or accounts.
+              </Text>
+            </View>
+          </>
+        )}
       </ScrollView>
 
       <CloudConflictModal
@@ -1202,6 +1339,29 @@ const styles = StyleSheet.create({
   confirmBtnPeach: {
     backgroundColor: Colors.peach,
     borderColor: Colors.peach,
+  },
+  confirmModalBox: {},
+  hubList: {
+    gap: 10,
+  },
+  hubRowCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    gap: 12,
+  },
+  hubIconWrap: {
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  hubTextGroup: {
+    flex: 1,
+  },
+  hubRowTitle: {
+    fontWeight: '700',
+  },
+  hubRowSub: {
+    marginTop: 2,
   },
   modalConfirmText: {
     color: Colors.canvas,

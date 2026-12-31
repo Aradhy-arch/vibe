@@ -2,11 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   AppState,
   BackHandler,
+  Modal,
   PermissionsAndroid,
   Platform,
   StyleSheet,
   Text,
   TouchableOpacity,
+  TouchableWithoutFeedback,
   View,
 } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
@@ -15,6 +17,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   AlertTriangle,
+  DownloadCloud,
   Home as HomeIcon,
   Library as LibraryIcon,
   RotateCcw,
@@ -33,6 +36,7 @@ import { Toast } from './src/components/Toast';
 import { PlayerProvider, usePlayer } from './src/context/PlayerContext';
 import { getAppProfile, updateAppProfile } from './src/db/database';
 import { useAppTheme } from './src/hooks/useAppTheme';
+import { useResponsive } from './src/hooks/useResponsive';
 import { HomeScreen } from './src/screens/HomeScreen';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { OnboardingScreen } from './src/screens/OnboardingScreen';
@@ -54,13 +58,21 @@ import {
   signInWithGoogleCustomTab,
   signOutFromCloud,
 } from './src/services/cloudSyncService';
+import {
+  checkForSilentOtaUpdateIfDue,
+  reloadAppliedOtaUpdate,
+} from './src/services/otaUpdateService';
 import { supabase } from './src/services/supabaseClient';
 import {
   importResolvedVibePayload,
   importVibeFromIncomingUri,
 } from './src/services/vibePlaylistService';
 import { Colors } from './src/theme/catppuccin';
-import { LIKED_SONGS_PLAYLIST_ID, Playlist } from './src/types';
+import {
+  DOWNLOADS_PLAYLIST_ID,
+  LIKED_SONGS_PLAYLIST_ID,
+  Playlist,
+} from './src/types';
 import { toFriendlyErrorMessage } from './src/utils/errorMessages';
 
 export type PrimaryTab = 'home' | 'search' | 'library';
@@ -144,6 +156,7 @@ const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [apkUpdateInfo, setApkUpdateInfo] = useState<ApkUpdateInfo | null>(null);
+  const [isOtaReadyModalOpen, setIsOtaReadyModalOpen] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const [isCheckingOnboarding, setIsCheckingOnboarding] = useState<boolean>(true);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(true);
@@ -157,6 +170,7 @@ const MainNavigator: React.FC = () => {
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
   const { colors, isNewYear } = useAppTheme();
+  const { s, fs } = useResponsive();
 
   useEffect(() => {
     getAppProfile()
@@ -171,7 +185,7 @@ const MainNavigator: React.FC = () => {
       });
   }, []);
 
-  // Keep Supabase token refresh alive on foreground and run 48-hour auto cloud sync when due
+  // Keep Supabase token refresh alive on foreground and run background auto-checks
   useEffect(() => {
     const triggerAutoSync = () => {
       runAutoCloudSyncIfDue()
@@ -183,15 +197,29 @@ const MainNavigator: React.FC = () => {
         .catch(() => {});
     };
 
+    const triggerSilentOtaCheck = () => {
+      checkForSilentOtaUpdateIfDue()
+        .then((ready) => {
+          if (ready) {
+            setIsOtaReadyModalOpen(true);
+          }
+        })
+        .catch(() => {});
+    };
+
     if (supabase) {
       supabase.auth.startAutoRefresh();
     }
-    const launchTimer = setTimeout(triggerAutoSync, 1500);
+    const launchTimer = setTimeout(() => {
+      triggerAutoSync();
+      triggerSilentOtaCheck();
+    }, 1500);
 
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         if (supabase) supabase.auth.startAutoRefresh();
         triggerAutoSync();
+        triggerSilentOtaCheck();
         checkForApkUpdate()
           .then((info) => {
             if (info) setApkUpdateInfo(info);
@@ -446,6 +474,13 @@ const MainNavigator: React.FC = () => {
                   createdAt: 0,
                 })
               }
+              onOpenDownloads={() =>
+                setSelectedPlaylist({
+                  id: DOWNLOADS_PLAYLIST_ID,
+                  name: 'Downloads',
+                  createdAt: 0,
+                })
+              }
             />
           ) : activeTab === 'search' ? (
             <SearchScreen />
@@ -486,6 +521,7 @@ const MainNavigator: React.FC = () => {
           onPress={() => handleTabSwitch('home')}
           style={[
             styles.tabItem,
+            { marginHorizontal: s(10) },
             activeTab === 'home' &&
               !selectedPlaylist && {
                 backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
@@ -495,7 +531,7 @@ const MainNavigator: React.FC = () => {
         >
           <View style={styles.tabIconWrap}>
             <HomeIcon
-              size={19}
+              size={s(19)}
               color={
                 activeTab === 'home' && !selectedPlaylist ? colors.mauve : colors.textSecondary
               }
@@ -505,7 +541,7 @@ const MainNavigator: React.FC = () => {
           <Text
             style={[
               styles.tabLabel,
-              { color: colors.textSecondary },
+              { color: colors.textSecondary, fontSize: fs(10.5) },
               activeTab === 'home' &&
                 !selectedPlaylist && {
                   color: colors.mauve,
@@ -521,6 +557,7 @@ const MainNavigator: React.FC = () => {
           onPress={() => handleTabSwitch('search')}
           style={[
             styles.tabItem,
+            { marginHorizontal: s(10) },
             activeTab === 'search' &&
               !selectedPlaylist && {
                 backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
@@ -530,7 +567,7 @@ const MainNavigator: React.FC = () => {
         >
           <View style={styles.tabIconWrap}>
             <SearchIcon
-              size={19}
+              size={s(19)}
               color={
                 activeTab === 'search' && !selectedPlaylist ? colors.mauve : colors.textSecondary
               }
@@ -540,7 +577,7 @@ const MainNavigator: React.FC = () => {
           <Text
             style={[
               styles.tabLabel,
-              { color: colors.textSecondary },
+              { color: colors.textSecondary, fontSize: fs(10.5) },
               activeTab === 'search' &&
                 !selectedPlaylist && {
                   color: colors.mauve,
@@ -556,6 +593,7 @@ const MainNavigator: React.FC = () => {
           onPress={() => handleTabSwitch('library')}
           style={[
             styles.tabItem,
+            { marginHorizontal: s(10) },
             (activeTab === 'library' || !!selectedPlaylist) && {
               backgroundColor: isNewYear ? 'rgba(203, 166, 247, 0.16)' : 'rgba(203, 166, 247, 0.14)',
             },
@@ -564,7 +602,7 @@ const MainNavigator: React.FC = () => {
         >
           <View style={styles.tabIconWrap}>
             <LibraryIcon
-              size={19}
+              size={s(19)}
               color={
                 activeTab === 'library' || !!selectedPlaylist ? colors.mauve : colors.textSecondary
               }
@@ -574,7 +612,7 @@ const MainNavigator: React.FC = () => {
           <Text
             style={[
               styles.tabLabel,
-              { color: colors.textSecondary },
+              { color: colors.textSecondary, fontSize: fs(10.5) },
               (activeTab === 'library' || !!selectedPlaylist) && {
                 color: colors.mauve,
                 fontWeight: '700',
@@ -615,6 +653,63 @@ const MainNavigator: React.FC = () => {
           });
         }}
       />
+
+      {/* Silent Background EAS OTA Update Ready Modal */}
+      <Modal
+        visible={isOtaReadyModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsOtaReadyModalOpen(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setIsOtaReadyModalOpen(false)}>
+          <View style={styles.otaModalOverlay}>
+            <TouchableWithoutFeedback>
+              <View
+                style={[
+                  styles.otaModalCard,
+                  { backgroundColor: colors.surface, borderColor: colors.borderAccent, padding: s(20), borderRadius: s(20) },
+                ]}
+              >
+                <View style={styles.otaIconWrap}>
+                  <DownloadCloud size={s(24)} color={colors.mauve} />
+                </View>
+                <Text style={[styles.otaTitle, { color: colors.textPrimary, fontSize: fs(17.5) }]}>
+                  Update Ready
+                </Text>
+                <Text style={[styles.otaDesc, { color: colors.textSecondary, fontSize: fs(13.5) }]}>
+                  A new Vibe update has been downloaded. Restart now to apply the latest improvements.
+                </Text>
+                <View style={styles.otaBtnRow}>
+                  <TouchableOpacity
+                    onPress={() => setIsOtaReadyModalOpen(false)}
+                    style={[styles.otaLaterBtn, { backgroundColor: colors.surfaceElevated, borderColor: colors.border }]}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.otaLaterText, { color: colors.textPrimary, fontSize: fs(13.5) }]}>
+                      Later
+                    </Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={() => {
+                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+                      reloadAppliedOtaUpdate().catch(() => {
+                        setIsOtaReadyModalOpen(false);
+                        showToast('Could not restart automatically');
+                      });
+                    }}
+                    style={[styles.otaApplyBtn, { backgroundColor: colors.mauve }]}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.otaApplyText, { color: colors.canvas, fontSize: fs(13.5) }]}>
+                      Restart & Apply
+                    </Text>
+                  </TouchableOpacity>
+                </View>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
     </View>
   );
 };
@@ -748,5 +843,65 @@ const styles = StyleSheet.create({
   tabLabelActive: {
     color: Colors.mauve,
     fontWeight: '700',
+  },
+  otaModalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.78)',
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: 24,
+  },
+  otaModalCard: {
+    width: '100%',
+    maxWidth: 380,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  otaIconWrap: {
+    width: 50,
+    height: 50,
+    borderRadius: 25,
+    backgroundColor: 'rgba(203, 166, 247, 0.14)',
+    borderColor: Colors.borderAccent,
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  otaTitle: {
+    fontWeight: '800',
+    marginBottom: 8,
+    textAlign: 'center',
+  },
+  otaDesc: {
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  otaBtnRow: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  otaLaterBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otaLaterText: {
+    fontWeight: '600',
+  },
+  otaApplyBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  otaApplyText: {
+    fontWeight: '800',
   },
 });

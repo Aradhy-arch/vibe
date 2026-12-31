@@ -7,13 +7,23 @@ import {
   getCachedStreamUrl,
   getDismissedTrackIds,
   getDownloadedTracks,
+  getLikedTracks,
   getPreferenceWeights,
   getRecentTracks,
   recordSwipePreference,
   setCachedStreamUrl,
 } from '../db/database';
 import { RecentTrack, Track } from '../types';
-import { getSmartRecommendations } from './recommendationEngine';
+import {
+  enforceArtistDiversityCap,
+  getAdjacentGenres,
+  getDiscoveryQueriesForGenre,
+  getSmartRecommendations,
+  inferTrackGenre,
+  isArtistInCooldown,
+  normalizeArtistKey,
+  recordSessionSkipSignal,
+} from './recommendationEngine';
 
 /**
  * Built-in verified crate discoveries with 100% working, high-res 600x600 studio album covers.
@@ -306,7 +316,11 @@ export async function resolveStream(videoId: string, query?: string): Promise<st
  * Swipe Left (Dismiss): Penalize genre heavily (-3.0) and artist moderately (-1.5)
  */
 export async function recordSwipeAction(track: Track, isSwipeRight: boolean): Promise<void> {
-  await recordSwipePreference(track.artist, track.genre, isSwipeRight);
+  if (!isSwipeRight) {
+    recordSessionSkipSignal(track);
+  }
+  const genre = inferTrackGenre(track) || track.genre;
+  await recordSwipePreference(track.artist, genre, isSwipeRight);
 }
 
 /**
@@ -347,73 +361,91 @@ async function fetchAppleTopSongs(): Promise<Track[]> {
 }
 
 /**
- * Generates targeted taste-profiling queries based on user listening history,
- * playlist curation, and learned preference weights, avoiding penalized artists.
+ * Generates diverse, taste-expanding discovery queries using explicit likes,
+ * adjacent genres/moods, and distinct artists instead of echoing one favorite artist.
  */
 function generateTasteProfilingQueries(
+  likedTracks: Track[],
   recents: RecentTrack[],
   playlistArtists: string[],
   weights: { artists: Record<string, number>; genres: Record<string, number> },
-  penalizedArtists: Set<string>
+  penalizedArtistKeys: Set<string>
 ): string[] {
   const queries: string[] = [];
+  const seenQueries = new Set<string>();
+  const addQuery = (q: string) => {
+    const clean = q.trim();
+    if (!clean || seenQueries.has(clean.toLowerCase())) return;
+    seenQueries.add(clean.toLowerCase());
+    queries.push(clean);
+  };
 
-  // Positive artists from weights, recents, and playlists
-  const favoriteArtists: string[] = [];
-  const seenArtists = new Set<string>();
-
-  for (const [artist, score] of Object.entries(weights.artists)) {
-    if (score > 0 && !penalizedArtists.has(artist.toLowerCase())) {
-      favoriteArtists.push(artist);
-      seenArtists.add(artist.toLowerCase());
+  // 1. Collect explicit genre & adjacent-genre signals from likes + swipe weights
+  const genreScores = new Map<string, number>();
+  for (const [genre, score] of Object.entries(weights.genres)) {
+    if (score > 0) genreScores.set(genre, (genreScores.get(genre) || 0) + score);
+  }
+  for (const track of likedTracks) {
+    const g = inferTrackGenre(track);
+    if (g) {
+      genreScores.set(g, (genreScores.get(g) || 0) + 2.0);
+      for (const adj of getAdjacentGenres(g)) {
+        genreScores.set(adj, (genreScores.get(adj) || 0) + 1.0);
+      }
     }
   }
 
-  for (const r of recents) {
-    const artistName = r?.artist || '';
-    if (artistName && !penalizedArtists.has(artistName.toLowerCase()) && !seenArtists.has(artistName.toLowerCase())) {
-      favoriteArtists.push(artistName);
-      seenArtists.add(artistName.toLowerCase());
-    }
-  }
-
-  for (const pa of playlistArtists) {
-    const artistName = pa || '';
-    if (artistName && !penalizedArtists.has(artistName.toLowerCase()) && !seenArtists.has(artistName.toLowerCase())) {
-      favoriteArtists.push(artistName);
-      seenArtists.add(artistName.toLowerCase());
-    }
-  }
-
-  // Positive genres
-  const favoriteGenres = Object.entries(weights.genres)
-    .filter(([_, score]) => score > 0)
+  const rankedGenres = Array.from(genreScores.entries())
     .sort((a, b) => b[1] - a[1])
-    .map(([genre]) => genre);
+    .map(([g]) => g);
 
-  if (favoriteArtists.length > 0) {
-    for (const artist of favoriteArtists.slice(0, 3)) {
-      queries.push(`${artist} Full Song`);
-    }
+  for (const g of rankedGenres.slice(0, 2)) {
+    const phrases = getDiscoveryQueriesForGenre(g);
+    addQuery(phrases[Math.floor(Math.random() * phrases.length)]);
   }
 
-  if (favoriteGenres.length > 0) {
-    for (const genre of favoriteGenres.slice(0, 2)) {
-      queries.push(`${genre} music`);
-    }
+  // 2. Collect distinct artists (avoiding penalized + cooldown + heavily repeated artists)
+  const playCountByArtist = new Map<string, number>();
+  for (const r of recents) {
+    const key = normalizeArtistKey(r.artist);
+    playCountByArtist.set(key, (playCountByArtist.get(key) || 0) + 1);
   }
 
-  if (queries.length < 3) {
-    const discoveryDefaults = [
-      'Indie Pop full song',
-      'Bedroom Pop chill',
-      'Psychedelic Soul music',
-      'Shoegaze Dream Pop',
-      'Mellow Indie Rock',
-    ];
-    for (const s of discoveryDefaults) {
-      queries.push(s);
-    }
+  const candidateArtists: string[] = [];
+  const seenArtistKeys = new Set<string>();
+  const tryPushArtist = (name: string) => {
+    const key = normalizeArtistKey(name);
+    if (!key || seenArtistKeys.has(key) || penalizedArtistKeys.has(key)) return;
+    if ((playCountByArtist.get(key) || 0) >= 4) return; // Don't keep echoing overplayed artist
+    if (isArtistInCooldown(name)) return;
+    seenArtistKeys.add(key);
+    candidateArtists.push(name);
+  };
+
+  for (const t of likedTracks) tryPushArtist(t.artist);
+  for (const [artist, score] of Object.entries(weights.artists)) {
+    if (score > 0) tryPushArtist(artist);
+  }
+  for (const pa of playlistArtists) tryPushArtist(pa);
+  for (const r of recents) tryPushArtist(r.artist);
+
+  // Query for "artists like X" / adjacent mix instead of raw "X Full Song"
+  if (candidateArtists.length > 0) {
+    const pickIdx = Math.floor(Math.random() * Math.min(candidateArtists.length, 4));
+    addQuery(`artists similar to ${candidateArtists[pickIdx]}`);
+  }
+
+  // 3. Always include fresh cross-genre discovery queries for breadth
+  const discoveryDefaults = [
+    'indie dream pop rising artists mix',
+    'neo soul psychedelic groove mix',
+    'chill bedroom pop hidden gems',
+    'modern shoegaze atmospheric indie',
+    'mellow indie folk acoustic discovery',
+  ];
+  for (const s of discoveryDefaults) {
+    if (queries.length >= 4) break;
+    addQuery(s);
   }
 
   return queries;
@@ -421,18 +453,19 @@ function generateTasteProfilingQueries(
 
 /**
  * Fetches genuine studio music recommendations with multi-layered fallbacks.
- * Strictly excludes any dismissed, recent, playlist, downloaded, or current deck tracks.
+ * Enforces max 1 track per artist, excludes liked/recent/dismissed tracks, and ensures breadth.
  */
 export async function getRecommendations(
   seedVideoIds?: string[],
   currentTrackId?: string,
   existingDeckIds?: Set<string>
 ): Promise<Track[]> {
-  const [excludedSet, preferenceWeights, recents, playlistArtists] = await Promise.all([
+  const [excludedSet, preferenceWeights, recents, playlistArtists, likedTracks] = await Promise.all([
     getAllExcludedTrackIds(),
     getPreferenceWeights(),
-    getRecentTracks(25),
+    getRecentTracks(35),
     getAllPlaylistArtists(),
+    getLikedTracks(120),
   ]);
 
   if (currentTrackId) {
@@ -442,34 +475,47 @@ export async function getRecommendations(
     existingDeckIds.forEach((id) => excludedSet.add(id));
   }
 
-  const penalizedArtists = new Set<string>();
+  const penalizedArtistKeys = new Set<string>();
   for (const [artist, score] of Object.entries(preferenceWeights.artists)) {
     if (score <= -2.0) {
-      penalizedArtists.add(artist.toLowerCase());
+      penalizedArtistKeys.add(normalizeArtistKey(artist));
     }
   }
 
   const rawCandidates: Track[] = [];
   const addedIds = new Set<string>();
+  const rawArtistCounts = new Map<string, number>();
 
   const isEligible = (t: Track): boolean => {
     if (!t || !t.videoId) return false;
     if (t.durationSec < 60 || t.durationSec > 600) return false;
     if (excludedSet.has(t.videoId)) return false;
     if (addedIds.has(t.videoId)) return false;
-    if (penalizedArtists.has((t.artist || '').toLowerCase())) return false;
+    const key = normalizeArtistKey(t.artist);
+    if (penalizedArtistKeys.has(key)) return false;
+    // Cap candidate pool per artist so 1 artist search result can't crowd out everyone else
+    if ((rawArtistCounts.get(key) || 0) >= 2) return false;
     return true;
   };
 
-  // 1. Taste-Profiling Query Pipeline
+  const pushCandidate = (t: Track) => {
+    if (!isEligible(t)) return;
+    addedIds.add(t.videoId);
+    const key = normalizeArtistKey(t.artist);
+    rawArtistCounts.set(key, (rawArtistCounts.get(key) || 0) + 1);
+    rawCandidates.push(t);
+  };
+
+  // 1. Taste-Profiling Query Pipeline (likes + adjacent genres + distinct artists)
   const tasteQueries = generateTasteProfilingQueries(
+    likedTracks,
     recents,
     playlistArtists,
     preferenceWeights,
-    penalizedArtists
+    penalizedArtistKeys
   );
 
-  const searchPromises = tasteQueries.slice(0, 3).map(async (q) => {
+  const searchPromises = tasteQueries.slice(0, 4).map(async (q) => {
     try {
       return await VibeAudio.searchTracks(q, true);
     } catch {
@@ -481,58 +527,57 @@ export async function getRecommendations(
   for (const batch of searchBatches) {
     if (!Array.isArray(batch)) continue;
     for (const t of batch) {
-      if (isEligible(t)) {
-        addedIds.add(t.videoId);
-        rawCandidates.push(t);
-      }
+      pushCandidate(t);
     }
   }
 
-  // 2. Related Tracks fallback if candidates < 5
-  if (rawCandidates.length < 5) {
+  // 2. Related Tracks fallback if distinct artist candidates < 8
+  if (rawCandidates.length < 8) {
     const candidateSeeds = seedVideoIds && seedVideoIds.length > 0
       ? seedVideoIds
-      : recents.slice(0, 3).map((r) => r.videoId);
+      : [...likedTracks.slice(0, 2).map((l) => l.videoId), ...recents.slice(0, 2).map((r) => r.videoId)];
 
-    for (const seedId of candidateSeeds) {
+    for (const seedId of candidateSeeds.slice(0, 3)) {
       try {
         const related = await VibeAudio.getRelatedTracks(seedId);
         if (!Array.isArray(related)) continue;
         for (const t of related) {
-          if (isEligible(t)) {
-            addedIds.add(t.videoId);
-            rawCandidates.push(t);
-          }
+          pushCandidate(t);
         }
-      } catch (e) {
+      } catch {
         // Continue gracefully
       }
     }
   }
 
-  // 3. Built-in Discoveries (filtered strictly by excludedSet)
+  // 3. Built-in Discoveries (diverse genre pool)
   for (const t of BUILTIN_CRATE_DISCOVERIES) {
-    if (isEligible(t)) {
-      addedIds.add(t.videoId);
-      rawCandidates.push(t);
-    }
+    pushCandidate(t);
   }
 
   // 4. Cloud top charts fallback
-  if (rawCandidates.length < 10) {
+  if (rawCandidates.length < 12) {
     try {
       const cloudTracks = await fetchAppleTopSongs();
       for (const t of cloudTracks) {
-        if (isEligible(t)) {
-          addedIds.add(t.videoId);
-          rawCandidates.push(t);
-        }
+        pushCandidate(t);
       }
     } catch {}
   }
 
-  // Multi-criteria edge intelligence ranking (artist affinity + mood pacing + 1-in-3 exploration)
-  return getSmartRecommendations(rawCandidates, currentTrackId, excludedSet);
+  // Primary diversity ranker (enforces max 1 track per artist, adjacent expansion, cooldowns)
+  const ranked = await getSmartRecommendations(rawCandidates, currentTrackId, excludedSet);
+  if (ranked.length > 0) {
+    return enforceArtistDiversityCap(ranked, 25, false);
+  }
+
+  // Resilient fallback if all candidates were excluded/filtered: still enforce strict artist cap
+  const fallbackEligible = BUILTIN_CRATE_DISCOVERIES.filter(
+    (t) =>
+      (!currentTrackId || t.videoId !== currentTrackId) &&
+      !penalizedArtistKeys.has(normalizeArtistKey(t.artist))
+  );
+  return enforceArtistDiversityCap(fallbackEligible, 20, false);
 }
 
 export async function dismissRecommendation(videoId: string): Promise<void> {

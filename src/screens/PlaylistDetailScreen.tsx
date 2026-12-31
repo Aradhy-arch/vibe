@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   FlatList,
   Image,
   Modal,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -14,6 +14,7 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
+  ArrowDownToLine,
   ArrowLeft,
   ChevronDown,
   ChevronRight,
@@ -26,6 +27,7 @@ import {
   Link2,
   ListMusic,
   MoreVertical,
+  Pin,
   Play,
   Plus,
   Share2,
@@ -40,8 +42,16 @@ import {
   getTracksForPlaylist,
   reorderPlaylistTracks,
 } from '../db/database';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
-import { LIKED_SONGS_PLAYLIST_ID, Playlist, PlaylistTrack, Track } from '../types';
+import {
+  DOWNLOADS_PLAYLIST_ID,
+  LIKED_SONGS_PLAYLIST_ID,
+  Playlist,
+  PlaylistTrack,
+  Track,
+} from '../types';
+import { DownloadsBadge } from '../components/DownloadsBadge';
 import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { SongArtwork } from '../components/SongArtwork';
 import {
@@ -54,6 +64,7 @@ import { toFriendlyErrorMessage } from '../utils/errorMessages';
 interface PlaylistDetailScreenProps {
   playlist: Playlist;
   onBack: () => void;
+  embedded?: boolean;
 }
 
 interface PlaylistTrackRowProps {
@@ -62,28 +73,45 @@ interface PlaylistTrackRowProps {
   isCurrent: boolean;
   isLiked: boolean;
   durationLabel: string;
+  artSize: number;
+  rowPaddingH: number;
+  titleFontSize: number;
+  artistFontSize: number;
   onPlay: (index: number) => void;
   onToggleLike: (track: PlaylistTrack) => void;
   onMore: (track: PlaylistTrack, index: number) => void;
 }
 
 const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
-  ({ item, index, isCurrent, isLiked, durationLabel, onPlay, onToggleLike, onMore }) => (
-    <View style={[styles.trackRow, isCurrent && styles.trackRowActive]}>
+  ({
+    item,
+    index,
+    isCurrent,
+    isLiked,
+    durationLabel,
+    artSize,
+    rowPaddingH,
+    titleFontSize,
+    artistFontSize,
+    onPlay,
+    onToggleLike,
+    onMore,
+  }) => (
+    <View style={[styles.trackRow, { paddingHorizontal: rowPaddingH }, isCurrent && styles.trackRowActive]}>
       <TouchableOpacity
         onPress={() => onPlay(index)}
         style={styles.trackMain}
         activeOpacity={0.75}
       >
-        <SongArtwork uri={item.artworkUrl} size={46} borderRadius={8} />
+        <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
         <View style={styles.meta}>
           <Text
-            style={[styles.trackTitle, isCurrent && { color: Colors.mauve }]}
+            style={[styles.trackTitle, { fontSize: titleFontSize }, isCurrent && { color: Colors.mauve }]}
             numberOfLines={1}
           >
             {item.title}
           </Text>
-          <Text style={styles.trackArtist} numberOfLines={1}>
+          <Text style={[styles.trackArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
             {item.artist} • {durationLabel}
           </Text>
         </View>
@@ -122,14 +150,18 @@ const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
 export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   playlist,
   onBack,
+  embedded = false,
 }) => {
   const insets = useSafeAreaInsets();
+  const { s, fs, vs } = useResponsive();
   const {
     playbackState,
     playTrack,
     addToQueue,
     downloadTrack,
+    removeDownload,
     isDownloaded,
+    downloadedTracks,
     likedTracks,
     isLiked,
     toggleLike,
@@ -137,14 +169,24 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     removeTrackFromPlaylist,
     deletePlaylist,
     renamePlaylist,
+    settings,
+    updateSettings,
     showToast,
   } = usePlayer();
   const isLikedSongs = playlist.id === LIKED_SONGS_PLAYLIST_ID;
+  const isDownloads = playlist.id === DOWNLOADS_PLAYLIST_ID;
+  const isSpecialCollection = isLikedSongs || isDownloads;
+  const isPinnedToHome = isLikedSongs
+    ? settings.pinLikedToHome
+    : isDownloads
+      ? settings.pinDownloadsToHome
+      : false;
   const [downloadStatusMap, setDownloadStatusMap] = useState<
     Record<string, 'queued' | 'downloading' | 'done' | 'failed'>
   >({});
   const [isBatchDownloading, setIsBatchDownloading] = useState(false);
   const [isBatchPaused, setIsBatchPaused] = useState(false);
+  const [isDeleteConfirmOpen, setIsDeleteConfirmOpen] = useState(false);
   const batchCancelRef = useRef(false);
   const batchPauseRef = useRef(false);
 
@@ -177,13 +219,28 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       );
       return;
     }
+    if (isDownloads) {
+      setTracks(
+        downloadedTracks.map((d, idx) => ({
+          id: `dl_${d.videoId}`,
+          playlistId: DOWNLOADS_PLAYLIST_ID,
+          videoId: d.videoId,
+          title: d.title,
+          artist: d.artist,
+          artworkUrl: d.localArtworkUri || d.artworkUrl || '',
+          durationSec: d.durationSec,
+          position: idx,
+        }))
+      );
+      return;
+    }
     try {
       const items = await getTracksForPlaylist(playlist.id);
       setTracks(items);
     } catch (e) {
       console.warn('Error loading playlist tracks', e);
     }
-  }, [isLikedSongs, likedTracks, playlist.id]);
+  }, [downloadedTracks, isDownloads, isLikedSongs, likedTracks, playlist.id]);
 
   useEffect(() => {
     loadTracks();
@@ -341,6 +398,19 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     await reorderPlaylistTracks(playlist.id, newTracks.map((t) => t.id));
   };
 
+  const handleTogglePinToHome = async () => {
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    if (isLikedSongs) {
+      const next = !settings.pinLikedToHome;
+      await updateSettings('pinLikedToHome', next);
+      showToast(next ? 'Pinned Liked Songs to Home' : 'Unpinned Liked Songs from Home');
+    } else if (isDownloads) {
+      const next = !settings.pinDownloadsToHome;
+      await updateSettings('pinDownloadsToHome', next);
+      showToast(next ? 'Pinned Downloads to Home' : 'Unpinned Downloads from Home');
+    }
+  };
+
   const handleRemoveTrack = async (item: PlaylistTrack) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
     if (isLikedSongs) {
@@ -353,29 +423,26 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       });
       return;
     }
+    if (isDownloads) {
+      await removeDownload(item.videoId);
+      showToast(`Removed "${item.title}" from Downloads`);
+      return;
+    }
     await removeTrackFromPlaylist(item.id);
     setTracks((prev) => prev.filter((t) => t.id !== item.id));
     showToast(`Removed "${item.title}"`);
   };
 
   const handleDeletePlaylist = () => {
-    Alert.alert(
-      'Delete Playlist',
-      `Are you sure you want to delete "${editedTitle}"?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
-            await deletePlaylist(playlist.id);
-            showToast(`Deleted "${editedTitle}"`);
-            onBack();
-          },
-        },
-      ]
-    );
+    setIsDeleteConfirmOpen(true);
+  };
+
+  const confirmDeletePlaylist = async () => {
+    setIsDeleteConfirmOpen(false);
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy).catch(() => {});
+    await deletePlaylist(playlist.id);
+    showToast(`Deleted "${editedTitle}"`);
+    onBack();
   };
 
   const handleSaveTitle = async () => {
@@ -458,6 +525,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     }
   };
 
+  const heroArtSize = s(166);
   const heroArtworks = Array.from(
     new Set(
       tracks
@@ -475,45 +543,131 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         maxToRenderPerBatch={12}
         windowSize={7}
         contentContainerStyle={{
-          paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + 150,
+          paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + vs(150),
         }}
         ListHeaderComponent={
           <LinearGradient
-            colors={['rgba(203, 166, 247, 0.25)', 'rgba(24, 24, 37, 0.9)', Colors.canvas]}
+            colors={[
+              isDownloads ? 'rgba(116, 199, 236, 0.22)' : 'rgba(203, 166, 247, 0.25)',
+              'rgba(24, 24, 37, 0.9)',
+              Colors.canvas,
+            ]}
             locations={[0, 0.65, 1]}
-            style={[styles.heroGradient, { paddingTop: Math.max(insets.top, 12) + 4 }]}
+            style={[
+              styles.heroGradient,
+              {
+                paddingHorizontal: s(18),
+                paddingTop: embedded ? vs(10) : Math.max(insets.top, 12) + 4,
+                paddingBottom: vs(16),
+              },
+            ]}
           >
             {/* Top Bar */}
-            <View style={styles.topBar}>
-              <TouchableOpacity
-                onPress={onBack}
-                style={styles.topIconBtn}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityLabel="Back"
-              >
-                <ArrowLeft size={22} color={Colors.textPrimary} />
-              </TouchableOpacity>
+            <View style={[styles.topBar, { marginBottom: vs(12) }]}>
+              {!embedded ? (
+                <TouchableOpacity
+                  onPress={onBack}
+                  style={[styles.topIconBtn, { width: s(38), height: s(38), borderRadius: s(19) }]}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityLabel="Back"
+                >
+                  <ArrowLeft size={s(21)} color={Colors.textPrimary} />
+                </TouchableOpacity>
+              ) : isSpecialCollection ? (
+                <TouchableOpacity
+                  onPress={handleTogglePinToHome}
+                  style={[
+                    styles.pinPillBtn,
+                    {
+                      paddingVertical: vs(6),
+                      paddingHorizontal: s(11),
+                      borderColor: isPinnedToHome ? Colors.borderAccent : Colors.border,
+                      backgroundColor: isPinnedToHome
+                        ? 'rgba(203, 166, 247, 0.16)'
+                        : 'rgba(17, 17, 27, 0.5)',
+                    },
+                  ]}
+                  activeOpacity={0.8}
+                >
+                  <Pin
+                    size={s(14)}
+                    color={isPinnedToHome ? Colors.mauve : Colors.textSecondary}
+                    fill={isPinnedToHome ? Colors.mauve : 'none'}
+                  />
+                  <Text
+                    style={[
+                      styles.pinPillText,
+                      {
+                        fontSize: fs(12),
+                        color: isPinnedToHome ? Colors.mauve : Colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {isPinnedToHome ? 'Pinned to Home' : 'Pin to Home'}
+                  </Text>
+                </TouchableOpacity>
+              ) : (
+                <View />
+              )}
 
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setIsMenuOpen(true);
-                }}
-                style={styles.topIconBtn}
-                hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                accessibilityLabel="Playlist menu"
-              >
-                <MoreVertical size={22} color={Colors.textPrimary} />
-              </TouchableOpacity>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: s(8) }}>
+                {!embedded && isSpecialCollection && (
+                  <TouchableOpacity
+                    onPress={handleTogglePinToHome}
+                    style={[
+                      styles.topIconBtn,
+                      {
+                        width: s(38),
+                        height: s(38),
+                        borderRadius: s(19),
+                        borderWidth: isPinnedToHome ? 1 : 0,
+                        borderColor: Colors.borderAccent,
+                      },
+                    ]}
+                    hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                    accessibilityLabel={isPinnedToHome ? 'Unpin from Home' : 'Pin to Home'}
+                  >
+                    <Pin
+                      size={s(18)}
+                      color={isPinnedToHome ? Colors.mauve : Colors.textPrimary}
+                      fill={isPinnedToHome ? Colors.mauve : 'none'}
+                    />
+                  </TouchableOpacity>
+                )}
+
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    setIsMenuOpen(true);
+                  }}
+                  style={[styles.topIconBtn, { width: s(38), height: s(38), borderRadius: s(19) }]}
+                  hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+                  accessibilityLabel="Playlist menu"
+                >
+                  <MoreVertical size={s(21)} color={Colors.textPrimary} />
+                </TouchableOpacity>
+              </View>
             </View>
 
-            {/* Centered Hero Cover Mosaic */}
-            <View style={styles.heroArtContainer}>
+            {/* Centered Hero Cover */}
+            <View
+              style={[
+                styles.heroArtContainer,
+                {
+                  width: heroArtSize,
+                  height: heroArtSize,
+                  borderRadius: s(16),
+                  marginBottom: vs(16),
+                },
+              ]}
+            >
               {isLikedSongs ? (
-                <LikedSongsBadge size={172} borderRadius={16} iconSize={68} />
+                <LikedSongsBadge size={heroArtSize} borderRadius={s(16)} iconSize={s(64)} />
+              ) : isDownloads ? (
+                <DownloadsBadge size={heroArtSize} borderRadius={s(16)} iconSize={s(64)} />
               ) : heroArtworks.length === 0 ? (
                 <View style={styles.heroPlaceholder}>
-                  <ListMusic size={54} color={Colors.textMuted} />
+                  <ListMusic size={s(52)} color={Colors.textMuted} />
                 </View>
               ) : heroArtworks.some((u) => u.toLowerCase().includes('mosaic.scdn.co')) ||
                 heroArtworks.length < 4 ? (
@@ -536,22 +690,22 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
               )}
             </View>
 
-            {/* Editable Playlist Title & Actions Row */}
-            <View style={styles.heroInfoRow}>
+            {/* Title & Actions Row */}
+            <View style={[styles.heroInfoRow, { gap: s(12) }]}>
               <View style={styles.heroTextCol}>
-                {!isLikedSongs && isEditingTitle ? (
+                {!isSpecialCollection && isEditingTitle ? (
                   <TextInput
-                    style={styles.editTitleInput}
+                    style={[styles.editTitleInput, { fontSize: fs(23) }]}
                     value={editedTitle}
                     onChangeText={setEditedTitle}
                     autoFocus
                     onBlur={handleSaveTitle}
                     onSubmitEditing={handleSaveTitle}
                   />
-                ) : isLikedSongs ? (
+                ) : isSpecialCollection ? (
                   <View style={styles.titleRow}>
-                    <Text style={styles.playlistTitle} numberOfLines={2}>
-                      Liked Songs
+                    <Text style={[styles.playlistTitle, { fontSize: fs(23) }]} numberOfLines={2}>
+                      {isLikedSongs ? 'Liked Songs' : 'Downloads'}
                     </Text>
                   </View>
                 ) : (
@@ -560,49 +714,71 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     style={styles.titleRow}
                     activeOpacity={0.75}
                   >
-                    <Text style={styles.playlistTitle} numberOfLines={2}>
+                    <Text style={[styles.playlistTitle, { fontSize: fs(23) }]} numberOfLines={2}>
                       {editedTitle}
                     </Text>
-                    <Edit2 size={15} color={Colors.textSecondary} style={{ marginLeft: 8 }} />
+                    <Edit2 size={s(15)} color={Colors.textSecondary} style={{ marginLeft: 8 }} />
                   </TouchableOpacity>
                 )}
 
-                <Text style={styles.playlistSubtitle}>
+                <Text style={[styles.playlistSubtitle, { fontSize: fs(12.5) }]}>
                   {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'} •{' '}
-                  {isLikedSongs ? 'Liked collection' : 'Custom playlist'}
+                  {isLikedSongs
+                    ? 'Liked collection'
+                    : isDownloads
+                      ? 'Offline library'
+                      : 'Custom playlist'}
                 </Text>
               </View>
 
-              <View style={styles.heroControls}>
-                <TouchableOpacity
-                  onPress={handleDownloadPlaylist}
-                  style={[
-                    styles.shuffleBtn,
-                    (tracks.length === 0 || isBatchDownloading) && styles.btnDisabled,
-                  ]}
-                  disabled={tracks.length === 0 || isBatchDownloading}
-                  activeOpacity={0.8}
-                  accessibilityLabel="Download Playlist"
-                >
-                  <Download size={19} color={Colors.textPrimary} />
-                </TouchableOpacity>
+              <View style={[styles.heroControls, { gap: s(10) }]}>
+                {!isDownloads && (
+                  <TouchableOpacity
+                    onPress={handleDownloadPlaylist}
+                    style={[
+                      styles.shuffleBtn,
+                      { width: s(42), height: s(42), borderRadius: s(21) },
+                      (tracks.length === 0 || isBatchDownloading) && styles.btnDisabled,
+                    ]}
+                    disabled={tracks.length === 0 || isBatchDownloading}
+                    activeOpacity={0.8}
+                    accessibilityLabel="Download Playlist"
+                  >
+                    <Download size={s(18)} color={Colors.textPrimary} />
+                  </TouchableOpacity>
+                )}
 
                 <TouchableOpacity
                   onPress={handleShufflePlay}
-                  style={[styles.shuffleBtn, tracks.length === 0 && styles.btnDisabled]}
+                  style={[
+                    styles.shuffleBtn,
+                    { width: s(42), height: s(42), borderRadius: s(21) },
+                    tracks.length === 0 && styles.btnDisabled,
+                  ]}
                   disabled={tracks.length === 0}
                   activeOpacity={0.8}
+                  accessibilityLabel="Shuffle play"
                 >
-                  <Shuffle size={19} color={Colors.textPrimary} />
+                  <Shuffle size={s(18)} color={Colors.textPrimary} />
                 </TouchableOpacity>
 
                 <TouchableOpacity
                   onPress={handlePlayAll}
-                  style={[styles.playHeroBtn, tracks.length === 0 && styles.btnDisabled]}
+                  style={[
+                    styles.playHeroBtn,
+                    {
+                      width: s(50),
+                      height: s(50),
+                      borderRadius: s(25),
+                      backgroundColor: isDownloads ? '#74C7EC' : Colors.mauve,
+                    },
+                    tracks.length === 0 && styles.btnDisabled,
+                  ]}
                   disabled={tracks.length === 0}
                   activeOpacity={0.85}
+                  accessibilityLabel="Play all"
                 >
-                  <Play size={22} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
+                  <Play size={s(21)} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
                 </TouchableOpacity>
               </View>
             </View>
@@ -647,6 +823,10 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
             isCurrent={playbackState.currentTrack?.videoId === item.videoId}
             isLiked={isLiked(item.videoId)}
             durationLabel={formatDuration(item.durationSec)}
+            artSize={s(46)}
+            rowPaddingH={s(18)}
+            titleFontSize={fs(14.5)}
+            artistFontSize={fs(12)}
             onPlay={handlePlayFromTrack}
             onToggleLike={(t) =>
               void toggleLike({
@@ -663,17 +843,25 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         ListEmptyComponent={
           <View style={styles.emptyContainer}>
             {isLikedSongs ? (
-              <Heart size={48} color={Colors.mauve} />
+              <Heart size={s(46)} color={Colors.mauve} />
+            ) : isDownloads ? (
+              <ArrowDownToLine size={s(46)} color="#74C7EC" />
             ) : (
-              <ListMusic size={48} color={Colors.textMuted} />
+              <ListMusic size={s(46)} color={Colors.textMuted} />
             )}
-            <Text style={styles.emptyText}>
-              {isLikedSongs ? 'No liked songs yet.' : 'This playlist has no songs yet.'}
+            <Text style={[styles.emptyText, { fontSize: fs(16) }]}>
+              {isLikedSongs
+                ? 'No liked songs yet.'
+                : isDownloads
+                  ? 'No offline music yet.'
+                  : 'This playlist has no songs yet.'}
             </Text>
-            <Text style={styles.emptySubtext}>
+            <Text style={[styles.emptySubtext, { fontSize: fs(13.5) }]}>
               {isLikedSongs
                 ? 'Tap the heart icon on any track to save it here.'
-                : 'Search for tracks or tap the menu icon above to import a .vibe playlist.'}
+                : isDownloads
+                  ? 'Tap download on any track in Now Playing or a playlist to listen offline.'
+                  : 'Search for tracks or tap the menu icon above to import a .vibe playlist.'}
             </Text>
           </View>
         }
@@ -726,25 +914,27 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     <Text style={styles.menuItemTitle}>Add to Up Next</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    style={styles.menuItem}
-                    onPress={() => {
-                      const t = trackMenuTarget.track;
-                      setTrackMenuTarget(null);
-                      downloadTrack({
-                        videoId: t.videoId,
-                        title: t.title,
-                        artist: t.artist,
-                        artworkUrl: t.artworkUrl,
-                        durationSec: t.durationSec,
-                      });
-                    }}
-                  >
-                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.14)' }]}>
-                      <Download size={18} color={Colors.green} />
-                    </View>
-                    <Text style={styles.menuItemTitle}>Download for Offline</Text>
-                  </TouchableOpacity>
+                  {!isDownloads && (
+                    <TouchableOpacity
+                      style={styles.menuItem}
+                      onPress={() => {
+                        const t = trackMenuTarget.track;
+                        setTrackMenuTarget(null);
+                        downloadTrack({
+                          videoId: t.videoId,
+                          title: t.title,
+                          artist: t.artist,
+                          artworkUrl: t.artworkUrl,
+                          durationSec: t.durationSec,
+                        });
+                      }}
+                    >
+                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.14)' }]}>
+                        <Download size={18} color={Colors.green} />
+                      </View>
+                      <Text style={styles.menuItemTitle}>Download for Offline</Text>
+                    </TouchableOpacity>
+                  )}
 
                   {!isLikedSongs && (
                     <TouchableOpacity
@@ -776,7 +966,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
                   )}
 
-                  {!isLikedSongs && trackMenuTarget.index > 0 && (
+                  {!isSpecialCollection && trackMenuTarget.index > 0 && (
                     <TouchableOpacity
                       style={styles.menuItem}
                       onPress={() => {
@@ -792,7 +982,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
                   )}
 
-                  {!isLikedSongs && trackMenuTarget.index < tracks.length - 1 && (
+                  {!isSpecialCollection && trackMenuTarget.index < tracks.length - 1 && (
                     <TouchableOpacity
                       style={styles.menuItem}
                       onPress={() => {
@@ -820,7 +1010,11 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       <Trash2 size={18} color={Colors.red} />
                     </View>
                     <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
-                      {isLikedSongs ? 'Remove from Liked Songs' : 'Remove from Playlist'}
+                      {isLikedSongs
+                        ? 'Remove from Liked Songs'
+                        : isDownloads
+                          ? 'Remove from Downloads'
+                          : 'Remove from Playlist'}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -852,7 +1046,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                 {menuView === 'main' ? (
                   <>
                     <View style={styles.menuHeader}>
-                      <Text style={styles.menuTitle}>Playlist Options</Text>
+                      <Text style={styles.menuTitle}>
+                        {isLikedSongs ? 'Liked Songs Options' : isDownloads ? 'Downloads Options' : 'Playlist Options'}
+                      </Text>
                       <TouchableOpacity
                         onPress={() => {
                           setIsMenuOpen(false);
@@ -864,9 +1060,33 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       </TouchableOpacity>
                     </View>
 
+                    {isSpecialCollection && (
+                      <View style={styles.menuItem}>
+                        <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
+                          <Pin
+                            size={18}
+                            color={Colors.mauve}
+                            fill={isPinnedToHome ? Colors.mauve : 'none'}
+                          />
+                        </View>
+                        <View style={styles.menuItemTextGroup}>
+                          <Text style={styles.menuItemTitle}>Pin to Home</Text>
+                          <Text style={styles.menuItemSubtitle}>
+                            Show in lower Home section below recent songs
+                          </Text>
+                        </View>
+                        <Switch
+                          value={isPinnedToHome}
+                          onValueChange={handleTogglePinToHome}
+                          trackColor={{ false: Colors.surfacePill, true: Colors.mauve }}
+                          thumbColor="#FFFFFF"
+                        />
+                      </View>
+                    )}
+
                     <TouchableOpacity
                       onPress={() => {
-                        if (isLikedSongs) {
+                        if (isSpecialCollection) {
                           void handleExportVibe();
                         } else {
                           setMenuView('load');
@@ -876,7 +1096,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       activeOpacity={0.7}
                     >
                       <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        {isLikedSongs ? (
+                        {isSpecialCollection ? (
                           <Share2 size={18} color={Colors.mauve} />
                         ) : (
                           <FolderOpen size={18} color={Colors.mauve} />
@@ -884,18 +1104,18 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       </View>
                       <View style={styles.menuItemTextGroup}>
                         <Text style={styles.menuItemTitle}>
-                          {isLikedSongs ? 'Export as .vibe' : 'Load'}
+                          {isSpecialCollection ? 'Export as .vibe' : 'Load'}
                         </Text>
                         <Text style={styles.menuItemSubtitle}>
-                          {isLikedSongs
-                            ? 'Share Liked Songs as cross-platform .vibe file'
+                          {isSpecialCollection
+                            ? `Share ${isLikedSongs ? 'Liked Songs' : 'Downloads'} as .vibe file`
                             : 'Import or export .vibe & public links'}
                         </Text>
                       </View>
-                      {!isLikedSongs && <ChevronRight size={18} color={Colors.textMuted} />}
+                      {!isSpecialCollection && <ChevronRight size={18} color={Colors.textMuted} />}
                     </TouchableOpacity>
 
-                    {!isLikedSongs && (
+                    {!isSpecialCollection && (
                       <>
                         <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>DANGER ZONE</Text>
 
@@ -1039,6 +1259,48 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </>
                   )}
                 </TouchableOpacity>
+              </View>
+            </TouchableWithoutFeedback>
+          </View>
+        </TouchableWithoutFeedback>
+      </Modal>
+
+      {/* Custom Delete Playlist Confirmation Modal (Catppuccin Mocha Mauve) */}
+      <Modal
+        visible={isDeleteConfirmOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setIsDeleteConfirmOpen(false)}
+      >
+        <TouchableWithoutFeedback onPress={() => setIsDeleteConfirmOpen(false)}>
+          <View style={styles.linkModalOverlay}>
+            <TouchableWithoutFeedback>
+              <View style={[styles.confirmModalBox, { padding: s(20), borderRadius: s(20) }]}>
+                <View style={styles.confirmIconWrap}>
+                  <Trash2 size={s(22)} color={Colors.red} />
+                </View>
+                <Text style={[styles.confirmTitle, { fontSize: fs(18) }]}>
+                  Delete Playlist?
+                </Text>
+                <Text style={[styles.confirmDesc, { fontSize: fs(13.5) }]}>
+                  Are you sure you want to delete "{editedTitle}"? This removes the playlist permanently from your library.
+                </Text>
+                <View style={styles.confirmActions}>
+                  <TouchableOpacity
+                    onPress={() => setIsDeleteConfirmOpen(false)}
+                    style={styles.confirmCancelBtn}
+                    activeOpacity={0.8}
+                  >
+                    <Text style={[styles.confirmCancelText, { fontSize: fs(14) }]}>Cancel</Text>
+                  </TouchableOpacity>
+                  <TouchableOpacity
+                    onPress={confirmDeletePlaylist}
+                    style={styles.confirmDeleteBtn}
+                    activeOpacity={0.85}
+                  >
+                    <Text style={[styles.confirmDeleteText, { fontSize: fs(14) }]}>Delete</Text>
+                  </TouchableOpacity>
+                </View>
               </View>
             </TouchableWithoutFeedback>
           </View>
@@ -1332,5 +1594,78 @@ const styles = StyleSheet.create({
     color: Colors.canvas,
     fontSize: 14,
     fontWeight: '700',
+  },
+  pinPillBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: 1,
+  },
+  pinPillText: {
+    fontWeight: '700',
+  },
+  confirmModalBox: {
+    width: '100%',
+    maxWidth: 380,
+    backgroundColor: Colors.surface,
+    borderColor: Colors.borderAccent,
+    borderWidth: 1,
+    alignItems: 'center',
+  },
+  confirmIconWrap: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    backgroundColor: 'rgba(243, 139, 168, 0.14)',
+    borderColor: 'rgba(243, 139, 168, 0.35)',
+    borderWidth: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginBottom: 12,
+  },
+  confirmTitle: {
+    ...Typography.titleMedium,
+    fontWeight: '700',
+    textAlign: 'center',
+    marginBottom: 8,
+  },
+  confirmDesc: {
+    ...Typography.body,
+    color: Colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 20,
+    marginBottom: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    width: '100%',
+    gap: 10,
+  },
+  confirmCancelBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmCancelText: {
+    color: Colors.textPrimary,
+    fontWeight: '600',
+  },
+  confirmDeleteBtn: {
+    flex: 1,
+    paddingVertical: 12,
+    borderRadius: 12,
+    backgroundColor: Colors.red,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  confirmDeleteText: {
+    color: Colors.canvas,
+    fontWeight: '800',
   },
 });

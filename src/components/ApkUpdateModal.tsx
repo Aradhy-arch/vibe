@@ -12,6 +12,7 @@ import { CheckCircle2, Download, ExternalLink, PackageCheck, ShieldAlert, X } fr
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import {
   ApkDownloadProgress,
   ApkUpdateInfo,
@@ -39,6 +40,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   onCopyLink,
 }) => {
   const { colors } = useAppTheme();
+  const { s, fs } = useResponsive();
   const [stage, setStage] = useState<InstallStage>('idle');
   const [progressState, setProgressState] = useState<ApkDownloadProgress>({
     writtenBytes: 0,
@@ -177,15 +179,15 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
         <View
           style={[
             styles.card,
-            { backgroundColor: cardBg, borderColor: borderCol },
+            { backgroundColor: cardBg, borderColor: borderCol, padding: s(18), borderRadius: s(20) },
           ]}
         >
           <View style={styles.headerRow}>
             <View style={[styles.logoWrap, { backgroundColor: innerBg, borderColor: borderCol }]}>
-              <VibeLogo size={20} />
+              <VibeLogo size={s(20)} />
             </View>
             <View style={{ flex: 1 }}>
-              <Text style={[styles.title, { color: colors.textPrimary }]}>
+              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(17) }]}>
                 Update Available
               </Text>
               <View style={styles.pillRow}>

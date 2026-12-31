@@ -9,30 +9,45 @@ import {
   View,
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import Animated, {
+  runOnJS,
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+} from 'react-native-reanimated';
 import {
   ChevronDown,
   ChevronUp,
   Heart,
   ListMusic,
   ListPlus,
+  Pin,
   Play,
   Plus,
   RefreshCw,
   Search as SearchIcon,
   Settings as SettingsIcon,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
+import { DownloadsBadge } from '../components/DownloadsBadge';
 import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { SongArtwork } from '../components/SongArtwork';
-import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
+import {
+  getRecommendCardHeight,
+  SwipeableRecommendCard,
+} from '../components/SwipeableRecommendCard';
 import { VibeLogo } from '../components/VibeLogo';
 import { usePlayer } from '../context/PlayerContext';
-import { getAppProfile, removeLikedTrack, saveLikedTrack } from '../db/database';
+import { getAppProfile } from '../db/database';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
 import { getRotatingGreeting } from '../utils/greetings';
 import {
@@ -47,14 +62,130 @@ interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenSearch: () => void;
   onOpenLikedSongs: () => void;
+  onOpenDownloads: () => void;
 }
 
 type HomeFilter = 'all' | 'discover' | 'queue';
+
+interface SwipeableQueueRowProps {
+  track: Track;
+  idx: number;
+  actualQueueIndex: number;
+  totalUpNext: number;
+  screenWidth: number;
+  artSize: number;
+  titleFontSize: number;
+  artistFontSize: number;
+  onPressTrack: () => void;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onRemove: () => void;
+}
+
+const SwipeableQueueRow: React.FC<SwipeableQueueRowProps> = ({
+  track,
+  idx,
+  totalUpNext,
+  screenWidth,
+  artSize,
+  titleFontSize,
+  artistFontSize,
+  onPressTrack,
+  onMoveUp,
+  onMoveDown,
+  onRemove,
+}) => {
+  const translateX = useSharedValue(0);
+  const removedRef = useRef(false);
+  const dismissThreshold = Math.min(-screenWidth * 0.28, -90);
+
+  useEffect(() => {
+    removedRef.current = false;
+    translateX.value = 0;
+  }, [track.videoId, translateX]);
+
+  const triggerRemove = useCallback(() => {
+    if (removedRef.current) return;
+    removedRef.current = true;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    onRemove();
+  }, [onRemove]);
+
+  const pan = Gesture.Pan()
+    .activeOffsetX([-14, 14])
+    .failOffsetY([-12, 12])
+    .onUpdate((e) => {
+      // Swipe-left to remove only; disallow swipe-right movement
+      translateX.value = Math.min(0, e.translationX);
+    })
+    .onEnd(() => {
+      if (translateX.value <= dismissThreshold) {
+        translateX.value = withTiming(-screenWidth, { duration: 190 }, (finished) => {
+          'worklet';
+          if (finished) {
+            runOnJS(triggerRemove)();
+          }
+        });
+      } else {
+        translateX.value = withSpring(0, { damping: 18, stiffness: 200 });
+      }
+    });
+
+  const rowStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
+  return (
+    <View style={styles.swipeRowContainer}>
+      <View style={styles.swipeDeleteBackdrop} pointerEvents="none">
+        <Trash2 size={16} color={Colors.red} />
+        <Text style={styles.swipeDeleteText}>Remove</Text>
+      </View>
+
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[styles.upNextRow, rowStyle]}>
+          <TouchableOpacity
+            style={styles.upNextMain}
+            onPress={onPressTrack}
+            activeOpacity={0.75}
+          >
+            <SongArtwork uri={track.artworkUrl} size={artSize} borderRadius={8} />
+            <View style={styles.upNextMeta}>
+              <Text style={[styles.upNextTitle, { fontSize: titleFontSize }]} numberOfLines={1}>
+                {track.title}
+              </Text>
+              <Text style={[styles.upNextArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
+                {track.artist}
+              </Text>
+            </View>
+          </TouchableOpacity>
+
+          <View style={styles.upNextActions}>
+            {idx > 0 && (
+              <TouchableOpacity onPress={onMoveUp} style={styles.reorderBtn}>
+                <ChevronUp size={17} color={Colors.mauve} />
+              </TouchableOpacity>
+            )}
+            {idx < totalUpNext - 1 && (
+              <TouchableOpacity onPress={onMoveDown} style={styles.reorderBtn}>
+                <ChevronDown size={17} color={Colors.textSecondary} />
+              </TouchableOpacity>
+            )}
+            <TouchableOpacity onPress={onRemove} style={styles.reorderBtn}>
+              <X size={16} color={Colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+};
 
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenSettings,
   onOpenSearch,
   onOpenLikedSongs,
+  onOpenDownloads,
 }) => {
   const {
     playbackState,
@@ -66,11 +197,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     queue,
     recents,
     likedTracks,
+    downloadedTracks,
+    settings,
     isLiked,
     toggleLike,
     showToast,
   } = usePlayer();
   const { colors, isNewYear } = useAppTheme();
+  const { width, height, s, fs, vs, isCompact } = useResponsive();
+  const cardStackHeight = getRecommendCardHeight(width, height, s) + vs(26);
 
   const [recommendations, setRecommendations] = useState<Track[]>([]);
   const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(true);
@@ -261,7 +396,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.canvas }]}
-      contentContainerStyle={styles.scrollContent}
+      contentContainerStyle={{ paddingBottom: vs(170) }}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
@@ -287,10 +422,13 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
         }
         locations={[0, 0.5, 1]}
-        style={styles.heroGradient}
+        style={[
+          styles.heroGradient,
+          { paddingHorizontal: s(18), paddingTop: vs(14), paddingBottom: vs(10) },
+        ]}
       >
         <View style={styles.headerRow}>
-          <View style={{ flex: 1, marginRight: 12 }}>
+          <View style={{ flex: 1, marginRight: s(10) }}>
             <View
               style={[
                 styles.brandBadge,
@@ -302,8 +440,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 },
               ]}
             >
-              <VibeLogo size={17} />
-              <Text style={[styles.brandBadgeText, { color: colors.mauve }]}>
+              <VibeLogo size={s(16)} />
+              <Text style={[styles.brandBadgeText, { color: colors.mauve, fontSize: fs(11) }]}>
                 vibe
               </Text>
               {isNewYear && (
@@ -315,21 +453,36 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 </>
               )}
             </View>
-            <Text style={[styles.greetingText, { color: colors.textPrimary }]} numberOfLines={2}>
+            <Text
+              style={[
+                styles.greetingText,
+                { color: colors.textPrimary, fontSize: fs(21), lineHeight: Math.round(fs(26)) },
+              ]}
+              numberOfLines={2}
+            >
               {getRotatingGreeting(displayName, greetingSeed, isNewYear)}
             </Text>
           </View>
 
-          <View style={styles.headerActions}>
+          <View style={[styles.headerActions, { gap: s(8) }]}>
             <TouchableOpacity
               onPress={() => {
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenSearch();
               }}
-              style={[styles.iconCircle, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[
+                styles.iconCircle,
+                {
+                  width: s(38),
+                  height: s(38),
+                  borderRadius: s(19),
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
               accessibilityLabel="Search music"
             >
-              <SearchIcon size={19} color={colors.textPrimary} />
+              <SearchIcon size={s(18)} color={colors.textPrimary} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -337,16 +490,29 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                 onOpenSettings();
               }}
-              style={[styles.iconCircle, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              style={[
+                styles.iconCircle,
+                {
+                  width: s(38),
+                  height: s(38),
+                  borderRadius: s(19),
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
               accessibilityLabel="Settings"
             >
-              <SettingsIcon size={19} color={colors.textPrimary} />
+              <SettingsIcon size={s(18)} color={colors.textPrimary} />
             </TouchableOpacity>
           </View>
         </View>
 
         {/* Quick Filter Chips */}
-        <View style={styles.chipRow}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={[styles.chipRow, { marginTop: vs(12), gap: s(8) }]}
+        >
           {(['all', 'discover', 'queue'] as HomeFilter[]).map((tab) => {
             const active = activeFilter === tab;
             const label =
@@ -364,7 +530,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 }}
                 style={[
                   styles.filterChip,
-                  { backgroundColor: colors.surface, borderColor: colors.border },
+                  {
+                    paddingVertical: vs(6.5),
+                    paddingHorizontal: s(13),
+                    backgroundColor: colors.surface,
+                    borderColor: colors.border,
+                  },
                   active && {
                     backgroundColor: colors.mauveGlow,
                     borderColor: isNewYear ? 'rgba(249, 226, 175, 0.42)' : colors.mauve,
@@ -373,9 +544,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                 activeOpacity={0.8}
               >
                 <Text
+                  numberOfLines={1}
                   style={[
                     styles.filterChipText,
-                    { color: colors.textSecondary },
+                    { color: colors.textSecondary, fontSize: fs(12.5) },
                     active && { color: colors.mauve, fontWeight: '700' },
                   ]}
                 >
@@ -384,60 +556,19 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               </TouchableOpacity>
             );
           })}
-        </View>
+        </ScrollView>
       </LinearGradient>
 
-      {/* 1. Spotify-Style 2-Column Jump Back In Grid (Liked Songs + Recents) */}
-      {activeFilter === 'all' && (
-        <View style={styles.section}>
-          <View style={styles.quickGrid}>
+      {/* 1. Spotify-Style 2-Column Recent Songs Grid (Liked Songs removed from top grid) */}
+      {activeFilter === 'all' && recents.length > 0 && (
+        <View style={[styles.section, { marginTop: vs(12), paddingHorizontal: s(18) }]}>
+          <View style={[styles.quickGrid, { gap: s(8) }]}>
             {[0, 1].map((colIdx) => {
-              const tileItems: Array<
-                | { kind: 'liked' }
-                | { kind: 'recent'; item: RecentTrack; keyIdx: number }
-              > = [
-                { kind: 'liked' },
-                ...recents.slice(0, 5).map((item, idx) => ({
-                  kind: 'recent' as const,
-                  item,
-                  keyIdx: idx,
-                })),
-              ];
-              const colItems = tileItems.filter((_, idx) => idx % 2 === colIdx);
+              const colItems = recents.slice(0, 6).filter((_, idx) => idx % 2 === colIdx);
               if (colItems.length === 0) return <View key={colIdx} style={styles.quickColumn} />;
               return (
-                <View key={colIdx} style={styles.quickColumn}>
-                  {colItems.map((entry, rowIdx) => {
-                    if (entry.kind === 'liked') {
-                      return (
-                        <TouchableOpacity
-                          key="liked_songs_quick"
-                          onPress={onOpenLikedSongs}
-                          style={[
-                            styles.quickTile,
-                            { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
-                          ]}
-                          activeOpacity={0.82}
-                        >
-                          <LikedSongsBadge size={54} borderRadius={0} iconSize={21} />
-                          <View style={styles.quickTileMeta}>
-                            <Text
-                              style={[styles.quickTileTitle, { color: colors.textPrimary }]}
-                              numberOfLines={1}
-                            >
-                              Liked Songs
-                            </Text>
-                            <Text
-                              style={{ color: colors.textSecondary, fontSize: 10.5, marginTop: 1 }}
-                              numberOfLines={1}
-                            >
-                              {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
-                            </Text>
-                          </View>
-                        </TouchableOpacity>
-                      );
-                    }
-                    const { item } = entry;
+                <View key={colIdx} style={[styles.quickColumn, { gap: s(8) }]}>
+                  {colItems.map((item, rowIdx) => {
                     const isPlayingThis = playbackState.currentTrack?.videoId === item.videoId;
                     return (
                       <TouchableOpacity
@@ -445,7 +576,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         onPress={() => handleRecentTap(item)}
                         style={[
                           styles.quickTile,
-                          { backgroundColor: colors.surface, borderColor: colors.borderSubtle },
+                          {
+                            height: s(52),
+                            borderRadius: s(10),
+                            backgroundColor: colors.surface,
+                            borderColor: colors.borderSubtle,
+                          },
                           isPlayingThis && {
                             borderColor: colors.borderAccent,
                             backgroundColor: colors.mauveGlow,
@@ -453,12 +589,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         ]}
                         activeOpacity={0.82}
                       >
-                        <SongArtwork uri={item.artworkUrl} size={52} borderRadius={0} iconSize={22} />
-                        <View style={styles.quickTileMeta}>
+                        <SongArtwork uri={item.artworkUrl} size={s(50)} borderRadius={0} iconSize={s(20)} />
+                        <View style={[styles.quickTileMeta, { paddingHorizontal: s(8) }]}>
                           <Text
                             style={[
                               styles.quickTileTitle,
-                              { color: colors.textPrimary },
+                              { color: colors.textPrimary, fontSize: fs(12) },
                               isPlayingThis && { color: colors.mauve },
                             ]}
                             numberOfLines={2}
@@ -476,13 +612,99 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {/* 2. Up Next Queue Shelf */}
-      {(activeFilter === 'all' || activeFilter === 'queue') && upNextTracks.length > 0 && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
+      {/* Optional Pinned Collections (Shown below recent songs ONLY when pinned) */}
+      {activeFilter === 'all' && (settings.pinLikedToHome || settings.pinDownloadsToHome) && (
+        <View style={[styles.section, { marginTop: vs(14), paddingHorizontal: s(18) }]}>
+          <View style={[styles.sectionHeaderRow, { marginBottom: vs(10) }]}>
             <View style={styles.badgeRow}>
-              <ListMusic size={17} color={colors.mauve} />
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+              <Pin size={s(15)} color={colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(16.5) }]}>
+                Pinned
+              </Text>
+            </View>
+          </View>
+
+          <View style={[styles.quickGrid, { gap: s(8) }]}>
+            {settings.pinLikedToHome && (
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onOpenLikedSongs();
+                }}
+                style={[
+                  styles.pinnedTile,
+                  {
+                    height: s(56),
+                    borderRadius: s(12),
+                    backgroundColor: colors.surface,
+                    borderColor: colors.borderSubtle,
+                  },
+                ]}
+                activeOpacity={0.82}
+              >
+                <LikedSongsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
+                <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
+                  <Text
+                    style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
+                    numberOfLines={1}
+                  >
+                    Liked Songs
+                  </Text>
+                  <Text
+                    style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
+                    numberOfLines={1}
+                  >
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+
+            {settings.pinDownloadsToHome && (
+              <TouchableOpacity
+                onPress={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                  onOpenDownloads();
+                }}
+                style={[
+                  styles.pinnedTile,
+                  {
+                    height: s(56),
+                    borderRadius: s(12),
+                    backgroundColor: colors.surface,
+                    borderColor: colors.borderSubtle,
+                  },
+                ]}
+                activeOpacity={0.82}
+              >
+                <DownloadsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
+                <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
+                  <Text
+                    style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
+                    numberOfLines={1}
+                  >
+                    Downloads
+                  </Text>
+                  <Text
+                    style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
+                    numberOfLines={1}
+                  >
+                    {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      )}
+
+      {/* 2. Up Next Queue Shelf (Strictly inside Up Next tab, removed from main Home) */}
+      {activeFilter === 'queue' && upNextTracks.length > 0 && (
+        <View style={[styles.section, { marginTop: vs(14), paddingHorizontal: s(18) }]}>
+          <View style={[styles.sectionHeaderRow, { marginBottom: vs(10) }]}>
+            <View style={styles.badgeRow}>
+              <ListMusic size={s(17)} color={colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(17) }]}>
                 Up Next ({upNextTracks.length})
               </Text>
             </View>
@@ -497,7 +719,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               ]}
               hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             >
-              <Text style={[styles.clearQueueText, { color: colors.mauve }]}>
+              <Text style={[styles.clearQueueText, { color: colors.mauve, fontSize: fs(12) }]}>
                 Clear
               </Text>
             </TouchableOpacity>
@@ -507,51 +729,24 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             {upNextTracks.map((track, idx) => {
               const actualQueueIndex = safeQueueIndex + 1 + idx;
               return (
-                <View key={`${track.videoId}_${idx}`} style={styles.upNextRow}>
-                  <TouchableOpacity
-                    style={styles.upNextMain}
-                    onPress={() => {
-                      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                      playTrack(track, queue, actualQueueIndex);
-                    }}
-                    activeOpacity={0.75}
-                  >
-                    <SongArtwork uri={track.artworkUrl} size={46} borderRadius={8} />
-                    <View style={styles.upNextMeta}>
-                      <Text style={styles.upNextTitle} numberOfLines={1}>
-                        {track.title}
-                      </Text>
-                      <Text style={styles.upNextArtist} numberOfLines={1}>
-                        {track.artist}
-                      </Text>
-                    </View>
-                  </TouchableOpacity>
-
-                  <View style={styles.upNextActions}>
-                    {idx > 0 && (
-                      <TouchableOpacity
-                        onPress={() => reorderQueue(actualQueueIndex, actualQueueIndex - 1)}
-                        style={styles.reorderBtn}
-                      >
-                        <ChevronUp size={17} color={Colors.mauve} />
-                      </TouchableOpacity>
-                    )}
-                    {idx < upNextTracks.length - 1 && (
-                      <TouchableOpacity
-                        onPress={() => reorderQueue(actualQueueIndex, actualQueueIndex + 1)}
-                        style={styles.reorderBtn}
-                      >
-                        <ChevronDown size={17} color={Colors.textSecondary} />
-                      </TouchableOpacity>
-                    )}
-                    <TouchableOpacity
-                      onPress={() => removeFromQueue(actualQueueIndex)}
-                      style={styles.reorderBtn}
-                    >
-                      <X size={16} color={Colors.textMuted} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
+                <SwipeableQueueRow
+                  key={`${track.videoId}_${idx}`}
+                  track={track}
+                  idx={idx}
+                  actualQueueIndex={actualQueueIndex}
+                  totalUpNext={upNextTracks.length}
+                  screenWidth={width}
+                  artSize={s(44)}
+                  titleFontSize={fs(13.5)}
+                  artistFontSize={fs(11.5)}
+                  onPressTrack={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    playTrack(track, queue, actualQueueIndex);
+                  }}
+                  onMoveUp={() => reorderQueue(actualQueueIndex, actualQueueIndex - 1)}
+                  onMoveDown={() => reorderQueue(actualQueueIndex, actualQueueIndex + 1)}
+                  onRemove={() => removeFromQueue(actualQueueIndex)}
+                />
               );
             })}
           </View>
@@ -571,11 +766,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* 3. Crate Digging Interactive Discovery */}
       {(activeFilter === 'all' || activeFilter === 'discover') && (
-        <View style={styles.section}>
-          <View style={styles.sectionHeaderRow}>
+        <View style={[styles.section, { marginTop: vs(14), paddingHorizontal: s(18) }]}>
+          <View style={[styles.sectionHeaderRow, { marginBottom: vs(10) }]}>
             <View style={styles.badgeRow}>
-              <Sparkles size={16} color={colors.mauve} />
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>
+              <Sparkles size={s(16)} color={colors.mauve} />
+              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(17) }]}>
                 {isNewYear ? '2027 Midnight Vibes' : 'Discover For You'}
               </Text>
             </View>
@@ -586,12 +781,12 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               }}
               style={styles.refreshIconBtn}
             >
-              <RefreshCw size={16} color={colors.textSecondary} />
+              <RefreshCw size={s(16)} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           {isLoadingRecs && recommendations.length === 0 ? (
-            <View style={styles.cardLoadingContainer}>
+            <View style={[styles.cardLoadingContainer, { height: cardStackHeight }]}>
               <ActivityIndicator size="large" color={colors.mauve} />
             </View>
           ) : recommendations.length === 0 ? (
@@ -611,7 +806,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
           ) : (
             <>
-              <View style={styles.cardStackContainer}>
+              <View style={[styles.cardStackContainer, { height: cardStackHeight }]}>
                 {recommendations.slice(0, 3).map((track, index) => (
                   <View
                     key={track.videoId}
@@ -644,27 +839,48 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
               {/* Quick Action Dock Under Deck */}
               {topCard && activeFilter === 'discover' ? (
-                <View style={styles.crateBottomSection}>
-                  <View style={styles.crateActionRow}>
+                <View style={[styles.crateBottomSection, { marginTop: vs(4), gap: vs(10) }]}>
+                  <View style={[styles.crateActionRow, { gap: s(8) }]}>
                     <TouchableOpacity
                       onPress={() => {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                         handleSwipeLeftDismiss(topCard);
                       }}
-                      style={[styles.crateBtn, styles.crateSkipBtn]}
+                      style={[
+                        styles.crateBtn,
+                        styles.crateSkipBtn,
+                        { paddingVertical: vs(10), paddingHorizontal: s(6), gap: s(4), borderRadius: s(12) },
+                      ]}
                       activeOpacity={0.82}
                     >
-                      <X size={17} color={Colors.red} />
-                      <Text style={[styles.crateBtnText, { color: Colors.red }]}>Skip</Text>
+                      <X size={s(15)} color={Colors.red} />
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                        style={[styles.crateBtnText, { color: Colors.red, fontSize: fs(12.5) }]}
+                      >
+                        Skip
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
                       onPress={() => handlePreview10s(topCard)}
-                      style={styles.crateBtn}
+                      style={[
+                        styles.crateBtn,
+                        { paddingVertical: vs(10), paddingHorizontal: s(6), gap: s(4), borderRadius: s(12) },
+                      ]}
                       activeOpacity={0.82}
                     >
-                      <Play size={15} color={Colors.textPrimary} fill={Colors.textPrimary} />
-                      <Text style={styles.crateBtnText}>Preview 10s</Text>
+                      <Play size={s(13.5)} color={Colors.textPrimary} fill={Colors.textPrimary} />
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                        style={[styles.crateBtnText, { fontSize: fs(12.5) }]}
+                      >
+                        {isCompact ? 'Preview' : 'Preview 10s'}
+                      </Text>
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -672,17 +888,33 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
                         handleSwipeRightLike(topCard);
                       }}
-                      style={[styles.crateBtn, styles.crateLikeBtn]}
+                      style={[
+                        styles.crateBtn,
+                        styles.crateLikeBtn,
+                        { paddingVertical: vs(10), paddingHorizontal: s(6), gap: s(4), borderRadius: s(12) },
+                      ]}
                       activeOpacity={0.85}
                     >
-                      <Heart size={16} color={Colors.canvas} fill={Colors.canvas} />
-                      <Text style={[styles.crateBtnText, { color: Colors.canvas }]}>I Like This</Text>
+                      <Heart size={s(14.5)} color="#FFFFFF" fill="#FFFFFF" />
+                      <Text
+                        numberOfLines={1}
+                        adjustsFontSizeToFit
+                        minimumFontScale={0.82}
+                        style={[styles.crateBtnText, { color: '#FFFFFF', fontSize: fs(12.5) }]}
+                      >
+                        {isCompact ? 'Like' : 'I Like This'}
+                      </Text>
                     </TouchableOpacity>
                   </View>
 
-                  <View style={styles.insightPill}>
-                    <Sparkles size={13} color={Colors.mauve} />
-                    <Text style={styles.insightPillText} numberOfLines={1}>
+                  <View
+                    style={[
+                      styles.insightPill,
+                      { paddingVertical: vs(8), paddingHorizontal: s(11), borderRadius: s(12) },
+                    ]}
+                  >
+                    <Sparkles size={s(13)} color={Colors.mauve} />
+                    <Text style={[styles.insightPillText, { fontSize: fs(11.5) }]} numberOfLines={1}>
                       {topCard.isExploratory
                         ? isNewYear
                           ? 'Midnight explore • Broadens your 2027 taste'
@@ -695,9 +927,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     </Text>
                   </View>
 
-                  <View style={styles.likedSessionCard}>
+                  <View
+                    style={[
+                      styles.likedSessionCard,
+                      { padding: s(11), borderRadius: s(14), gap: vs(7) },
+                    ]}
+                  >
                     <View style={styles.likedSessionHeader}>
-                      <Text style={styles.likedSessionTitle}>
+                      <Text style={[styles.likedSessionTitle, { fontSize: fs(12) }]}>
                         Liked This Session ({likedThisSession.length})
                       </Text>
                     </View>
@@ -710,15 +947,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                         {likedThisSession.map((item) => (
                           <View key={item.videoId} style={styles.likedChip}>
                             <Heart size={11} color={Colors.mauve} fill={Colors.mauve} />
-                            <Text style={styles.likedChipText} numberOfLines={1}>
+                            <Text style={[styles.likedChipText, { fontSize: fs(11.5) }]} numberOfLines={1}>
                               {item.title}
                             </Text>
                           </View>
                         ))}
                       </ScrollView>
                     ) : (
-                      <Text style={styles.likedEmptyHint}>
-                        Swipe right or tap I Like This to train future crate picks.
+                      <Text style={[styles.likedEmptyHint, { fontSize: fs(11.5) }]}>
+                        Swipe right or tap {isCompact ? 'Like' : 'I Like This'} to train future crate picks.
                       </Text>
                     )}
                   </View>
@@ -795,27 +1032,27 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
       {/* 4. Fresh Picks Horizontal Album Shelf */}
       {activeFilter === 'all' && shelfTracks.length > 0 && (
-        <View style={styles.section}>
-          <Text style={[styles.sectionTitle, { marginBottom: 12, color: colors.textPrimary }]}>
+        <View style={[styles.section, { marginTop: vs(16), paddingHorizontal: s(18) }]}>
+          <Text style={[styles.sectionTitle, { marginBottom: vs(10), color: colors.textPrimary, fontSize: fs(17) }]}>
             Fresh Picks
           </Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.shelfStrip}
+            contentContainerStyle={[styles.shelfStrip, { gap: s(12) }]}
           >
             {shelfTracks.map((track, idx) => (
               <TouchableOpacity
                 key={`${track.videoId}_${idx}`}
                 onPress={() => handleCardTap(track)}
-                style={styles.shelfCard}
+                style={[styles.shelfCard, { width: s(128) }]}
                 activeOpacity={0.82}
               >
-                <SongArtwork uri={track.artworkUrl} size={136} borderRadius={12} iconSize={42} />
-                <Text style={[styles.shelfTitle, { color: colors.textPrimary }]} numberOfLines={1}>
+                <SongArtwork uri={track.artworkUrl} size={s(128)} borderRadius={12} iconSize={s(40)} />
+                <Text style={[styles.shelfTitle, { color: colors.textPrimary, fontSize: fs(13) }]} numberOfLines={1}>
                   {track.title}
                 </Text>
-                <Text style={[styles.shelfArtist, { color: colors.textSecondary }]} numberOfLines={1}>
+                <Text style={[styles.shelfArtist, { color: colors.textSecondary, fontSize: fs(11.5) }]} numberOfLines={1}>
                   {track.artist}
                 </Text>
               </TouchableOpacity>
@@ -1113,8 +1350,37 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(243, 139, 168, 0.08)',
   },
   crateLikeBtn: {
-    backgroundColor: Colors.mauve,
+    backgroundColor: '#9B72CF',
     borderColor: Colors.mauve,
+  },
+  pinnedTile: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  swipeRowContainer: {
+    position: 'relative',
+    overflow: 'hidden',
+    borderRadius: 12,
+  },
+  swipeDeleteBackdrop: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(243, 139, 168, 0.18)',
+    borderColor: 'rgba(243, 139, 168, 0.38)',
+    borderWidth: 1,
+    borderRadius: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    paddingHorizontal: 16,
+    gap: 6,
+  },
+  swipeDeleteText: {
+    color: Colors.red,
+    fontSize: 12.5,
+    fontWeight: '700',
   },
   crateBtnText: {
     color: Colors.textPrimary,

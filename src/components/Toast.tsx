@@ -3,6 +3,7 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import * as Haptics from 'expo-haptics';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors } from '../theme/catppuccin';
 
 interface ToastProps {
@@ -19,6 +20,7 @@ export const Toast: React.FC<ToastProps> = ({
   onDismiss,
 }) => {
   const { colors } = useAppTheme();
+  const { s, fs } = useResponsive();
 
   useEffect(() => {
     Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -36,7 +38,7 @@ export const Toast: React.FC<ToastProps> = ({
     <Animated.View
       entering={FadeInDown.duration(220)}
       pointerEvents="box-none"
-      style={styles.container}
+      style={[styles.container, { bottom: s(138), left: s(14), right: s(14) }]}
     >
       <View
         style={[
@@ -44,6 +46,8 @@ export const Toast: React.FC<ToastProps> = ({
           {
             backgroundColor: colors.surfaceElevated,
             borderColor: colors.border,
+            paddingVertical: s(10),
+            paddingHorizontal: s(14),
           },
         ]}
       >
@@ -54,7 +58,7 @@ export const Toast: React.FC<ToastProps> = ({
           ]}
         />
         <Text
-          style={[styles.messageText, { color: colors.textPrimary }]}
+          style={[styles.messageText, { color: colors.textPrimary, fontSize: fs(13) }]}
           numberOfLines={2}
         >
           {message}

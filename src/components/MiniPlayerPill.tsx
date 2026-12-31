@@ -19,12 +19,14 @@ import { Check, Heart, Pause, Play, SkipForward, Sparkles } from 'lucide-react-n
 import * as Haptics from 'expo-haptics';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
 import { SongArtwork } from './SongArtwork';
 
 export const MiniPlayerPill: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { colors, isNewYear } = useAppTheme();
+  const { s, fs } = useResponsive();
   const {
     playbackState,
     togglePlayPause,
@@ -91,14 +93,14 @@ export const MiniPlayerPill: React.FC = () => {
   const downloaded = isDownloaded(currentTrack.videoId);
   const liked = isLiked(currentTrack.videoId);
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
-  const bottomPosition = bottomInset + 54;
+  const bottomPosition = bottomInset + s(54);
 
   return (
     <Animated.View
       entering={FadeInDown.duration(240)}
       style={[
         styles.container,
-        { bottom: bottomPosition },
+        { bottom: bottomPosition, left: s(8), right: s(8) },
         animatedStyle,
       ]}
     >
@@ -108,6 +110,8 @@ export const MiniPlayerPill: React.FC = () => {
           {
             backgroundColor: colors.surface,
             borderColor: isNewYear ? 'rgba(249, 226, 175, 0.36)' : colors.border,
+            paddingHorizontal: s(10),
+            paddingVertical: s(7),
           },
         ]}
       >
@@ -121,14 +125,14 @@ export const MiniPlayerPill: React.FC = () => {
             {/* Album Art */}
             <SongArtwork
               uri={currentTrack.artworkUrl}
-              size={44}
+              size={s(42)}
               borderRadius={9}
-              iconSize={20}
+              iconSize={s(19)}
             />
 
             {/* Track Meta */}
             <View style={styles.infoWrapper}>
-              <Text style={[styles.title, { color: colors.textPrimary }]} numberOfLines={1}>
+              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(13.5) }]} numberOfLines={1}>
                 {currentTrack.title}
               </Text>
               <View style={styles.subRow}>
@@ -140,7 +144,7 @@ export const MiniPlayerPill: React.FC = () => {
                     <Check size={10} color={colors.green} strokeWidth={3} />
                   </View>
                 )}
-                <Text style={[styles.artist, { color: colors.textSecondary }]} numberOfLines={1}>
+                <Text style={[styles.artist, { color: colors.textSecondary, fontSize: fs(11.5) }]} numberOfLines={1}>
                   {isTrackLoading ? 'Loading audio...' : currentTrack.artist}
                 </Text>
               </View>
@@ -160,7 +164,7 @@ export const MiniPlayerPill: React.FC = () => {
             accessibilityLabel={liked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
           >
             <Heart
-              size={18}
+              size={s(17)}
               color={liked ? colors.mauve : colors.textSecondary}
               fill={liked ? colors.mauve : 'none'}
             />
@@ -168,7 +172,15 @@ export const MiniPlayerPill: React.FC = () => {
 
           <TouchableOpacity
             onPress={handlePlayPause}
-            style={[styles.playBtn, { backgroundColor: colors.mauve }]}
+            style={[
+              styles.playBtn,
+              {
+                width: s(34),
+                height: s(34),
+                borderRadius: s(17),
+                backgroundColor: colors.mauve,
+              },
+            ]}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
           >

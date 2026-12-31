@@ -17,20 +17,21 @@ import { AddToPlaylistModal } from '../components/AddToPlaylistModal';
 import { SongArtwork } from '../components/SongArtwork';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { searchTracks as searchMusicTracks } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
 const VIBE_GENRES: { label: string; query: string; colors: [string, string] }[] = [
-  { label: 'Dream Pop', query: 'Dream Pop full song', colors: ['#5B3A7D', '#2C1D42'] },
-  { label: 'Indie Rock', query: 'Indie Rock full song', colors: ['#354F8C', '#1D294A'] },
-  { label: 'Shoegaze', query: 'Shoegaze music', colors: ['#7A3E5D', '#3B1E2E'] },
-  { label: 'Psychedelic Soul', query: 'Psychedelic Soul music', colors: ['#8C583A', '#42281A'] },
-  { label: 'Bedroom Pop', query: 'Bedroom Pop chill', colors: ['#346E68', '#1A3835'] },
-  { label: 'Chillwave', query: 'Chillwave synth music', colors: ['#4C468A', '#242145'] },
-  { label: 'Post-Punk', query: 'Post-Punk indie song', colors: ['#6E3B4B', '#361B24'] },
-  { label: 'Acoustic & Folk', query: 'Indie Folk acoustic song', colors: ['#4A6B4A', '#223322'] },
+  { label: 'Dream Pop', query: 'Dream Pop', colors: ['#5B3A7D', '#2C1D42'] },
+  { label: 'Indie Rock', query: 'Indie Rock', colors: ['#354F8C', '#1D294A'] },
+  { label: 'Shoegaze', query: 'Shoegaze', colors: ['#7A3E5D', '#3B1E2E'] },
+  { label: 'Psychedelic Soul', query: 'Psychedelic Soul', colors: ['#8C583A', '#42281A'] },
+  { label: 'Bedroom Pop', query: 'Bedroom Pop', colors: ['#346E68', '#1A3835'] },
+  { label: 'Chillwave', query: 'Chillwave', colors: ['#4C468A', '#242145'] },
+  { label: 'Post-Punk', query: 'Post-Punk', colors: ['#6E3B4B', '#361B24'] },
+  { label: 'Acoustic & Folk', query: 'Acoustic & Folk', colors: ['#4A6B4A', '#223322'] },
 ];
 
 export const SearchScreen: React.FC = () => {
@@ -45,6 +46,7 @@ export const SearchScreen: React.FC = () => {
     settings,
   } = usePlayer();
   const { colors } = useAppTheme();
+  const { s, fs, vs } = useResponsive();
 
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -120,19 +122,19 @@ export const SearchScreen: React.FC = () => {
   return (
     <View style={[styles.container, { backgroundColor: colors.canvas }]}>
       {/* Top Search Header */}
-      <View style={styles.header}>
-        <Text style={[styles.headerTitle, { color: colors.textPrimary }]}>Search</Text>
+      <View style={[styles.header, { paddingHorizontal: s(18), paddingTop: vs(12), paddingBottom: vs(10) }]}>
+        <Text style={[styles.headerTitle, { color: colors.textPrimary, fontSize: fs(26), marginBottom: vs(10) }]}>Search</Text>
         <View
           style={[
             styles.searchBox,
-            { backgroundColor: colors.surface, borderColor: colors.border },
+            { backgroundColor: colors.surface, borderColor: colors.border, height: s(44), paddingHorizontal: s(13) },
           ]}
         >
-          <SearchIcon size={18} color={colors.textSecondary} />
+          <SearchIcon size={s(18)} color={colors.textSecondary} />
           <TextInput
             ref={searchInputRef}
             autoFocus
-            style={[styles.input, { color: colors.textPrimary }]}
+            style={[styles.input, { color: colors.textPrimary, fontSize: fs(15) }]}
             placeholder="What do you want to listen to?"
             placeholderTextColor={colors.textMuted}
             value={query}
@@ -159,12 +161,12 @@ export const SearchScreen: React.FC = () => {
 
       {debouncedQuery.trim().length === 0 ? (
         <ScrollView
-          contentContainerStyle={styles.browseContent}
+          contentContainerStyle={[styles.browseContent, { paddingHorizontal: s(18), paddingBottom: vs(180) }]}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <Text style={[styles.sectionTitle, { color: colors.textPrimary }]}>Explore Vibes</Text>
-          <View style={styles.genreGrid}>
+          <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(16), marginBottom: vs(10) }]}>Explore Vibes</Text>
+          <View style={[styles.genreGrid, { gap: s(10) }]}>
             {VIBE_GENRES.map((item) => (
               <TouchableOpacity
                 key={item.label}
@@ -180,11 +182,13 @@ export const SearchScreen: React.FC = () => {
                   colors={item.colors}
                   start={{ x: 0, y: 0 }}
                   end={{ x: 1, y: 1 }}
-                  style={styles.genreCard}
+                  style={[styles.genreCard, { height: vs(88), padding: s(13) }]}
                 >
-                  <Text style={styles.genreLabel}>{item.label}</Text>
+                  <Text style={[styles.genreLabel, { fontSize: fs(14.5) }]} numberOfLines={2}>
+                    {item.label}
+                  </Text>
                   <View style={styles.genreIconBubble}>
-                    <Disc3 size={28} color="rgba(255, 255, 255, 0.28)" />
+                    <Disc3 size={s(26)} color="rgba(255, 255, 255, 0.28)" />
                   </View>
                 </LinearGradient>
               </TouchableOpacity>
@@ -229,12 +233,12 @@ export const SearchScreen: React.FC = () => {
                   style={styles.trackMain}
                   activeOpacity={0.75}
                 >
-                  <SongArtwork uri={item.artworkUrl} size={50} borderRadius={8} />
+                  <SongArtwork uri={item.artworkUrl} size={s(48)} borderRadius={8} />
                   <View style={styles.trackMeta}>
                     <Text
                       style={[
                         styles.trackTitle,
-                        { color: colors.textPrimary },
+                        { color: colors.textPrimary, fontSize: fs(14.5) },
                         isCurrent && { color: colors.peach },
                       ]}
                       numberOfLines={1}
@@ -242,7 +246,7 @@ export const SearchScreen: React.FC = () => {
                       {item.title}
                     </Text>
                     <Text
-                      style={[styles.trackArtist, { color: colors.textSecondary }]}
+                      style={[styles.trackArtist, { color: colors.textSecondary, fontSize: fs(12) }]}
                       numberOfLines={1}
                     >
                       {item.artist} • {formatDuration(item.durationSec)}

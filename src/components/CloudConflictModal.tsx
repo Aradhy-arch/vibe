@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { Cloud, GitMerge, X } from 'lucide-react-native';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { CloudBackupSnapshot } from '../services/cloudSyncService';
 import { Colors, Typography } from '../theme/catppuccin';
 
@@ -31,6 +32,7 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
   onCancel,
 }) => {
   const { colors } = useAppTheme();
+  const { s } = useResponsive();
   const accentCol = colors.mauve;
   const accentBg = colors.mauveGlow;
   const [step, setStep] = useState<'choice' | 'name_picker' | 'confirm_replace'>('choice');
@@ -89,7 +91,7 @@ export const CloudConflictModal: React.FC<CloudConflictModalProps> = ({
       <TouchableWithoutFeedback onPress={() => !isWorking && onCancel()}>
         <View style={styles.overlay}>
           <TouchableWithoutFeedback>
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, padding: s(18), borderRadius: s(20) }]}>
               <View style={styles.header}>
                 <View style={styles.titleRow}>
                   <Cloud size={18} color={accentCol} />

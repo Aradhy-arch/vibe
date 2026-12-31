@@ -1,20 +1,39 @@
 import {
   getAllPlaylistArtists,
   getDownloadedTracks,
+  getLikedTracks,
   getPreferenceWeights,
   getRecentTracks,
 } from '../db/database';
 import { Track } from '../types';
 
 /**
- * Fallback genre-to-valence heuristic mapping for tracks without explicit valence.
- * Scale: 0.0 (deeply sad/melancholic) to 1.0 (euphoric/joyful/upbeat).
+ * Diversity & taste-expansion rules enforced across every recommendation pass and fallback:
+ * 1. Hard cap: at most 1 track per normalized primary artist per batch and active session cooldown.
+ * 2. Taste expansion: explicit likes and distinct artists expand into adjacent genres/moods/eras
+ *    instead of echoing the most-played artist.
+ * 3. Negative signal decay: repeated skips strongly downweight both track, artist, and sub-genre.
  */
+export const DIVERSITY_RULES_SUMMARY =
+  'Max 1 track per artist per batch/session with multi-batch artist cooldown; exclude exact liked/recent tracks; expand top likes into adjacent genres, moods, and fresh artists; strongly penalize skipped artists and sub-genres.';
+
+const MAX_TRACKS_PER_ARTIST_PER_BATCH = 1;
+const ARTIST_COOLDOWN_BATCHES = 3;
+const SKIP_COOLDOWN_MS = 45 * 60 * 1000;
+
+/** Track recommendation batch counter and artist/skip cooldowns across the session. */
+let currentBatchSequence = 0;
+const recentRecommendedArtistBatch = new Map<string, number>();
+const sessionServedTrackIds = new Set<string>();
+const sessionArtistSkipCounts = new Map<string, { count: number; untilMs: number }>();
+const sessionGenreSkipCounts = new Map<string, { count: number; untilMs: number }>();
+
 const DEFAULT_GENRE_VALENCE: Record<string, number> = {
   Shoegaze: 0.25,
   'Post-Punk': 0.22,
   Slowcore: 0.18,
   'Indie Folk': 0.35,
+  'Acoustic & Folk': 0.38,
   'Bedroom Pop': 0.45,
   'Dream Pop': 0.50,
   Soul: 0.55,
@@ -30,7 +49,186 @@ const DEFAULT_GENRE_VALENCE: Record<string, number> = {
   Funk: 0.88,
   Chillwave: 0.78,
   'Indie R&B': 0.52,
+  Electronic: 0.74,
+  'Lo-Fi': 0.48,
 };
+
+/** Maps liked/played genres to adjacent styles, moods, and eras for discovery expansion. */
+export const ADJACENT_GENRE_MAP: Record<string, string[]> = {
+  'Dream Pop': ['Shoegaze', 'Bedroom Pop', 'Chillwave', 'Indie Pop'],
+  Shoegaze: ['Dream Pop', 'Post-Punk', 'Slowcore', 'Alternative'],
+  'Bedroom Pop': ['Dream Pop', 'Indie Folk', 'Indie R&B', 'Chillwave'],
+  'Indie Rock': ['Post-Punk', 'Alternative', 'Jangle Pop', 'Indie Folk'],
+  'Indie Pop': ['Bedroom Pop', 'Dream Pop', 'Chillwave', 'Psychedelic Pop'],
+  'Psychedelic Soul': ['Soul', 'Funk', 'Indie R&B', 'Bedroom Pop'],
+  Soul: ['Psychedelic Soul', 'Indie R&B', 'Funk', 'Romantic'],
+  'Post-Punk': ['Indie Rock', 'Shoegaze', 'Alternative', 'Slowcore'],
+  'Indie Folk': ['Acoustic & Folk', 'Slowcore', 'Bedroom Pop', 'Country'],
+  'Acoustic & Folk': ['Indie Folk', 'Country', 'Slowcore', 'Romantic'],
+  Chillwave: ['Dream Pop', 'Electronic', 'Indie Pop', 'Lo-Fi'],
+  Slowcore: ['Indie Folk', 'Shoegaze', 'Dream Pop', 'Post-Punk'],
+  Pop: ['Indie Pop', 'Chillwave', 'Romantic', 'Dream Pop'],
+  Alternative: ['Indie Rock', 'Post-Punk', 'Psychedelic Pop', 'Shoegaze'],
+  'Psychedelic Pop': ['Dream Pop', 'Indie Pop', 'Psychedelic Soul', 'Alternative'],
+  Romantic: ['Dream Pop', 'Soul', 'Indie Pop', 'Indie R&B'],
+  Funk: ['Psychedelic Soul', 'Soul', 'Indie Pop', 'Chillwave'],
+  'Indie R&B': ['Soul', 'Bedroom Pop', 'Psychedelic Soul', 'Romantic'],
+  Country: ['Acoustic & Folk', 'Indie Folk', 'Slowcore'],
+};
+
+const GENRE_DISCOVERY_PHRASES: Record<string, string[]> = {
+  'Dream Pop': ['ethereal dream pop indie bands', 'atmospheric dream pop new artists'],
+  Shoegaze: ['modern shoegaze guitar indie', 'dreamy fuzz shoegaze underground'],
+  'Bedroom Pop': ['chill bedroom pop rising artists', 'warm lo-fi indie pop mix'],
+  'Indie Rock': ['melodic indie rock new bands', 'clean guitar indie rock gems'],
+  'Indie Pop': ['sunlit indie pop deep cuts', 'fresh indie pop duos'],
+  'Psychedelic Soul': ['neo psychedelic soul groove', 'analog warm soul instrumental vocal'],
+  Soul: ['modern indie soul warm vocals', 'velvet soul midnight groove'],
+  'Post-Punk': ['melodic post-punk revival bands', 'darkwave indie post-punk'],
+  'Indie Folk': ['intimate indie folk acoustic', 'warm storytelling folk indie'],
+  'Acoustic & Folk': ['acoustic indie folk fingerstyle', 'sunset folk ballad indie'],
+  Chillwave: ['analog synth chillwave nocturnal', 'late night chillwave dream synth'],
+  Slowcore: ['minimalist slowcore atmospheric indie', 'quiet late night slowcore'],
+  'Indie R&B': ['alt r&b moody nocturnal', 'smooth indie r&b hidden gems'],
+  Alternative: ['alt indie underground favorites', 'warm 2020s alternative indie'],
+  'Psychedelic Pop': ['neo psychedelia indie pop', 'kaleidoscope synth pop indie'],
+  Funk: ['modern boogie funk indie groove', 'tight bassline nu-funk'],
+  Pop: ['left-field synth pop indie', 'sleek nocturnal pop'],
+};
+
+export function normalizeArtistKey(artist: string): string {
+  const cleaned = (artist || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/\b(feat\.?|ft\.?|featuring|with|x)\b.*$/i, '')
+    .split(/[,&+/]/)[0]
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return cleaned || (artist || '').toLowerCase().trim() || 'unknown';
+}
+
+export function buildTrackSignature(title: string, artist: string): string {
+  const normTitle = (title || '')
+    .toLowerCase()
+    .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `${normalizeArtistKey(artist)}::${normTitle}`;
+}
+
+export function inferTrackGenre(track: Track): string | undefined {
+  if (track.genre && track.genre.trim().length > 0) {
+    return track.genre.trim();
+  }
+  const blob = `${track.title} ${track.artist}`.toLowerCase();
+  if (/shoegaze|fuzz|reverb/.test(blob)) return 'Shoegaze';
+  if (/dream\s*pop|ethereal|haze/.test(blob)) return 'Dream Pop';
+  if (/bedroom|lo-?fi|cassette/.test(blob)) return 'Bedroom Pop';
+  if (/chillwave|synth|vapor/.test(blob)) return 'Chillwave';
+  if (/post-?punk|darkwave/.test(blob)) return 'Post-Punk';
+  if (/acoustic|folk|unplugged/.test(blob)) return 'Indie Folk';
+  if (/soul|motown|khruangbin/.test(blob)) return 'Psychedelic Soul';
+  if (/r&b|rnb/.test(blob)) return 'Indie R&B';
+  if (/funk|disco|groove/.test(blob)) return 'Funk';
+  return undefined;
+}
+
+export function getAdjacentGenres(genre: string): string[] {
+  return ADJACENT_GENRE_MAP[genre] || ['Dream Pop', 'Indie Pop', 'Bedroom Pop'];
+}
+
+export function getDiscoveryQueriesForGenre(genre: string): string[] {
+  return GENRE_DISCOVERY_PHRASES[genre] || [`${genre} indie hidden gems`];
+}
+
+export function recordSessionSkipSignal(track: Track): void {
+  const now = Date.now();
+  const artistKey = normalizeArtistKey(track.artist);
+  if (artistKey) {
+    const prev = sessionArtistSkipCounts.get(artistKey);
+    const nextCount = prev && prev.untilMs > now ? prev.count + 1 : 1;
+    sessionArtistSkipCounts.set(artistKey, {
+      count: nextCount,
+      untilMs: now + SKIP_COOLDOWN_MS,
+    });
+  }
+
+  const inferredGenre = inferTrackGenre(track);
+  if (inferredGenre) {
+    const genreKey = inferredGenre.toLowerCase();
+    const prevG = sessionGenreSkipCounts.get(genreKey);
+    const nextG = prevG && prevG.untilMs > now ? prevG.count + 1 : 1;
+    sessionGenreSkipCounts.set(genreKey, {
+      count: nextG,
+      untilMs: now + SKIP_COOLDOWN_MS,
+    });
+  }
+}
+
+export function isArtistInCooldown(artist: string): boolean {
+  const artistKey = normalizeArtistKey(artist);
+  const now = Date.now();
+  const skipState = sessionArtistSkipCounts.get(artistKey);
+  if (skipState && skipState.untilMs > now && skipState.count >= 2) {
+    return true;
+  }
+  const lastBatch = recentRecommendedArtistBatch.get(artistKey);
+  if (lastBatch !== undefined && currentBatchSequence - lastBatch < ARTIST_COOLDOWN_BATCHES) {
+    return true;
+  }
+  return false;
+}
+
+export function resetSessionRecommendationCooldowns(): void {
+  currentBatchSequence = 0;
+  recentRecommendedArtistBatch.clear();
+  sessionServedTrackIds.clear();
+  sessionArtistSkipCounts.clear();
+  sessionGenreSkipCounts.clear();
+}
+
+/**
+ * Enforces max 1 track per normalized artist on any list (used across primary + fallback paths).
+ */
+export function enforceArtistDiversityCap(
+  tracks: Track[],
+  limit: number = 25,
+  respectBatchCooldown: boolean = true
+): Track[] {
+  const chosen: Track[] = [];
+  const usedArtists = new Set<string>();
+  const usedIds = new Set<string>();
+
+  for (const track of tracks) {
+    if (!track?.videoId || usedIds.has(track.videoId)) continue;
+    const artistKey = normalizeArtistKey(track.artist);
+    if (usedArtists.has(artistKey)) continue;
+    if (respectBatchCooldown && isArtistInCooldown(track.artist)) continue;
+
+    usedArtists.add(artistKey);
+    usedIds.add(track.videoId);
+    chosen.push(track);
+    if (chosen.length >= limit) break;
+  }
+
+  // Fallback fill from remaining distinct artists if strict cooldown left too few
+  if (chosen.length < Math.min(8, limit)) {
+    for (const track of tracks) {
+      if (!track?.videoId || usedIds.has(track.videoId)) continue;
+      const artistKey = normalizeArtistKey(track.artist);
+      if (usedArtists.has(artistKey)) continue;
+
+      usedArtists.add(artistKey);
+      usedIds.add(track.videoId);
+      chosen.push(track);
+      if (chosen.length >= limit) break;
+    }
+  }
+
+  return chosen;
+}
 
 /**
  * Returns the estimated mood valence (0.0 = sad, 1.0 = happy) of a track.
@@ -39,104 +237,180 @@ export function getTrackValence(track: Track): number {
   if (track.moodValence !== undefined && track.moodValence !== null) {
     return track.moodValence;
   }
-  if (track.genre && DEFAULT_GENRE_VALENCE[track.genre] !== undefined) {
-    return DEFAULT_GENRE_VALENCE[track.genre];
+  const genre = inferTrackGenre(track);
+  if (genre && DEFAULT_GENRE_VALENCE[genre] !== undefined) {
+    return DEFAULT_GENRE_VALENCE[genre];
   }
-  return 0.55; // Neutral baseline
+  return 0.55;
 }
 
-interface UserProfile {
+export interface UserTasteProfile {
   artistAffinity: Map<string, number>;
   genreAffinity: Map<string, number>;
+  adjacentGenreAffinity: Map<string, number>;
   topArtists: string[];
   topGenres: string[];
-  recentArtistSet: Set<string>;
-  recentGenreSet: Set<string>;
+  adjacentExpansionGenres: string[];
+  overplayedArtistKeys: Set<string>;
+  familiarArtistKeys: Set<string>;
+  familiarGenres: Set<string>;
+  excludedSignatures: Set<string>;
   isSadStreak: boolean;
   averageValence: number;
 }
 
 /**
- * Analyzes local SQLite signals to build the user's multi-criteria listening profile.
- * - Criteria 1: Artist preference weights, play frequency, offline downloads, playlist tracks.
- * - Criteria 2: Mood pacing (detects sad streaks and tracks preferred musical tours).
+ * Analyzes explicit likes, skip history, distinct artists, playlist curation, downloads,
+ * and capped play counts so single-artist heavy listening expands outward rather than echoing.
  */
-async function buildUserProfile(candidateMap: Map<string, Track>): Promise<UserProfile> {
-  const [preferenceWeights, recents, downloads, playlistArtists] = await Promise.all([
+export async function buildUserTasteProfile(candidateMap: Map<string, Track>): Promise<UserTasteProfile> {
+  const [preferenceWeights, recents, downloads, playlistArtists, likedTracks] = await Promise.all([
     getPreferenceWeights(),
-    getRecentTracks(25),
+    getRecentTracks(35),
     getDownloadedTracks(),
     getAllPlaylistArtists(),
+    getLikedTracks(120),
   ]);
 
   const artistAffinity = new Map<string, number>();
   const genreAffinity = new Map<string, number>();
-  const recentArtistSet = new Set<string>();
-  const recentGenreSet = new Set<string>();
+  const adjacentGenreAffinity = new Map<string, number>();
+  const familiarArtistKeys = new Set<string>();
+  const familiarGenres = new Set<string>();
+  const excludedSignatures = new Set<string>();
+  const overplayedArtistKeys = new Set<string>();
 
-  // 1. Process swipe weights from preference_weights table
+  const bumpArtist = (name: string, delta: number) => {
+    const key = normalizeArtistKey(name);
+    if (!key) return;
+    artistAffinity.set(key, (artistAffinity.get(key) || 0) + delta);
+  };
+
+  const bumpGenre = (genre: string | undefined, delta: number) => {
+    if (!genre) return;
+    const clean = genre.trim();
+    if (!clean) return;
+    genreAffinity.set(clean, (genreAffinity.get(clean) || 0) + delta);
+    if (delta > 0) {
+      for (const adj of getAdjacentGenres(clean)) {
+        adjacentGenreAffinity.set(adj, (adjacentGenreAffinity.get(adj) || 0) + delta * 0.55);
+      }
+    }
+  };
+
+  // 1. Persisted swipe weights (both positive reinforcement and strong skip penalties)
   for (const [artist, weight] of Object.entries(preferenceWeights.artists)) {
-    artistAffinity.set(artist, (artistAffinity.get(artist) || 0) + weight * 2.5);
+    const key = normalizeArtistKey(artist);
+    const scaled = weight < 0 ? weight * 3.0 : Math.min(weight, 6) * 1.4;
+    artistAffinity.set(key, (artistAffinity.get(key) || 0) + scaled);
   }
   for (const [genre, weight] of Object.entries(preferenceWeights.genres)) {
-    genreAffinity.set(genre, (genreAffinity.get(genre) || 0) + weight * 2.5);
+    const scaled = weight < 0 ? weight * 3.2 : weight * 2.2;
+    bumpGenre(genre, scaled);
   }
 
-  // 2. Process recent listening history
+  // 2. Explicit likes carry strong genre/mood taste signals while distinct artist likes stay balanced
+  const likedCountByArtist = new Map<string, number>();
+  for (const track of likedTracks) {
+    excludedSignatures.add(buildTrackSignature(track.title, track.artist));
+    const key = normalizeArtistKey(track.artist);
+    familiarArtistKeys.add(key);
+
+    const artistSeen = likedCountByArtist.get(key) || 0;
+    likedCountByArtist.set(key, artistSeen + 1);
+    if (artistSeen < 2) {
+      // Diminishing artist return prevents 10 likes of one artist drowning other genres
+      bumpArtist(track.artist, artistSeen === 0 ? 2.4 : 0.8);
+    }
+
+    const inferred = inferTrackGenre(track);
+    if (inferred) {
+      familiarGenres.add(inferred);
+      bumpGenre(inferred, 3.0);
+    }
+  }
+
+  // 3. Recent listening: strictly cap per-artist play frequency so repeat plays never overfit
   const recentValences: number[] = [];
   const artistPlayCounts = new Map<string, number>();
 
   for (let i = 0; i < recents.length; i++) {
     const r = recents[i];
-    recentArtistSet.add(r.artist);
-    artistPlayCounts.set(r.artist, (artistPlayCounts.get(r.artist) || 0) + 1);
+    excludedSignatures.add(buildTrackSignature(r.title, r.artist));
+    const key = normalizeArtistKey(r.artist);
+    familiarArtistKeys.add(key);
+    artistPlayCounts.set(key, (artistPlayCounts.get(key) || 0) + 1);
 
-    // Look up valence
     const matchingCandidate = candidateMap.get(r.videoId);
     const valence = matchingCandidate ? getTrackValence(matchingCandidate) : 0.5;
     if (i < 6) {
-      // Focus on last 6 tracks for mood state
       recentValences.push(valence);
     }
   }
 
-  // Recents frequency boost: logarithmic scaling so repeat listening builds affinity
-  for (const [artist, count] of artistPlayCounts.entries()) {
-    const boost = Math.log(1 + count) * 3.0;
-    artistAffinity.set(artist, (artistAffinity.get(artist) || 0) + boost);
+  for (const [artistKey, count] of artistPlayCounts.entries()) {
+    const cappedCount = Math.min(count, 3);
+    const boost = Math.log(1 + cappedCount) * 1.4;
+    artistAffinity.set(artistKey, (artistAffinity.get(artistKey) || 0) + boost);
+    if (count >= 4) {
+      overplayedArtistKeys.add(artistKey);
+    }
   }
 
-  // 3. Process explicit downloads (+4.0 boost)
+  // 4. Downloads & playlist curation: reward distinct curated artists lightly (+1.8 / +1.5 once)
+  const seenDownloadArtists = new Set<string>();
   for (const d of downloads) {
-    recentArtistSet.add(d.artist);
-    artistAffinity.set(d.artist, (artistAffinity.get(d.artist) || 0) + 4.0);
+    excludedSignatures.add(buildTrackSignature(d.title, d.artist));
+    const key = normalizeArtistKey(d.artist);
+    familiarArtistKeys.add(key);
+    if (!seenDownloadArtists.has(key)) {
+      seenDownloadArtists.add(key);
+      bumpArtist(d.artist, 2.0);
+    }
   }
 
-  // 4. Process playlist tracks (+3.5 boost)
+  const seenPlaylistArtists = new Set<string>();
   for (const artist of playlistArtists) {
-    recentArtistSet.add(artist);
-    artistAffinity.set(artist, (artistAffinity.get(artist) || 0) + 3.5);
+    const key = normalizeArtistKey(artist);
+    familiarArtistKeys.add(key);
+    if (!seenPlaylistArtists.has(key)) {
+      seenPlaylistArtists.add(key);
+      bumpArtist(artist, 1.8);
+    }
   }
 
-  // 5. Criteria 2: Mood Pacing & Sad Streak Detection
+  // 5. Session temporary skip penalties
+  const now = Date.now();
+  for (const [artistKey, skip] of sessionArtistSkipCounts.entries()) {
+    if (skip.untilMs > now) {
+      artistAffinity.set(artistKey, (artistAffinity.get(artistKey) || 0) - skip.count * 6.0);
+    }
+  }
+  for (const [genreKey, skip] of sessionGenreSkipCounts.entries()) {
+    if (skip.untilMs > now) {
+      for (const knownGenre of Array.from(genreAffinity.keys())) {
+        if (knownGenre.toLowerCase() === genreKey) {
+          genreAffinity.set(knownGenre, (genreAffinity.get(knownGenre) || 0) - skip.count * 5.0);
+        }
+      }
+    }
+  }
+
+  // 6. Mood pacing detection
   let isSadStreak = false;
   let averageValence = 0.55;
-
   if (recentValences.length >= 3) {
     const sum = recentValences.reduce((acc, v) => acc + v, 0);
     averageValence = sum / recentValences.length;
-
-    // Trigger if average valence < 0.38 OR last 3 consecutive songs were sad (< 0.35)
     const consecutiveSad = recentValences.slice(0, 3).every((v) => v < 0.38);
     if (averageValence < 0.38 || consecutiveSad) {
       isSadStreak = true;
     }
   }
 
-  // Sort top artists and genres
   const topArtists = Array.from(artistAffinity.entries())
     .sort((a, b) => b[1] - a[1])
-    .filter(([_, score]) => score > 0)
+    .filter(([key, score]) => score > 0 && !overplayedArtistKeys.has(key))
     .map(([artist]) => artist);
 
   const topGenres = Array.from(genreAffinity.entries())
@@ -144,154 +418,167 @@ async function buildUserProfile(candidateMap: Map<string, Track>): Promise<UserP
     .filter(([_, score]) => score > 0)
     .map(([genre]) => genre);
 
+  const adjacentExpansionGenres = Array.from(adjacentGenreAffinity.entries())
+    .sort((a, b) => b[1] - a[1])
+    .filter(([genre, score]) => score > 0 && !topGenres.slice(0, 1).includes(genre))
+    .map(([genre]) => genre);
+
   return {
     artistAffinity,
     genreAffinity,
+    adjacentGenreAffinity,
     topArtists,
     topGenres,
-    recentArtistSet,
-    recentGenreSet,
+    adjacentExpansionGenres,
+    overplayedArtistKeys,
+    familiarArtistKeys,
+    familiarGenres,
+    excludedSignatures,
     isSadStreak,
     averageValence,
   };
 }
 
 /**
- * Intelligent recommendation ranker operating on the three user criteria:
- * 1. Criteria 1: Artist preference (boosts favorite artists in familiar slots).
- * 2. Criteria 2: Musical tours & sad-to-happy mood pacing (detects sad streaks and pivots with uplifting music).
- * 3. Criteria 3: Musical exploration (1-in-3 chance of showing an explanatory recommendation).
+ * Ranks candidate tracks with hard artist diversity (max 1 per artist),
+ * multi-batch artist cooldowns, adjacent genre/mood expansion, and strict skip filtering.
  */
 export async function getSmartRecommendations(
   candidates: Track[],
   currentTrackId?: string,
-  dismissedSet: Set<string> = new Set()
+  dismissedOrExcludedSet: Set<string> = new Set()
 ): Promise<Track[]> {
+  currentBatchSequence += 1;
+
   const candidateMap = new Map<string, Track>();
-  candidates.forEach((t) => candidateMap.set(t.videoId, t));
+  candidates.forEach((t) => {
+    if (t?.videoId) candidateMap.set(t.videoId, t);
+  });
 
-  const profile = await buildUserProfile(candidateMap);
+  const profile = await buildUserTasteProfile(candidateMap);
+  const now = Date.now();
 
-  // Filter eligible candidates
+  // Filter ineligible, exact duplicates of liked/recent tracks, and heavily skipped artists/genres
   const eligibleCandidates = candidates.filter((t) => {
+    if (!t || !t.videoId) return false;
     if (t.durationSec < 60 || t.durationSec > 600) return false;
     if (currentTrackId && t.videoId === currentTrackId) return false;
-    if (dismissedSet.has(t.videoId)) return false;
+    if (dismissedOrExcludedSet.has(t.videoId)) return false;
+    if (sessionServedTrackIds.has(t.videoId)) return false;
+    if (profile.excludedSignatures.has(buildTrackSignature(t.title, t.artist))) return false;
 
-    // Respect heavy left-swipe penalties
-    const artistScore = profile.artistAffinity.get(t.artist) ?? 0;
-    if (artistScore <= -4.0) return false;
+    const artistKey = normalizeArtistKey(t.artist);
+    const artistScore = profile.artistAffinity.get(artistKey) ?? 0;
+    if (artistScore <= -3.0) return false;
 
-    if (t.genre) {
-      const genreScore = profile.genreAffinity.get(t.genre) ?? 0;
-      if (genreScore <= -6.0) return false;
+    const sessionSkip = sessionArtistSkipCounts.get(artistKey);
+    if (sessionSkip && sessionSkip.untilMs > now && sessionSkip.count >= 2) return false;
+
+    const genre = inferTrackGenre(t);
+    if (genre) {
+      const genreScore = profile.genreAffinity.get(genre) ?? 0;
+      if (genreScore <= -5.0) return false;
     }
 
     return true;
   });
 
-  // Partition into Familiar Candidates vs. Exploratory Candidates
-  const familiarCandidates: { track: Track; score: number }[] = [];
-  const exploratoryCandidates: { track: Track; score: number }[] = [];
+  const discoveryCandidates: { track: Track; score: number; isAdjacentOrNew: boolean }[] = [];
+  const cooldownFallbackCandidates: { track: Track; score: number; isAdjacentOrNew: boolean }[] = [];
 
-  for (const track of eligibleCandidates) {
-    const isUnfamiliarArtist = !profile.recentArtistSet.has(track.artist);
-    const isUnfamiliarGenre = track.genre ? !profile.recentGenreSet.has(track.genre) : false;
-    const isExploratory = isUnfamiliarArtist || isUnfamiliarGenre;
+  for (const rawTrack of eligibleCandidates) {
+    const inferredGenre = inferTrackGenre(rawTrack);
+    const track: Track = inferredGenre && !rawTrack.genre
+      ? { ...rawTrack, genre: inferredGenre }
+      : { ...rawTrack };
 
-    const artistAffinityScore = profile.artistAffinity.get(track.artist) || 0;
-    const genreAffinityScore = track.genre ? profile.genreAffinity.get(track.genre) || 0 : 0;
+    const artistKey = normalizeArtistKey(track.artist);
+    const isFamiliarArtist = profile.familiarArtistKeys.has(artistKey);
+    const isAdjacentGenre = inferredGenre
+      ? (profile.adjacentGenreAffinity.get(inferredGenre) || 0) > 0 && !profile.familiarGenres.has(inferredGenre)
+      : false;
+    const isNovelArtist = !isFamiliarArtist;
+    const isAdjacentOrNew = isNovelArtist || isAdjacentGenre;
+
+    const artistAffinityScore = Math.min(profile.artistAffinity.get(artistKey) || 0, 5.0);
+    const genreAffinityScore = inferredGenre ? profile.genreAffinity.get(inferredGenre) || 0 : 0;
+    const adjacentScore = inferredGenre ? profile.adjacentGenreAffinity.get(inferredGenre) || 0 : 0;
     const valence = getTrackValence(track);
 
-    // Base scoring
-    let score = 5.0 + artistAffinityScore * 1.5 + genreAffinityScore * 1.2;
+    // Favor style & adjacent mood alignment + novel artists rather than literal artist echoing
+    let score = 6.0 + genreAffinityScore * 1.4 + adjacentScore * 1.6;
+    if (isNovelArtist) {
+      score += 3.2; // Fresh artist bonus to avoid echoing known catalog
+    } else {
+      score += artistAffinityScore * 0.55;
+    }
 
-    // Criteria 2: Sad-to-Happy Mood Pacing
+    if (profile.overplayedArtistKeys.has(artistKey)) {
+      score -= 8.0; // Push heavily overplayed artists out in favor of fresh discoveries
+    }
+
     if (profile.isSadStreak) {
       if (valence >= 0.72) {
-        // Heavy boost to uplifting tracks during a sad streak
-        score += 8.0 * (valence - 0.5);
+        score += 7.5 * (valence - 0.5);
       } else if (valence < 0.35) {
-        // Gently depress further sad tracks so the user gets an uplifting transition
-        score -= 4.0;
+        score -= 3.5;
       }
     }
 
-    // Add mild randomization so decks remain fresh on refresh
-    const jitter = (Math.random() - 0.5) * 1.5;
-    score += jitter;
+    score += (Math.random() - 0.5) * 2.2;
 
-    if (isExploratory) {
-      exploratoryCandidates.push({ track, score });
+    if (isArtistInCooldown(track.artist)) {
+      cooldownFallbackCandidates.push({ track, score: score - 6.0, isAdjacentOrNew });
     } else {
-      familiarCandidates.push({ track, score });
+      discoveryCandidates.push({ track, score, isAdjacentOrNew });
     }
   }
 
-  // Sort pools descending by score
-  familiarCandidates.sort((a, b) => b.score - a.score);
-  exploratoryCandidates.sort((a, b) => b.score - a.score);
+  discoveryCandidates.sort((a, b) => b.score - a.score);
+  cooldownFallbackCandidates.sort((a, b) => b.score - a.score);
 
-  const familiarQueue = familiarCandidates.map((item) => ({ ...item.track }));
-  const exploratoryQueue = exploratoryCandidates.map((item) => ({ ...item.track }));
+  const orderedPool = [
+    ...discoveryCandidates.map((x) => ({ ...x.track, isExploratory: x.isAdjacentOrNew })),
+    ...cooldownFallbackCandidates.map((x) => ({ ...x.track, isExploratory: x.isAdjacentOrNew })),
+  ];
 
+  // Hard 1-track-per-artist cap across the entire batch + cooldown tracking
+  const capped = enforceArtistDiversityCap(orderedPool, 25, true);
+
+  // Interleave ~1/3 adjacent-explore highlights cleanly while preserving strict artist uniqueness
+  const freshBucket = capped.filter((t) => t.isExploratory);
+  const alignedBucket = capped.filter((t) => !t.isExploratory);
   const finalDeck: Track[] = [];
-  const totalDeckSize = Math.min(candidates.length, 25);
-  const usedVideoIds = new Set<string>();
+  const usedIds = new Set<string>();
+  const usedArtists = new Set<string>();
 
-  // Criteria 3: 1-in-3 Exploration Slotting Ratio
-  // For every 3 cards: 2 familiar (67%), 1 exploratory with explanation (33%)
-  for (let slot = 0; slot < totalDeckSize; slot++) {
-    const isExplorationSlot = slot % 3 === 2; // Slots 2, 5, 8, 11... (~33%)
+  const pushUnique = (track: Track | undefined, exploratoryFlag: boolean): boolean => {
+    if (!track || usedIds.has(track.videoId)) return false;
+    const key = normalizeArtistKey(track.artist);
+    if (usedArtists.has(key)) return false;
+    usedIds.add(track.videoId);
+    usedArtists.add(key);
+    finalDeck.push({ ...track, isExploratory: exploratoryFlag, explanation: undefined });
+    return true;
+  };
 
-    let pickedTrack: Track | null = null;
-    let markAsExploratory = false;
-
-    if (isExplorationSlot && exploratoryQueue.length > 0) {
-      // Find first unused exploratory candidate
-      while (exploratoryQueue.length > 0) {
-        const candidate = exploratoryQueue.shift()!;
-        if (!usedVideoIds.has(candidate.videoId)) {
-          pickedTrack = candidate;
-          markAsExploratory = true;
-          break;
-        }
-      }
+  let slot = 0;
+  while ((freshBucket.length > 0 || alignedBucket.length > 0) && finalDeck.length < 25) {
+    const preferExplore = slot % 2 === 1;
+    if (preferExplore && freshBucket.length > 0) {
+      pushUnique(freshBucket.shift(), true);
+    } else if (alignedBucket.length > 0) {
+      pushUnique(alignedBucket.shift(), false);
+    } else if (freshBucket.length > 0) {
+      pushUnique(freshBucket.shift(), true);
     }
+    slot++;
+  }
 
-    // Fallback to familiar candidate if exploratory is empty or this is a familiar slot
-    if (!pickedTrack && familiarQueue.length > 0) {
-      while (familiarQueue.length > 0) {
-        const candidate = familiarQueue.shift()!;
-        if (!usedVideoIds.has(candidate.videoId)) {
-          pickedTrack = candidate;
-          markAsExploratory = false;
-          break;
-        }
-      }
-    }
-
-    // Secondary fallback: pull from exploratory if familiar ran out
-    if (!pickedTrack && exploratoryQueue.length > 0) {
-      while (exploratoryQueue.length > 0) {
-        const candidate = exploratoryQueue.shift()!;
-        if (!usedVideoIds.has(candidate.videoId)) {
-          pickedTrack = candidate;
-          markAsExploratory = true;
-          break;
-        }
-      }
-    }
-
-    if (!pickedTrack) break;
-
-    usedVideoIds.add(pickedTrack.videoId);
-
-    // Apply Criteria 3 metadata
-    pickedTrack.isExploratory = markAsExploratory;
-    pickedTrack.explanation = undefined;
-
-    finalDeck.push(pickedTrack);
+  // Record served tracks & artist cooldowns for subsequent batches in this session
+  for (const picked of finalDeck) {
+    sessionServedTrackIds.add(picked.videoId);
+    recentRecommendedArtistBatch.set(normalizeArtistKey(picked.artist), currentBatchSequence);
   }
 
   return finalDeck;

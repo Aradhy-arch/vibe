@@ -97,6 +97,8 @@ const defaultSettings: AppSettings = {
   smartAudioMatch: true,
   loopEnabled: false,
   newYearTheme: true,
+  pinLikedToHome: false,
+  pinDownloadsToHome: false,
 };
 
 const MIN_VALID_AUDIO_BYTES = 16384;

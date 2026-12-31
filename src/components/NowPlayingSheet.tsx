@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   ActivityIndicator,
   BackHandler,
-  Dimensions,
   FlatList,
   PanResponder,
   Pressable,
@@ -43,20 +42,91 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as FileSystem from 'expo-file-system/legacy';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
+import { useResponsive } from '../hooks/useResponsive';
 import { getTrackLyrics, LyricLine, TrackLyrics } from '../services/lyricsService';
 import { Colors, Typography } from '../theme/catppuccin';
+import { Track } from '../types';
 import { AddToPlaylistModal } from './AddToPlaylistModal';
 import { SongArtwork } from './SongArtwork';
 
-const { width: SCREEN_WIDTH, height: SCREEN_HEIGHT } = Dimensions.get('window');
-const ARTWORK_SIZE = Math.min(SCREEN_WIDTH - 56, Math.round(SCREEN_HEIGHT * 0.36), 320);
-const PANEL_HEIGHT = Math.min(ARTWORK_SIZE - 12, Math.round(SCREEN_HEIGHT * 0.35), 308);
+const SwipeableSheetQueueRow: React.FC<{
+  item: Track;
+  panelWidth: number;
+  artSize: number;
+  onPress: () => void;
+  onRemove: () => void;
+}> = ({ item, panelWidth, artSize, onPress, onRemove }) => {
+  const translateX = useSharedValue(0);
+  const removedRef = useRef(false);
+  const threshold = Math.min(-panelWidth * 0.28, -80);
+
+  useEffect(() => {
+    removedRef.current = false;
+    translateX.value = 0;
+  }, [item.videoId, translateX]);
+
+  const handleRemove = useCallback(() => {
+    if (removedRef.current) return;
+    removedRef.current = true;
+    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    onRemove();
+  }, [onRemove]);
+
+  const pan = Gesture.Pan()
+    .activeOffsetX([-14, 14])
+    .failOffsetY([-12, 12])
+    .onUpdate((e) => {
+      translateX.value = Math.min(0, e.translationX);
+    })
+    .onEnd(() => {
+      if (translateX.value <= threshold) {
+        translateX.value = withTiming(-panelWidth, { duration: 180 }, (finished) => {
+          'worklet';
+          if (finished) runOnJS(handleRemove)();
+        });
+      } else {
+        translateX.value = withSpring(0, { damping: 18, stiffness: 200 });
+      }
+    });
+
+  const animatedStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.value }],
+  }));
+
+  return (
+    <View style={styles.queueSwipeWrap}>
+      <View style={styles.queueDeleteBack} pointerEvents="none">
+        <Trash2 size={14} color={Colors.red} />
+      </View>
+      <GestureDetector gesture={pan}>
+        <Animated.View style={[styles.queueRowSurface, animatedStyle]}>
+          <TouchableOpacity
+            style={styles.queueRow}
+            onPress={onPress}
+            activeOpacity={0.75}
+          >
+            <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
+            <View style={styles.queueMeta}>
+              <Text style={styles.queueTitle} numberOfLines={1}>
+                {item.title}
+              </Text>
+              <Text style={styles.queueArtist} numberOfLines={1}>
+                {item.artist}
+              </Text>
+            </View>
+          </TouchableOpacity>
+        </Animated.View>
+      </GestureDetector>
+    </View>
+  );
+};
 
 const AnimatedLyricLine: React.FC<{
   text: string;
@@ -98,6 +168,14 @@ const AnimatedLyricLine: React.FC<{
 export const NowPlayingSheet: React.FC = () => {
   const insets = useSafeAreaInsets();
   const { colors, isNewYear } = useAppTheme();
+  const { width: screenWidth, height: screenHeight, s, fs, vs } = useResponsive();
+  const artworkSize = Math.round(
+    Math.min(screenWidth - s(52), screenHeight * 0.35, 320)
+  );
+  const panelHeight = Math.round(
+    Math.min(artworkSize - s(8), screenHeight * 0.34, 308)
+  );
+
   const {
     playbackState,
     queue,
@@ -119,6 +197,7 @@ export const NowPlayingSheet: React.FC = () => {
     getDownloadedTrack,
     isLiked,
     toggleLike,
+    removeFromQueue,
     clearQueue,
     sleepTimerMode,
     sleepTimerRemainingSec,
@@ -136,7 +215,7 @@ export const NowPlayingSheet: React.FC = () => {
   const [isLoadingLyrics, setIsLoadingLyrics] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [scrubPositionMs, setScrubPositionMs] = useState(0);
-  const [trackWidth, setTrackWidth] = useState(Math.max(SCREEN_WIDTH - 48, 1));
+  const [trackWidth, setTrackWidth] = useState(Math.max(screenWidth - s(48), 1));
 
   const lyricsListRef = useRef<FlatList<LyricLine>>(null);
   const formatSleepCountdown = (totalSec: number): string => {
@@ -391,8 +470,9 @@ export const NowPlayingSheet: React.FC = () => {
         style={[
           styles.content,
           {
-            paddingTop: Math.max(insets.top, 12) + 4,
-            paddingBottom: insets.bottom > 0 ? insets.bottom + 12 : 24,
+            paddingHorizontal: s(22),
+            paddingTop: Math.max(insets.top, 10) + 4,
+            paddingBottom: insets.bottom > 0 ? insets.bottom + vs(10) : vs(20),
           },
           sheetAnimatedStyle,
         ]}
@@ -469,9 +549,9 @@ export const NowPlayingSheet: React.FC = () => {
 
           {/* Main Showcase: Queue / Synced Lyrics / Hero Artwork */}
           {isQueueVisible ? (
-            <View style={styles.panelBox}>
+            <View style={[styles.panelBox, { width: artworkSize, height: panelHeight }]}>
               <View style={styles.panelHeader}>
-                <Text style={styles.panelTitle}>
+                <Text style={[styles.panelTitle, { fontSize: fs(15) }]}>
                   Up Next ({upNextTracks.length})
                 </Text>
                 <View style={styles.panelHeaderActions}>
@@ -511,28 +591,20 @@ export const NowPlayingSheet: React.FC = () => {
                   renderItem={({ item, index }) => {
                     const actualIdx = safeQueueIndex + 1 + index;
                     return (
-                      <TouchableOpacity
-                        style={styles.queueRow}
+                      <SwipeableSheetQueueRow
+                        item={item}
+                        panelWidth={artworkSize}
+                        artSize={s(42)}
                         onPress={() => playTrack(item, queue, actualIdx)}
-                        activeOpacity={0.75}
-                      >
-                        <SongArtwork uri={item.artworkUrl} size={42} borderRadius={8} />
-                        <View style={styles.queueMeta}>
-                          <Text style={styles.queueTitle} numberOfLines={1}>
-                            {item.title}
-                          </Text>
-                          <Text style={styles.queueArtist} numberOfLines={1}>
-                            {item.artist}
-                          </Text>
-                        </View>
-                      </TouchableOpacity>
+                        onRemove={() => removeFromQueue(actualIdx)}
+                      />
                     );
                   }}
                 />
               )}
             </View>
           ) : isLyricsVisible ? (
-            <View style={styles.panelBox}>
+            <View style={[styles.panelBox, { width: artworkSize, height: panelHeight }]}>
               {isLoadingLyrics ? (
                 <View style={styles.lyricsLoadingCenter}>
                   <ActivityIndicator size="large" color={colors.mauve} />
@@ -619,9 +691,9 @@ export const NowPlayingSheet: React.FC = () => {
               />
               <SongArtwork
                 uri={currentTrack.artworkUrl}
-                size={ARTWORK_SIZE}
-                borderRadius={20}
-                iconSize={76}
+                size={artworkSize}
+                borderRadius={s(20)}
+                iconSize={s(72)}
               />
             </View>
           )}
@@ -630,13 +702,13 @@ export const NowPlayingSheet: React.FC = () => {
           <View style={styles.infoRow}>
             <View style={styles.infoTextWrap}>
               <Text
-                style={[styles.trackTitle, { color: colors.textPrimary }]}
+                style={[styles.trackTitle, { color: colors.textPrimary, fontSize: fs(20), lineHeight: Math.round(fs(25)) }]}
                 numberOfLines={1}
               >
                 {currentTrack.title}
               </Text>
               <Text
-                style={[styles.trackArtist, { color: colors.textSecondary }]}
+                style={[styles.trackArtist, { color: colors.textSecondary, fontSize: fs(14.5) }]}
                 numberOfLines={1}
               >
                 {currentTrack.artist}
@@ -762,7 +834,12 @@ export const NowPlayingSheet: React.FC = () => {
               }}
               style={[
                 styles.playPauseButton,
-                { backgroundColor: isNewYear ? '#F9E2AF' : '#CDD6F4' },
+                {
+                  width: s(64),
+                  height: s(64),
+                  borderRadius: s(32),
+                  backgroundColor: isNewYear ? '#F9E2AF' : '#CDD6F4',
+                },
               ]}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}
             >
@@ -1110,8 +1187,6 @@ const styles = StyleSheet.create({
     shadowRadius: 32,
   },
   panelBox: {
-    width: ARTWORK_SIZE,
-    height: PANEL_HEIGHT,
     alignSelf: 'center',
     backgroundColor: 'rgba(24, 24, 37, 0.78)',
     borderColor: Colors.border,
@@ -1120,6 +1195,20 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     marginVertical: 4,
     padding: 14,
+  },
+  queueSwipeWrap: {
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  queueDeleteBack: {
+    ...StyleSheet.absoluteFill,
+    backgroundColor: 'rgba(243, 139, 168, 0.16)',
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingRight: 14,
+  },
+  queueRowSurface: {
+    backgroundColor: 'rgba(24, 24, 37, 0.96)',
   },
   lyricsFadeTop: {
     position: 'absolute',

@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Dimensions,
   Image,
   StyleSheet,
   Text,
@@ -19,12 +18,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { Heart, ListPlus, Music, Play, Trash2 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
 import { Track } from '../types';
 
-const { width: SCREEN_WIDTH } = Dimensions.get('window');
-const CARD_WIDTH = SCREEN_WIDTH - 36;
-const SWIPE_THRESHOLD = SCREEN_WIDTH * 0.34;
+export function getRecommendCardHeight(width: number, height: number, scaleFn: (n: number) => number): number {
+  const cardWidth = Math.min(width - scaleFn(36), 440);
+  return Math.round(Math.min(cardWidth * 0.88, height * 0.37, 324));
+}
 
 interface SwipeableRecommendCardProps {
   track: Track;
@@ -43,6 +44,11 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
   isTopCard = true,
   swipeRightMode = 'queue',
 }) => {
+  const { width, height, s, fs } = useResponsive();
+  const cardWidth = Math.min(width - s(36), 440);
+  const cardHeight = getRecommendCardHeight(width, height, s);
+  const swipeThreshold = width * 0.34;
+
   const [imgError, setImgError] = useState(false);
   const [isImgLoaded, setIsImgLoaded] = useState(false);
   const hasTriggeredRef = useRef(false);
@@ -100,17 +106,17 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
       translateY.value = event.translationY * 0.2;
     })
     .onEnd(() => {
-      if (translateX.value < -SWIPE_THRESHOLD) {
+      if (translateX.value < -swipeThreshold) {
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Light);
-        translateX.value = withTiming(-SCREEN_WIDTH * 1.5, { duration: 240 }, (finished) => {
+        translateX.value = withTiming(-width * 1.5, { duration: 240 }, (finished) => {
           'worklet';
           if (finished) {
             runOnJS(handleDismiss)();
           }
         });
-      } else if (translateX.value > SWIPE_THRESHOLD) {
+      } else if (translateX.value > swipeThreshold) {
         runOnJS(triggerHaptic)(Haptics.ImpactFeedbackStyle.Medium);
-        translateX.value = withTiming(SCREEN_WIDTH * 1.5, { duration: 240 }, (finished) => {
+        translateX.value = withTiming(width * 1.5, { duration: 240 }, (finished) => {
           'worklet';
           if (finished) {
             runOnJS(handleQueue)();
@@ -125,7 +131,7 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
   const cardAnimatedStyle = useAnimatedStyle(() => {
     const rotate = interpolate(
       translateX.value,
-      [-SCREEN_WIDTH / 2, 0, SCREEN_WIDTH / 2],
+      [-width / 2, 0, width / 2],
       [-10, 0, 10]
     );
 
@@ -139,24 +145,30 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
   });
 
   const rightOverlayStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateX.value, [20, SWIPE_THRESHOLD], [0, 0.92]),
+    opacity: interpolate(translateX.value, [20, swipeThreshold], [0, 0.92]),
   }));
 
   const leftOverlayStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(translateX.value, [-SWIPE_THRESHOLD, -20], [0.92, 0]),
+    opacity: interpolate(translateX.value, [-swipeThreshold, -20], [0.92, 0]),
   }));
 
   return (
     <GestureDetector gesture={panGesture}>
-      <Animated.View style={[styles.cardContainer, cardAnimatedStyle]}>
+      <Animated.View
+        style={[
+          styles.cardContainer,
+          { width: cardWidth, borderRadius: s(20) },
+          cardAnimatedStyle,
+        ]}
+      >
         <TouchableOpacity
           activeOpacity={0.94}
           onPress={() => onTap(track)}
           style={styles.innerCard}
         >
-          <View style={styles.imageWrapper} pointerEvents="none">
+          <View style={[styles.imageWrapper, { height: cardHeight }]} pointerEvents="none">
             <View style={[StyleSheet.absoluteFill, styles.artworkFallback]} pointerEvents="none">
-              <Music size={62} color={Colors.mauve} />
+              <Music size={s(58)} color={Colors.mauve} />
             </View>
 
             {normalizedArt.length > 0 && !imgError && (
@@ -195,18 +207,18 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
             </View>
 
             {/* Track Info Layered Inside Card Bottom */}
-            <View style={styles.overlayMeta}>
+            <View style={[styles.overlayMeta, { paddingHorizontal: s(14), paddingBottom: s(14), gap: s(10) }]}>
               <View style={styles.metaTextGroup}>
-                <Text style={styles.title} numberOfLines={1}>
+                <Text style={[styles.title, { fontSize: fs(18) }]} numberOfLines={1}>
                   {track.title}
                 </Text>
-                <Text style={styles.artist} numberOfLines={1}>
+                <Text style={[styles.artist, { fontSize: fs(13) }]} numberOfLines={1}>
                   {track.artist}
                 </Text>
               </View>
 
-              <View style={styles.playCircle}>
-                <Play size={18} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
+              <View style={[styles.playCircle, { width: s(40), height: s(40), borderRadius: s(20) }]}>
+                <Play size={s(17)} color={Colors.canvas} fill={Colors.canvas} style={{ marginLeft: 2 }} />
               </View>
             </View>
 
@@ -239,11 +251,9 @@ const SwipeableRecommendCardComponent: React.FC<SwipeableRecommendCardProps> = (
 
 const styles = StyleSheet.create({
   cardContainer: {
-    width: CARD_WIDTH,
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 22,
     overflow: 'hidden',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 10 },
@@ -256,7 +266,6 @@ const styles = StyleSheet.create({
   },
   imageWrapper: {
     width: '100%',
-    height: Math.min(CARD_WIDTH * 0.92, 330),
     backgroundColor: Colors.surfacePill,
     position: 'relative',
     justifyContent: 'space-between',

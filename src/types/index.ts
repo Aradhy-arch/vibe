@@ -25,6 +25,7 @@ export interface DownloadedTrack {
 }
 
 export const LIKED_SONGS_PLAYLIST_ID = '__liked_songs__';
+export const DOWNLOADS_PLAYLIST_ID = '__downloaded_songs__';
 
 export interface Playlist {
   id: string;
@@ -74,6 +75,8 @@ export interface AppSettings {
   smartAudioMatch: boolean;
   loopEnabled: boolean;
   newYearTheme: boolean;
+  pinLikedToHome: boolean;
+  pinDownloadsToHome: boolean;
 }
 
 export interface PlaybackState {
