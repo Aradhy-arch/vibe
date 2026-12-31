@@ -99,6 +99,7 @@ const defaultSettings: AppSettings = {
   newYearTheme: true,
   pinLikedToHome: false,
   pinDownloadsToHome: false,
+  pinnedPlaylistIds: [],
 };
 
 const MIN_VALID_AUDIO_BYTES = 16384;
@@ -408,7 +409,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }));
 
       dbRecordRecentTrack(resolvedTrack)
-        .then(() => refreshRecents())
+        .then(() => {
+          scheduleBackgroundCloudSync();
+          return refreshRecents();
+        })
         .catch(() => {});
 
       const upcomingNext = curQueue[nextIdx + 1];
@@ -583,7 +587,10 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
         // Record recents off the critical path
         dbRecordRecentTrack(track)
-          .then(() => refreshRecents())
+          .then(() => {
+            scheduleBackgroundCloudSync();
+            return refreshRecents();
+          })
           .catch(() => {});
       } catch (e: any) {
         if (reqId === playRequestIdRef.current) {

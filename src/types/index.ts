@@ -77,6 +77,7 @@ export interface AppSettings {
   newYearTheme: boolean;
   pinLikedToHome: boolean;
   pinDownloadsToHome: boolean;
+  pinnedPlaylistIds: string[];
 }
 
 export interface PlaybackState {

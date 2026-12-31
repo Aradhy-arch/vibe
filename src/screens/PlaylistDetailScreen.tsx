@@ -176,11 +176,12 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const isLikedSongs = playlist.id === LIKED_SONGS_PLAYLIST_ID;
   const isDownloads = playlist.id === DOWNLOADS_PLAYLIST_ID;
   const isSpecialCollection = isLikedSongs || isDownloads;
+  const pinnedIds = settings.pinnedPlaylistIds || [];
   const isPinnedToHome = isLikedSongs
     ? settings.pinLikedToHome
     : isDownloads
       ? settings.pinDownloadsToHome
-      : false;
+      : pinnedIds.includes(playlist.id);
   const [downloadStatusMap, setDownloadStatusMap] = useState<
     Record<string, 'queued' | 'downloading' | 'done' | 'failed'>
   >({});
@@ -269,6 +270,23 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       cancelled = true;
     };
   }, [downloadedTracks, isDownloads, isLikedSongs, playlist.id]);
+
+  // Keep Liked Songs view live when liking/unliking inside it without affecting normal playlists
+  useEffect(() => {
+    if (!isLikedSongs) return;
+    setTracks(
+      likedTracks.map((t, idx) => ({
+        id: `liked_${t.videoId}`,
+        playlistId: LIKED_SONGS_PLAYLIST_ID,
+        videoId: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        artworkUrl: t.artworkUrl,
+        durationSec: t.durationSec,
+        position: idx,
+      }))
+    );
+  }, [isLikedSongs, likedTracks]);
 
   const formatDuration = (sec: number) => {
     const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
@@ -432,6 +450,12 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
       const next = !settings.pinDownloadsToHome;
       await updateSettings('pinDownloadsToHome', next);
       showToast(next ? 'Pinned Downloads to Home' : 'Unpinned Downloads from Home');
+    } else {
+      const current = settings.pinnedPlaylistIds || [];
+      const exists = current.includes(playlist.id);
+      const next = exists ? current.filter((id) => id !== playlist.id) : [...current, playlist.id];
+      await updateSettings('pinnedPlaylistIds', next);
+      showToast(exists ? `Unpinned "${editedTitle}"` : `Pinned "${editedTitle}"`);
     }
   };
 
@@ -643,7 +667,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
               )}
 
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: s(8) }}>
-                {!embedded && isSpecialCollection && (
+                {!embedded && (
                   <TouchableOpacity
                     onPress={handleTogglePinToHome}
                     style={[
@@ -657,7 +681,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       },
                     ]}
                     hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-                    accessibilityLabel={isPinnedToHome ? 'Unpin from Home' : 'Pin to Home'}
+                    accessibilityLabel={isPinnedToHome ? 'Unpin playlist' : 'Pin playlist'}
                   >
                     <Pin
                       size={s(18)}
@@ -958,9 +982,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       showToast(`Queued "${t.title}"`);
                     }}
                   >
-                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                      <Plus size={18} color={Colors.mauve} />
-                    </View>
+                    <Plus size={18} color={Colors.textSecondary} />
                     <Text style={styles.menuItemTitle}>Add to Up Next</Text>
                   </TouchableOpacity>
 
@@ -979,9 +1001,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                         });
                       }}
                     >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(166, 227, 161, 0.14)' }]}>
-                        <Download size={18} color={Colors.green} />
-                      </View>
+                      <Download size={18} color={Colors.textSecondary} />
                       <Text style={styles.menuItemTitle}>Download for Offline</Text>
                     </TouchableOpacity>
                   )}
@@ -1001,13 +1021,11 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                         });
                       }}
                     >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        <Heart
-                          size={18}
-                          color={Colors.mauve}
-                          fill={isLiked(trackMenuTarget.track.videoId) ? Colors.mauve : 'none'}
-                        />
-                      </View>
+                      <Heart
+                        size={18}
+                        color={isLiked(trackMenuTarget.track.videoId) ? Colors.mauve : Colors.textSecondary}
+                        fill={isLiked(trackMenuTarget.track.videoId) ? Colors.mauve : 'none'}
+                      />
                       <Text style={styles.menuItemTitle}>
                         {isLiked(trackMenuTarget.track.videoId)
                           ? 'Remove from Liked Songs'
@@ -1016,36 +1034,43 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
                   )}
 
-                  {!isSpecialCollection && trackMenuTarget.index > 0 && (
-                    <TouchableOpacity
-                      style={styles.menuItem}
-                      onPress={() => {
-                        const idx = trackMenuTarget.index;
-                        setTrackMenuTarget(null);
-                        handleMoveUp(idx);
-                      }}
-                    >
-                      <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated }]}>
-                        <ChevronUp size={18} color={Colors.textPrimary} />
+                  {!isSpecialCollection && tracks.length > 1 && (
+                    <View style={styles.menuItem}>
+                      <ListMusic size={18} color={Colors.textSecondary} />
+                      <Text style={[styles.menuItemTitle, { flex: 1 }]}>Reorder</Text>
+                      <View style={styles.reorderPillGroup}>
+                        <TouchableOpacity
+                          onPress={() => {
+                            const idx = trackMenuTarget.index;
+                            setTrackMenuTarget(null);
+                            handleMoveUp(idx);
+                          }}
+                          disabled={trackMenuTarget.index <= 0}
+                          style={[
+                            styles.reorderIconBtn,
+                            trackMenuTarget.index <= 0 && styles.btnDisabled,
+                          ]}
+                          accessibilityLabel="Move track up"
+                        >
+                          <ChevronUp size={17} color={Colors.textPrimary} />
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          onPress={() => {
+                            const idx = trackMenuTarget.index;
+                            setTrackMenuTarget(null);
+                            handleMoveDown(idx);
+                          }}
+                          disabled={trackMenuTarget.index >= tracks.length - 1}
+                          style={[
+                            styles.reorderIconBtn,
+                            trackMenuTarget.index >= tracks.length - 1 && styles.btnDisabled,
+                          ]}
+                          accessibilityLabel="Move track down"
+                        >
+                          <ChevronDown size={17} color={Colors.textPrimary} />
+                        </TouchableOpacity>
                       </View>
-                      <Text style={styles.menuItemTitle}>Move Up</Text>
-                    </TouchableOpacity>
-                  )}
-
-                  {!isSpecialCollection && trackMenuTarget.index < tracks.length - 1 && (
-                    <TouchableOpacity
-                      style={styles.menuItem}
-                      onPress={() => {
-                        const idx = trackMenuTarget.index;
-                        setTrackMenuTarget(null);
-                        handleMoveDown(idx);
-                      }}
-                    >
-                      <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated }]}>
-                        <ChevronDown size={18} color={Colors.textPrimary} />
-                      </View>
-                      <Text style={styles.menuItemTitle}>Move Down</Text>
-                    </TouchableOpacity>
+                    </View>
                   )}
 
                   <TouchableOpacity
@@ -1056,9 +1081,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       void handleRemoveTrack(t);
                     }}
                   >
-                    <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(243, 139, 168, 0.14)' }]}>
-                      <Trash2 size={18} color={Colors.red} />
-                    </View>
+                    <Trash2 size={18} color="rgba(243, 139, 168, 0.85)" />
                     <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
                       {isLikedSongs
                         ? 'Remove from Liked Songs'
@@ -1110,29 +1133,29 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       </TouchableOpacity>
                     </View>
 
-                    {isSpecialCollection && (
-                      <View style={styles.menuItem}>
-                        <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                          <Pin
-                            size={18}
-                            color={Colors.mauve}
-                            fill={isPinnedToHome ? Colors.mauve : 'none'}
-                          />
-                        </View>
-                        <View style={styles.menuItemTextGroup}>
-                          <Text style={styles.menuItemTitle}>Pin to Home</Text>
-                          <Text style={styles.menuItemSubtitle}>
-                            Show in lower Home section below recent songs
-                          </Text>
-                        </View>
-                        <Switch
-                          value={isPinnedToHome}
-                          onValueChange={handleTogglePinToHome}
-                          trackColor={{ false: Colors.surfacePill, true: Colors.mauve }}
-                          thumbColor="#FFFFFF"
-                        />
+                    <View style={styles.menuItem}>
+                      <Pin
+                        size={18}
+                        color={isPinnedToHome ? Colors.mauve : Colors.textSecondary}
+                        fill={isPinnedToHome ? Colors.mauve : 'none'}
+                      />
+                      <View style={styles.menuItemTextGroup}>
+                        <Text style={styles.menuItemTitle}>
+                          {isSpecialCollection ? 'Pin to Home' : 'Pin Playlist'}
+                        </Text>
+                        <Text style={styles.menuItemSubtitle}>
+                          {isSpecialCollection
+                            ? 'Show in Pinned section on Home'
+                            : 'Pin to Home and top of Library'}
+                        </Text>
                       </View>
-                    )}
+                      <Switch
+                        value={isPinnedToHome}
+                        onValueChange={handleTogglePinToHome}
+                        trackColor={{ false: Colors.surfacePill, true: Colors.mauve }}
+                        thumbColor="#FFFFFF"
+                      />
+                    </View>
 
                     <TouchableOpacity
                       onPress={() => {
@@ -1145,13 +1168,11 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       style={styles.menuItem}
                       activeOpacity={0.7}
                     >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        {isSpecialCollection ? (
-                          <Share2 size={18} color={Colors.mauve} />
-                        ) : (
-                          <FolderOpen size={18} color={Colors.mauve} />
-                        )}
-                      </View>
+                      {isSpecialCollection ? (
+                        <Share2 size={18} color={Colors.textSecondary} />
+                      ) : (
+                        <FolderOpen size={18} color={Colors.textSecondary} />
+                      )}
                       <View style={styles.menuItemTextGroup}>
                         <Text style={styles.menuItemTitle}>
                           {isSpecialCollection ? 'Export as .vibe' : 'Load'}
@@ -1166,29 +1187,23 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
 
                     {!isSpecialCollection && (
-                      <>
-                        <Text style={[styles.menuSectionLabel, { marginTop: 14 }]}>MANAGE</Text>
-
-                        <TouchableOpacity
-                          onPress={() => {
-                            setIsMenuOpen(false);
-                            setMenuView('main');
-                            handleDeletePlaylist();
-                          }}
-                          style={styles.menuItem}
-                          activeOpacity={0.7}
-                        >
-                          <View style={[styles.menuIconWrap, { backgroundColor: Colors.surfaceElevated, borderColor: Colors.border, borderWidth: 1 }]}>
-                            <Trash2 size={18} color="rgba(243, 139, 168, 0.85)" />
-                          </View>
-                          <View style={styles.menuItemTextGroup}>
-                            <Text style={[styles.menuItemTitle, { color: Colors.textPrimary }]}>
-                              Delete Playlist
-                            </Text>
-                            <Text style={styles.menuItemSubtitle}>Remove this playlist from your library</Text>
-                          </View>
-                        </TouchableOpacity>
-                      </>
+                      <TouchableOpacity
+                        onPress={() => {
+                          setIsMenuOpen(false);
+                          setMenuView('main');
+                          handleDeletePlaylist();
+                        }}
+                        style={styles.menuItem}
+                        activeOpacity={0.7}
+                      >
+                        <Trash2 size={18} color="rgba(243, 139, 168, 0.85)" />
+                        <View style={styles.menuItemTextGroup}>
+                          <Text style={[styles.menuItemTitle, { color: Colors.red }]}>
+                            Delete Playlist
+                          </Text>
+                          <Text style={styles.menuItemSubtitle}>Remove this playlist from your library</Text>
+                        </View>
+                      </TouchableOpacity>
                     )}
                   </>
                 ) : (
@@ -1214,9 +1229,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </View>
 
                     <TouchableOpacity onPress={handleExportVibe} style={styles.menuItem} activeOpacity={0.7}>
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        <Share2 size={18} color={Colors.mauve} />
-                      </View>
+                      <Share2 size={18} color={Colors.textSecondary} />
                       <View style={styles.menuItemTextGroup}>
                         <Text style={styles.menuItemTitle}>Export as .vibe</Text>
                         <Text style={styles.menuItemSubtitle}>Share playlist as cross-platform .vibe file</Text>
@@ -1224,9 +1237,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                     </TouchableOpacity>
 
                     <TouchableOpacity onPress={handleImportVibe} style={styles.menuItem} activeOpacity={0.7}>
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(203, 166, 247, 0.14)' }]}>
-                        <FileDown size={18} color={Colors.mauve} />
-                      </View>
+                      <FileDown size={18} color={Colors.textSecondary} />
                       <View style={styles.menuItemTextGroup}>
                         <Text style={styles.menuItemTitle}>Import .vibe</Text>
                         <Text style={styles.menuItemSubtitle}>Append tracks from a local .vibe file</Text>
@@ -1242,9 +1253,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
                       style={styles.menuItem}
                       activeOpacity={0.7}
                     >
-                      <View style={[styles.menuIconWrap, { backgroundColor: 'rgba(137, 180, 250, 0.14)' }]}>
-                        <Link2 size={18} color={Colors.sapphire} />
-                      </View>
+                      <Link2 size={18} color={Colors.textSecondary} />
                       <View style={styles.menuItemTextGroup}>
                         <Text style={styles.menuItemTitle}>Import from Link</Text>
                         <Text style={styles.menuItemSubtitle}>Append tracks from a public playlist link</Text>
@@ -1602,19 +1611,19 @@ const styles = StyleSheet.create({
     backgroundColor: Colors.surface,
     borderColor: Colors.border,
     borderWidth: 1,
-    borderRadius: 22,
-    padding: 20,
+    borderRadius: 18,
+    padding: 16,
     marginBottom: 14,
   },
   menuHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 14,
+    marginBottom: 10,
   },
   menuTitle: {
     ...Typography.titleMedium,
-    fontSize: 17,
+    fontSize: 16,
   },
   menuSectionLabel: {
     ...Typography.caption,
@@ -1627,13 +1636,21 @@ const styles = StyleSheet.create({
   menuItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    gap: 14,
+    paddingVertical: 9,
+    gap: 12,
   },
-  menuIconWrap: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+  reorderPillGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  reorderIconBtn: {
+    width: 30,
+    height: 30,
+    borderRadius: 8,
+    backgroundColor: Colors.surfaceElevated,
+    borderColor: Colors.border,
+    borderWidth: 1,
     justifyContent: 'center',
     alignItems: 'center',
   },
@@ -1642,8 +1659,8 @@ const styles = StyleSheet.create({
   },
   menuItemTitle: {
     ...Typography.body,
-    fontSize: 15,
-    fontWeight: '600',
+    fontSize: 14.5,
+    fontWeight: '500',
   },
   menuItemSubtitle: {
     ...Typography.caption,

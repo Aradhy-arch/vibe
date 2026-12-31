@@ -16,6 +16,7 @@ import { useResponsive } from '../hooks/useResponsive';
 import {
   ApkDownloadProgress,
   ApkUpdateInfo,
+  cleanupCachedApks,
   createApkDownloadTask,
 } from '../services/apkUpdateService';
 import { VibeLogo } from './VibeLogo';
@@ -55,8 +56,13 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   useEffect(() => {
     if (!visible) {
       cancelledRef.current = true;
-      downloadTaskRef.current?.cancel().catch(() => {});
+      const activeTask = downloadTaskRef.current;
       downloadTaskRef.current = null;
+      if (activeTask) {
+        activeTask.cancel().catch(() => {});
+      } else {
+        cleanupCachedApks().catch(() => {});
+      }
       setStage('idle');
       setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
       setDownloadedUri(null);
@@ -118,7 +124,8 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
     const task = createApkDownloadTask(
       updateInfo.apkUrl,
       updateInfo.apkSizeBytes,
-      (prog) => setProgressState(prog)
+      (prog) => setProgressState(prog),
+      updateInfo.latestVersion
     );
     downloadTaskRef.current = task;
 

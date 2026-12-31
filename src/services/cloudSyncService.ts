@@ -4,10 +4,11 @@ import {
   getAppProfile,
   getDatabase,
   getPlaylists,
+  getRecentTracks,
   getTracksForPlaylist,
   updateAppProfile,
 } from '../db/database';
-import { Track } from '../types';
+import { RecentTrack, Track } from '../types';
 import { Colors } from '../theme/catppuccin';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
 
@@ -15,6 +16,7 @@ WebBrowser.maybeCompleteAuthSession();
 
 export const AUTO_SYNC_INTERVAL_MS = 48 * 60 * 60 * 1000; // 2 days
 const LAST_SYNC_MS_SETTINGS_KEY = 'last_cloud_synced_at_ms';
+const HOME_RECENT_SYNC_LIMIT = 6;
 
 export interface BackupPlaylistItem {
   name: string;
@@ -48,6 +50,7 @@ export interface CloudBackupSnapshot {
     preferredLanguages: string[];
     preferredArtists: string[];
     preferredGenres: string[];
+    homeRecentHistory?: RecentTrack[];
   };
   taste_profile: Record<string, BackupTasteEntry>;
   updated_at?: string;
@@ -271,10 +274,41 @@ export async function signOutFromCloud(): Promise<void> {
   await updateAppProfile({ googleUserId: null, lastSyncedAt: null });
 }
 
+function sanitizeHomeRecents(items: unknown): RecentTrack[] {
+  if (!Array.isArray(items)) return [];
+  const byId = new Map<string, RecentTrack>();
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Partial<RecentTrack>;
+    const videoId = typeof r.videoId === 'string' ? r.videoId.trim() : '';
+    if (!videoId) continue;
+    const playedAt = Number.isFinite(Number(r.playedAt)) ? Number(r.playedAt) : 0;
+    const safeDuration = Number.isFinite(Number(r.durationSec))
+      ? Math.max(0, Math.round(Number(r.durationSec)))
+      : 0;
+    const candidate: RecentTrack = {
+      videoId,
+      title: String(r.title || 'Unknown Track'),
+      artist: String(r.artist || 'Unknown Artist'),
+      artworkUrl: typeof r.artworkUrl === 'string' ? r.artworkUrl : '',
+      durationSec: safeDuration,
+      playedAt,
+    };
+    const prev = byId.get(videoId);
+    if (!prev || candidate.playedAt >= prev.playedAt) {
+      byId.set(videoId, candidate);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.playedAt - a.playedAt)
+    .slice(0, HOME_RECENT_SYNC_LIMIT);
+}
+
 export async function exportLocalBackupSnapshot(): Promise<CloudBackupSnapshot> {
   const db = await getDatabase();
   const profile = await getAppProfile();
   const playlists = await getPlaylists();
+  const recentRows = await getRecentTracks(HOME_RECENT_SYNC_LIMIT);
 
   const backupPlaylists: BackupPlaylistItem[] = [];
   for (const pl of playlists) {
@@ -342,6 +376,7 @@ export async function exportLocalBackupSnapshot(): Promise<CloudBackupSnapshot> 
       preferredLanguages: profile.preferredLanguages,
       preferredArtists: profile.preferredArtists,
       preferredGenres: profile.preferredGenres,
+      homeRecentHistory: sanitizeHomeRecents(recentRows),
     },
     taste_profile,
   };
@@ -353,6 +388,7 @@ function hasMeaningfulData(snap: CloudBackupSnapshot | null | undefined): boolea
     (snap.playlists && snap.playlists.length > 0) ||
     (snap.liked_tracks && snap.liked_tracks.length > 0) ||
     (snap.dismissed_tracks && snap.dismissed_tracks.length > 0) ||
+    (snap.onboarding_prefs?.homeRecentHistory && snap.onboarding_prefs.homeRecentHistory.length > 0) ||
     Boolean(snap.display_name && snap.display_name.trim().length > 0) ||
     Object.keys(snap.taste_profile || {}).length > 0
   );
@@ -475,6 +511,27 @@ async function applySnapshotToLocalSqlite(
       await db.runAsync(
         'INSERT OR REPLACE INTO preference_weights (key, type, score, updated_at) VALUES (?, ?, ?, ?)',
         [key, entry.type || 'artist', entry.score || 0, entry.updated_at || Date.now()]
+      );
+    }
+
+    for (const rec of sanitizeHomeRecents(snap.onboarding_prefs?.homeRecentHistory)) {
+      await db.runAsync(
+        `INSERT INTO recent_tracks (video_id, title, artist, artwork_url, duration_sec, played_at)
+         VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT(video_id) DO UPDATE SET
+           title = CASE WHEN excluded.played_at >= recent_tracks.played_at THEN excluded.title ELSE recent_tracks.title END,
+           artist = CASE WHEN excluded.played_at >= recent_tracks.played_at THEN excluded.artist ELSE recent_tracks.artist END,
+           artwork_url = CASE WHEN excluded.played_at >= recent_tracks.played_at THEN excluded.artwork_url ELSE recent_tracks.artwork_url END,
+           duration_sec = CASE WHEN excluded.played_at >= recent_tracks.played_at THEN excluded.duration_sec ELSE recent_tracks.duration_sec END,
+           played_at = MAX(recent_tracks.played_at, excluded.played_at)`,
+        [
+          rec.videoId,
+          rec.title,
+          rec.artist,
+          rec.artworkUrl || '',
+          rec.durationSec || 0,
+          rec.playedAt || Date.now(),
+        ]
       );
     }
   });
@@ -629,6 +686,10 @@ export async function mergeLocalAndCloudBackups(
         cloud.onboarding_prefs?.preferredGenres,
         local.onboarding_prefs?.preferredGenres
       ),
+      homeRecentHistory: sanitizeHomeRecents([
+        ...(cloud.onboarding_prefs?.homeRecentHistory || []),
+        ...(local.onboarding_prefs?.homeRecentHistory || []),
+      ]),
     },
     taste_profile,
     updated_at: nowIso,

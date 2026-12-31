@@ -8,7 +8,39 @@ const GITHUB_RELEASES_PAGE_URL =
   'https://github.com/Aradhy-arch/vibe/releases/latest';
 const DEFAULT_FALLBACK_APK_URL = 'https://try-vibe.pages.dev';
 const DISMISSED_APK_KEY = 'dismissed_apk_update_version';
-const APK_CACHE_FILENAME = 'vibe-update.apk';
+const APK_CACHE_PREFIX = 'vibe-update';
+
+function normalizeVersion(raw: string): string {
+  return raw.trim().replace(/^v/i, '');
+}
+
+export function getInstalledAppVersion(): string {
+  const manifest2Version = (
+    Constants as unknown as {
+      manifest2?: { extra?: { expoClient?: { version?: string } } };
+    }
+  ).manifest2?.extra?.expoClient?.version;
+  const raw = Constants.expoConfig?.version || manifest2Version || '1.1.0';
+  return normalizeVersion(raw) || '1.1.0';
+}
+
+export async function cleanupCachedApks(): Promise<void> {
+  const dirs = [FileSystem.cacheDirectory, FileSystem.documentDirectory].filter(
+    (d): d is string => Boolean(d)
+  );
+  for (const dir of dirs) {
+    try {
+      const entries = await FileSystem.readDirectoryAsync(dir);
+      for (const entry of entries) {
+        if (entry.startsWith(APK_CACHE_PREFIX) && entry.toLowerCase().endsWith('.apk')) {
+          await FileSystem.deleteAsync(`${dir}${entry}`, { idempotent: true }).catch(() => {});
+        }
+      }
+    } catch {
+      // Ignore directory read errors
+    }
+  }
+}
 
 export interface ApkUpdateInfo {
   currentVersion: string;
@@ -69,7 +101,7 @@ export async function getDismissedApkVersion(): Promise<string | null> {
       'SELECT value FROM settings WHERE key = ?',
       [DISMISSED_APK_KEY]
     );
-    return row?.value || null;
+    return row?.value ? normalizeVersion(row.value) : null;
   } catch {
     return null;
   }
@@ -78,14 +110,16 @@ export async function getDismissedApkVersion(): Promise<string | null> {
 export async function dismissApkVersion(version: string): Promise<void> {
   try {
     const db = await getDatabase();
-    await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [DISMISSED_APK_KEY, version]);
+    await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
+      DISMISSED_APK_KEY,
+      normalizeVersion(version),
+    ]);
   } catch {}
 }
 
 export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
   try {
-    const rawCurrentVersion = Constants.expoConfig?.version || '1.0.0';
-    const currentVersion = rawCurrentVersion.replace(/^v/i, '');
+    const currentVersion = getInstalledAppVersion();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
 
@@ -136,7 +170,7 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
       (a) =>
         typeof a?.browser_download_url === 'string' &&
         (a.name?.toLowerCase().endsWith('.apk') ||
-          a.browser_download_url.toLowerCase().endsWith('.apk'))
+          a.browser_download_url.split('?')[0].toLowerCase().endsWith('.apk'))
     );
 
     // Only prompt for an APK update when an actual .apk binary is attached to the release
@@ -166,10 +200,12 @@ export async function checkForApkUpdate(): Promise<ApkUpdateInfo | null> {
 export function createApkDownloadTask(
   apkUrl: string,
   expectedSizeBytes: number | undefined,
-  onProgress: (progress: ApkDownloadProgress) => void
+  onProgress: (progress: ApkDownloadProgress) => void,
+  version?: string
 ) {
   const baseDir = FileSystem.cacheDirectory || FileSystem.documentDirectory || '';
-  const destUri = `${baseDir}${APK_CACHE_FILENAME}`;
+  const safeVer = (version ? normalizeVersion(version) : 'latest').replace(/[^a-zA-Z0-9._-]/g, '_');
+  const destUri = `${baseDir}${APK_CACHE_PREFIX}-${safeVer}.apk`;
 
   const downloadResumable = FileSystem.createDownloadResumable(
     apkUrl,
@@ -197,6 +233,7 @@ export function createApkDownloadTask(
   return {
     destUri,
     start: async (): Promise<string> => {
+      await cleanupCachedApks().catch(() => {});
       try {
         await FileSystem.deleteAsync(destUri, { idempotent: true });
       } catch {}

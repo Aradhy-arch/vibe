@@ -596,6 +596,7 @@ export async function getSettings(): Promise<AppSettings> {
   const newYearTheme = map.get('new_year_2027_theme') !== 'false';
   const pinLikedToHome = map.get('pin_liked_to_home') === 'true';
   const pinDownloadsToHome = map.get('pin_downloads_to_home') === 'true';
+  const pinnedPlaylistIds = safeJsonParseArray(map.get('pinned_playlist_ids'));
 
   return {
     keepPlayingOnClose: keepPlaying,
@@ -605,6 +606,7 @@ export async function getSettings(): Promise<AppSettings> {
     newYearTheme,
     pinLikedToHome,
     pinDownloadsToHome,
+    pinnedPlaylistIds,
   };
 }
 
@@ -626,11 +628,15 @@ export async function updateSetting<K extends keyof AppSettings>(
       ? 'pin_liked_to_home'
       : key === 'pinDownloadsToHome'
       ? 'pin_downloads_to_home'
+      : key === 'pinnedPlaylistIds'
+      ? 'pinned_playlist_ids'
       : 'loop_enabled';
+
+  const serialized = Array.isArray(value) ? JSON.stringify(value) : String(value);
 
   await db.runAsync('INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)', [
     dbKey,
-    String(value),
+    serialized,
   ]);
 }
 

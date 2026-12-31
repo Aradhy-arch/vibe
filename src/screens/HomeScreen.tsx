@@ -59,11 +59,12 @@ import {
   recordSwipeAction,
 } from '../services/audioService';
 import { Colors, Typography } from '../theme/catppuccin';
-import { RecentTrack, Track } from '../types';
+import { Playlist, RecentTrack, Track } from '../types';
 
 interface HomeScreenProps {
   onOpenSettings: () => void;
   onOpenSearch: () => void;
+  onOpenPlaylist: (playlist: Playlist) => void;
   onOpenLikedSongs: () => void;
   onOpenDownloads: () => void;
 }
@@ -187,6 +188,7 @@ const SwipeableQueueRow: React.FC<SwipeableQueueRowProps> = ({
 export const HomeScreen: React.FC<HomeScreenProps> = ({
   onOpenSettings,
   onOpenSearch,
+  onOpenPlaylist,
   onOpenLikedSongs,
   onOpenDownloads,
 }) => {
@@ -199,6 +201,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     clearQueue,
     queue,
     recents,
+    playlists,
     likedTracks,
     downloadedTracks,
     settings,
@@ -464,6 +467,11 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const upNextTracks = queue.slice(safeQueueIndex + 1);
   const topCard = recommendations[0];
   const shelfTracks = recommendations.slice(3, 15);
+  const pinnedPlaylists = playlists.filter((pl) =>
+    (settings.pinnedPlaylistIds || []).includes(pl.id)
+  );
+  const hasPinnedCollections = settings.pinLikedToHome || settings.pinDownloadsToHome;
+  const hasAnyPinned = hasPinnedCollections || pinnedPlaylists.length > 0;
 
   return (
     <ScrollView
@@ -684,8 +692,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         </View>
       )}
 
-      {/* Optional Pinned Collections (Shown below recent songs ONLY when pinned) */}
-      {activeFilter === 'all' && (settings.pinLikedToHome || settings.pinDownloadsToHome) && (
+      {/* Optional Pinned Sections (Special Collections separated from Pinned Playlists) */}
+      {activeFilter === 'all' && hasAnyPinned && (
         <View style={[styles.section, { marginTop: vs(14), paddingHorizontal: s(18) }]}>
           <View style={[styles.sectionHeaderRow, { marginBottom: vs(10) }]}>
             <View style={styles.badgeRow}>
@@ -696,83 +704,133 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             </View>
           </View>
 
-          <View style={[styles.quickGrid, { gap: s(8) }]}>
-            {settings.pinLikedToHome && (
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onOpenLikedSongs();
-                }}
-                style={[
-                  styles.pinnedTile,
-                  {
-                    height: s(56),
-                    borderRadius: s(12),
-                    backgroundColor: colors.surface,
-                    borderColor: colors.borderSubtle,
-                  },
-                ]}
-                activeOpacity={0.82}
-              >
-                <LikedSongsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
-                <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
-                  <Text
-                    style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    ellipsizeMode="tail"
-                  >
-                    Liked Songs
-                  </Text>
-                  <Text
-                    style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
-                    numberOfLines={1}
-                  >
-                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
+          {hasPinnedCollections && (
+            <View style={[styles.quickGrid, { gap: s(8), marginBottom: pinnedPlaylists.length > 0 ? vs(8) : 0 }]}>
+              {settings.pinLikedToHome && (
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    onOpenLikedSongs();
+                  }}
+                  style={[
+                    styles.pinnedTile,
+                    {
+                      height: s(56),
+                      borderRadius: s(12),
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                  activeOpacity={0.82}
+                >
+                  <LikedSongsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
+                  <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
+                    <Text
+                      style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      ellipsizeMode="tail"
+                    >
+                      Liked Songs
+                    </Text>
+                    <Text
+                      style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
+                      numberOfLines={1}
+                    >
+                      {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
 
-            {settings.pinDownloadsToHome && (
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onOpenDownloads();
-                }}
-                style={[
-                  styles.pinnedTile,
-                  {
-                    height: s(56),
-                    borderRadius: s(12),
-                    backgroundColor: colors.surface,
-                    borderColor: colors.borderSubtle,
-                  },
-                ]}
-                activeOpacity={0.82}
-              >
-                <DownloadsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
-                <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
-                  <Text
-                    style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    ellipsizeMode="tail"
-                  >
-                    Downloads
-                  </Text>
-                  <Text
-                    style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
-                    numberOfLines={1}
-                  >
-                    {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            )}
-          </View>
+              {settings.pinDownloadsToHome && (
+                <TouchableOpacity
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    onOpenDownloads();
+                  }}
+                  style={[
+                    styles.pinnedTile,
+                    {
+                      height: s(56),
+                      borderRadius: s(12),
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                  activeOpacity={0.82}
+                >
+                  <DownloadsBadge size={s(54)} borderRadius={0} iconSize={s(21)} />
+                  <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
+                    <Text
+                      style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      ellipsizeMode="tail"
+                    >
+                      Downloads
+                    </Text>
+                    <Text
+                      style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
+                      numberOfLines={1}
+                    >
+                      {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              )}
+            </View>
+          )}
+
+          {pinnedPlaylists.length > 0 && (
+            <View style={[styles.pinnedPlaylistGrid, { gap: s(8) }]}>
+              {pinnedPlaylists.map((pl) => (
+                <TouchableOpacity
+                  key={pl.id}
+                  onPress={() => {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                    onOpenPlaylist(pl);
+                  }}
+                  style={[
+                    styles.pinnedPlaylistTile,
+                    {
+                      height: s(54),
+                      borderRadius: s(12),
+                      backgroundColor: colors.surface,
+                      borderColor: colors.borderSubtle,
+                    },
+                  ]}
+                  activeOpacity={0.82}
+                >
+                  <SongArtwork
+                    uri={pl.artworkPreviews?.[0] || ''}
+                    size={s(52)}
+                    borderRadius={0}
+                    iconSize={s(20)}
+                  />
+                  <View style={[styles.quickTileMeta, { paddingHorizontal: s(10) }]}>
+                    <Text
+                      style={[styles.quickTileTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
+                      numberOfLines={1}
+                      adjustsFontSizeToFit
+                      minimumFontScale={0.75}
+                      ellipsizeMode="tail"
+                    >
+                      {pl.name}
+                    </Text>
+                    <Text
+                      style={{ color: colors.textSecondary, fontSize: fs(11), marginTop: 1 }}
+                      numberOfLines={1}
+                    >
+                      {pl.trackCount || 0} {(pl.trackCount || 0) === 1 ? 'track' : 'tracks'}
+                    </Text>
+                  </View>
+                </TouchableOpacity>
+              ))}
+            </View>
+          )}
         </View>
       )}
 
@@ -1454,7 +1512,7 @@ const styles = StyleSheet.create({
     gap: 8,
     marginTop: 4,
     overflow: 'hidden',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
   },
   deckActionCircle: {
     width: 40,
@@ -1506,7 +1564,7 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     gap: 10,
     overflow: 'hidden',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
   },
   crateBtn: {
     flex: 1,
@@ -1532,6 +1590,18 @@ const styles = StyleSheet.create({
   },
   pinnedTile: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    overflow: 'hidden',
+  },
+  pinnedPlaylistGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+  },
+  pinnedPlaylistTile: {
+    width: '48.6%',
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,

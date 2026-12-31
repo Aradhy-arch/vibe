@@ -33,6 +33,7 @@ import {
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as Updates from 'expo-updates';
+import { getInstalledAppVersion } from '../services/apkUpdateService';
 import { usePlayer } from '../context/PlayerContext';
 import { CloudConflictModal } from '../components/CloudConflictModal';
 import { VibeLogo } from '../components/VibeLogo';
@@ -71,7 +72,6 @@ type SettingsPage =
   | 'playback'
   | 'storage'
   | 'cloud'
-  | 'updates'
   | 'about';
 
 const PAGE_TITLES: Record<SettingsPage, string> = {
@@ -80,7 +80,6 @@ const PAGE_TITLES: Record<SettingsPage, string> = {
   playback: 'Music & Playback',
   storage: 'Storage & History',
   cloud: 'Cloud Save',
-  updates: 'App Updates',
   about: 'About Vibe',
 };
 
@@ -98,7 +97,8 @@ interface ConfirmDialogState {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
-  const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists } = usePlayer();
+  const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists, refreshRecents } = usePlayer();
+  const installedVersion = getInstalledAppVersion();
   const { colors, isNewYear } = useAppTheme();
   const { s, fs, vs } = useResponsive();
   const [activePage, setActivePage] = useState<SettingsPage>('hub');
@@ -154,7 +154,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       const resolution = await inspectCloudSignInConflict(userId);
       if (resolution.status === 'restore_cloud') {
         await replaceLocalWithCloudBackup(userId, resolution.cloud);
-        await refreshPlaylists();
+        await Promise.all([refreshPlaylists(), refreshRecents()]);
         setCloudUserId(userId);
         setCloudEmail(email || null);
         setLastSyncedAt(resolution.cloud.updated_at || new Date().toISOString());
@@ -185,7 +185,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     setCloudError(null);
     try {
       const result = await syncWithCloudSafely();
-      await refreshPlaylists();
+      await Promise.all([refreshPlaylists(), refreshRecents()]);
       setCloudUserId(result.userId);
       if (result.email !== undefined) setCloudEmail(result.email);
       setLastSyncedAt(result.syncedAt);
@@ -358,49 +358,36 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     title: string;
     subtitle: string;
     icon: React.ReactNode;
-    iconBg: string;
   }[] = [
     {
       page: 'appearance',
       title: 'Appearance',
       subtitle: 'New Year 2027 theme & accents',
-      icon: <Sparkles size={s(19)} color={colors.mauve} />,
-      iconBg: 'rgba(203, 166, 247, 0.14)',
+      icon: <Sparkles size={s(18)} color={colors.textSecondary} />,
     },
     {
       page: 'playback',
       title: 'Music & Playback',
       subtitle: 'Background playback, seek step & audio match',
-      icon: <Volume2 size={s(19)} color={colors.sapphire} />,
-      iconBg: 'rgba(137, 180, 250, 0.14)',
+      icon: <Volume2 size={s(18)} color={colors.textSecondary} />,
     },
     {
       page: 'storage',
       title: 'Storage & History',
       subtitle: 'Recently played & recommendation resets',
-      icon: <Database size={s(19)} color={colors.peach} />,
-      iconBg: 'rgba(250, 179, 135, 0.14)',
+      icon: <Database size={s(18)} color={colors.textSecondary} />,
     },
     {
       page: 'cloud',
       title: 'Cloud Save',
       subtitle: cloudUserId ? 'Connected to Google backup' : 'Optional backup for library & likes',
-      icon: <Cloud size={s(19)} color={colors.mauve} />,
-      iconBg: 'rgba(203, 166, 247, 0.14)',
-    },
-    {
-      page: 'updates',
-      title: 'App Updates',
-      subtitle: 'Over-the-air updates & channel info',
-      icon: <DownloadCloud size={s(19)} color={colors.green} />,
-      iconBg: 'rgba(166, 227, 161, 0.14)',
+      icon: <Cloud size={s(18)} color={colors.textSecondary} />,
     },
     {
       page: 'about',
       title: 'About',
-      subtitle: 'Purity, identity & creator credits',
-      icon: <ShieldCheck size={s(19)} color={colors.sapphire} />,
-      iconBg: 'rgba(116, 199, 236, 0.14)',
+      subtitle: `v${installedVersion} • Identity & creator credits`,
+      icon: <ShieldCheck size={s(18)} color={colors.textSecondary} />,
     },
   ];
 
@@ -453,28 +440,17 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                   {
                     backgroundColor: colors.surface,
                     borderColor: colors.border,
-                    padding: s(14),
-                    borderRadius: s(16),
+                    paddingVertical: vs(12),
+                    paddingHorizontal: s(14),
+                    borderRadius: s(14),
                   },
                 ]}
                 activeOpacity={0.8}
               >
-                <View
-                  style={[
-                    styles.hubIconWrap,
-                    {
-                      backgroundColor: cat.iconBg,
-                      width: s(40),
-                      height: s(40),
-                      borderRadius: s(12),
-                    },
-                  ]}
-                >
-                  {cat.icon}
-                </View>
+                {cat.icon}
                 <View style={styles.hubTextGroup}>
                   <Text
-                    style={[styles.hubRowTitle, { color: colors.textPrimary, fontSize: fs(15) }]}
+                    style={[styles.hubRowTitle, { color: colors.textPrimary, fontSize: fs(14.5) }]}
                     numberOfLines={1}
                   >
                     {cat.title}
@@ -489,6 +465,59 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                 <ChevronRight size={s(18)} color={colors.textMuted} />
               </TouchableOpacity>
             ))}
+
+            {/* Inline Check for Updates Row on Main Hub */}
+            <TouchableOpacity
+              onPress={updateStatus === 'ready' ? handleApplyUpdate : handleCheckForUpdates}
+              disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
+              style={[
+                styles.hubRowCard,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: updateStatus === 'ready' ? colors.mauve : colors.border,
+                  paddingVertical: vs(12),
+                  paddingHorizontal: s(14),
+                  borderRadius: s(14),
+                },
+                (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.75 },
+              ]}
+              activeOpacity={0.8}
+            >
+              {updateStatus === 'checking' || updateStatus === 'downloading' ? (
+                <ActivityIndicator size="small" color={colors.mauve} />
+              ) : updateStatus === 'ready' ? (
+                <RotateCcw size={s(18)} color={colors.mauve} />
+              ) : updateStatus === 'upToDate' ? (
+                <CheckCircle2 size={s(18)} color={colors.green} />
+              ) : updateStatus === 'error' ? (
+                <AlertTriangle size={s(18)} color={colors.red} />
+              ) : (
+                <DownloadCloud size={s(18)} color={colors.textSecondary} />
+              )}
+              <View style={styles.hubTextGroup}>
+                <Text
+                  style={[
+                    styles.hubRowTitle,
+                    { color: updateStatus === 'ready' ? colors.mauve : colors.textPrimary, fontSize: fs(14.5) },
+                  ]}
+                  numberOfLines={1}
+                >
+                  {updateStatus === 'ready'
+                    ? 'Restart & Apply Update'
+                    : updateStatus === 'checking'
+                      ? 'Checking for Updates...'
+                      : updateStatus === 'downloading'
+                        ? 'Downloading Update...'
+                        : 'Check for Updates'}
+                </Text>
+                <Text
+                  style={[styles.hubRowSub, { color: colors.textSecondary, fontSize: fs(12) }]}
+                  numberOfLines={1}
+                >
+                  {updateMessage || `${currentChannel} • ${currentUpdateLabel}`}
+                </Text>
+              </View>
+            </TouchableOpacity>
           </View>
         )}
 
@@ -679,95 +708,6 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
           </>
         )}
 
-        {/* APP UPDATES SUB-SCREEN */}
-        {activePage === 'updates' && (
-          <View
-            style={[
-              styles.settingCard,
-              { backgroundColor: colors.surface, borderColor: colors.border, padding: s(16), borderRadius: s(16) },
-            ]}
-          >
-            <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
-              Over-the-Air Updates
-            </Text>
-            <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
-              Check for crash fixes and UI improvements directly over EAS Update without reinstalling the APK.
-            </Text>
-            <Text style={[styles.updateMetaText, { color: colors.textMuted, fontSize: fs(12) }]}>
-              Channel: {currentChannel} • {currentUpdateLabel}
-            </Text>
-
-            {updateMessage.length > 0 && (
-              <View
-                style={[
-                  styles.updateStatusBanner,
-                  { backgroundColor: colors.surfacePill, borderColor: colors.border },
-                  updateStatus === 'error' && {
-                    backgroundColor: 'rgba(243, 139, 168, 0.08)',
-                  },
-                  (updateStatus === 'ready' || updateStatus === 'upToDate') && {
-                    backgroundColor: colors.surfaceElevated,
-                  },
-                ]}
-              >
-                {updateStatus === 'upToDate' || updateStatus === 'ready' ? (
-                  <CheckCircle2 size={15} color={colors.green} />
-                ) : updateStatus === 'error' ? (
-                  <AlertTriangle size={15} color={colors.red} />
-                ) : (
-                  <RefreshCw size={15} color={colors.mauve} />
-                )}
-                <Text style={[styles.updateStatusText, { color: colors.textPrimary, fontSize: fs(12.5) }]}>
-                  {updateMessage}
-                </Text>
-              </View>
-            )}
-
-            {updateStatus === 'ready' ? (
-              <TouchableOpacity
-                onPress={handleApplyUpdate}
-                style={[
-                  styles.actionBtn,
-                  { backgroundColor: colors.mauve, borderColor: colors.mauve },
-                ]}
-                activeOpacity={0.8}
-              >
-                <RotateCcw size={16} color={colors.canvas} />
-                <Text style={[styles.actionBtnText, { color: colors.canvas, fontSize: fs(13.5) }]}>
-                  Restart & Apply Update
-                </Text>
-              </TouchableOpacity>
-            ) : (
-              <TouchableOpacity
-                onPress={handleCheckForUpdates}
-                disabled={updateStatus === 'checking' || updateStatus === 'downloading'}
-                style={[
-                  styles.actionBtn,
-                  {
-                    backgroundColor: colors.mauveGlow,
-                    borderColor: colors.borderAccent,
-                  },
-                  (updateStatus === 'checking' || updateStatus === 'downloading') && { opacity: 0.7 },
-                ]}
-                activeOpacity={0.8}
-              >
-                {updateStatus === 'checking' || updateStatus === 'downloading' ? (
-                  <ActivityIndicator size="small" color={colors.mauve} />
-                ) : (
-                  <RefreshCw size={16} color={colors.mauve} />
-                )}
-                <Text style={[styles.actionBtnText, { color: colors.mauve, fontSize: fs(13.5) }]}>
-                  {updateStatus === 'checking'
-                    ? 'Checking for Updates...'
-                    : updateStatus === 'downloading'
-                      ? 'Downloading Update...'
-                      : 'Check for Updates'}
-                </Text>
-              </TouchableOpacity>
-            )}
-          </View>
-        )}
-
         {/* CLOUD SAVE SUB-SCREEN */}
         {activePage === 'cloud' && (
           <View
@@ -881,7 +821,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                     vibe
                   </Text>
                   <Text style={[styles.brandSubtitle, { color: colors.textSecondary, fontSize: fs(12.5) }]}>
-                    Version 1.0.0{isNewYear ? ' • 2027' : ''}
+                    Version {installedVersion}{isNewYear ? ' • 2027' : ''}
                   </Text>
                 </View>
               </View>
@@ -933,7 +873,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             conflictData.cloud,
             chosenName
           );
-          await refreshPlaylists();
+          await Promise.all([refreshPlaylists(), refreshRecents()]);
           setCloudUserId(conflictData.userId);
           setLastSyncedAt(synced);
           setConflictData(null);
@@ -942,7 +882,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
         onUseCloudOnly={async () => {
           if (!conflictData) return;
           await replaceLocalWithCloudBackup(conflictData.userId, conflictData.cloud);
-          await refreshPlaylists();
+          await Promise.all([refreshPlaylists(), refreshRecents()]);
           setCloudUserId(conflictData.userId);
           setLastSyncedAt(conflictData.cloud.updated_at || new Date().toISOString());
           setConflictData(null);
@@ -1359,7 +1299,7 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   hubRowTitle: {
-    fontWeight: '700',
+    fontWeight: '500',
   },
   hubRowSub: {
     marginTop: 2,

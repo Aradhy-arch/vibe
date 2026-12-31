@@ -43,6 +43,7 @@ import { SettingsScreen } from './src/screens/SettingsScreen';
 import {
   ApkUpdateInfo,
   checkForApkUpdate,
+  cleanupCachedApks,
   dismissApkVersion,
 } from './src/services/apkUpdateService';
 import {
@@ -146,6 +147,7 @@ const MainNavigator: React.FC = () => {
     setIsNowPlayingExpanded,
     showToast,
     refreshPlaylists,
+    refreshRecents,
   } = usePlayer();
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
@@ -185,6 +187,7 @@ const MainNavigator: React.FC = () => {
         .then((didSync) => {
           if (didSync) {
             refreshPlaylists().catch(() => {});
+            refreshRecents().catch(() => {});
           }
         })
         .catch(() => {});
@@ -193,6 +196,8 @@ const MainNavigator: React.FC = () => {
     const triggerSilentOtaCheck = () => {
       checkForSilentOtaUpdateIfDue().catch(() => {});
     };
+
+    cleanupCachedApks().catch(() => {});
 
     if (supabase) {
       supabase.auth.startAutoRefresh();
@@ -233,7 +238,7 @@ const MainNavigator: React.FC = () => {
         supabase.auth.stopAutoRefresh();
       }
     };
-  }, [refreshPlaylists]);
+  }, [refreshPlaylists, refreshRecents]);
 
   // Handle cold & warm incoming .vibe files from WhatsApp / Files / Share Sheet
   const lastHandledIncomingRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -313,7 +318,7 @@ const MainNavigator: React.FC = () => {
       const resolution = await inspectCloudSignInConflict(userId);
       if (resolution.status === 'restore_cloud') {
         await replaceLocalWithCloudBackup(userId, resolution.cloud);
-        await refreshPlaylists();
+        await Promise.all([refreshPlaylists(), refreshRecents()]);
         setHasCompletedOnboarding(true);
         showToast('Cloud backup restored');
       } else if (resolution.status === 'upload_local' || resolution.status === 'empty') {
@@ -392,8 +397,6 @@ const MainNavigator: React.FC = () => {
     }
   };
 
-  const isLikedOrDownloads = selectedPlaylist?.id === LIKED_SONGS_PLAYLIST_ID || selectedPlaylist?.id === DOWNLOADS_PLAYLIST_ID;
-
   if (isCheckingOnboarding) {
     return <View style={styles.container} />;
   }
@@ -418,7 +421,7 @@ const MainNavigator: React.FC = () => {
               onboardingConflict.cloud,
               chosenName
             );
-            await refreshPlaylists();
+            await Promise.all([refreshPlaylists(), refreshRecents()]);
             setOnboardingConflict(null);
             setHasCompletedOnboarding(true);
             showToast('Profiles merged & synced');
@@ -426,7 +429,7 @@ const MainNavigator: React.FC = () => {
           onUseCloudOnly={async () => {
             if (!onboardingConflict) return;
             await replaceLocalWithCloudBackup(onboardingConflict.userId, onboardingConflict.cloud);
-            await refreshPlaylists();
+            await Promise.all([refreshPlaylists(), refreshRecents()]);
             setOnboardingConflict(null);
             setHasCompletedOnboarding(true);
             showToast('Cloud backup restored');
@@ -457,6 +460,7 @@ const MainNavigator: React.FC = () => {
             <HomeScreen
               onOpenSettings={() => setIsSettingsOpen(true)}
               onOpenSearch={() => handleTabSwitch('search')}
+              onOpenPlaylist={(pl) => setSelectedPlaylist(pl)}
               onOpenLikedSongs={() =>
                 setSelectedPlaylist({
                   id: LIKED_SONGS_PLAYLIST_ID,
@@ -633,7 +637,7 @@ const MainNavigator: React.FC = () => {
         updateInfo={apkUpdateInfo}
         onDismiss={() => {
           if (apkUpdateInfo?.latestVersion) {
-            dismissApkVersion(`v${apkUpdateInfo.latestVersion}`).catch(() => {});
+            dismissApkVersion(apkUpdateInfo.latestVersion).catch(() => {});
           }
           setApkUpdateInfo(null);
         }}
