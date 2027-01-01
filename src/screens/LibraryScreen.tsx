@@ -61,17 +61,30 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   const tabFontSize = fs(12.5);
   const tabGap = isCompact ? s(6) : s(8);
 
+  const userPlaylists = useMemo(
+    () =>
+      playlists.filter(
+        (pl) => pl.id !== LIKED_SONGS_PLAYLIST_ID && pl.id !== DOWNLOADS_PLAYLIST_ID
+      ),
+    [playlists]
+  );
+
   const pinnedIdSet = useMemo(
-    () => new Set(settings.pinnedPlaylistIds || []),
+    () =>
+      new Set(
+        (settings.pinnedPlaylistIds || []).filter(
+          (id) => id !== LIKED_SONGS_PLAYLIST_ID && id !== DOWNLOADS_PLAYLIST_ID
+        )
+      ),
     [settings.pinnedPlaylistIds]
   );
   const pinnedPlaylists = useMemo(
-    () => playlists.filter((pl) => pinnedIdSet.has(pl.id)),
-    [playlists, pinnedIdSet]
+    () => userPlaylists.filter((pl) => pinnedIdSet.has(pl.id)),
+    [userPlaylists, pinnedIdSet]
   );
   const mainPlaylists = useMemo(
-    () => (pinnedPlaylists.length > 0 ? playlists.filter((pl) => !pinnedIdSet.has(pl.id)) : playlists),
-    [playlists, pinnedPlaylists.length, pinnedIdSet]
+    () => userPlaylists.filter((pl) => !pinnedIdSet.has(pl.id)),
+    [userPlaylists, pinnedIdSet]
   );
 
   const likedSongsPlaylist = useMemo<Playlist>(
@@ -321,7 +334,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
                 { color: colors.canvas, fontSize: tabFontSize, fontWeight: '700' },
               ]}
             >
-              Playlists ({playlists.length})
+              Playlists ({userPlaylists.length})
             </Text>
           </View>
 
@@ -372,8 +385,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         ]}
         ListHeaderComponent={
           <View style={{ marginBottom: vs(10) }}>
-            {/* Separate Pinned Collections Section (Liked Songs & Downloads) */}
-            <View style={[styles.sectionRow, { gap: s(8), marginBottom: vs(14) }]}>
+            {/* 1. Quick Access (Liked Songs & Downloads permanently at top) */}
+            <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12), marginBottom: vs(8) }]}>
+              Quick Access
+            </Text>
+            <View style={[styles.sectionRow, { gap: s(8), marginBottom: vs(16) }]}>
               <TouchableOpacity
                 onPress={() => {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -441,13 +457,13 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               </TouchableOpacity>
             </View>
 
-            {/* Separate Pinned Playlists Section */}
+            {/* 2. Pinned (Strictly user-pinned playlists only) */}
             {pinnedPlaylists.length > 0 && (
               <View style={{ marginBottom: vs(14) }}>
                 <View style={[styles.sectionHeaderRow, { marginBottom: vs(8) }]}>
                   <Pin size={s(13)} color={colors.mauve} />
                   <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12) }]}>
-                    Pinned Playlists
+                    Pinned
                   </Text>
                 </View>
                 <View style={styles.pinnedGrid}>
@@ -494,9 +510,10 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               </View>
             )}
 
-            {mainPlaylists.length > 0 && pinnedPlaylists.length > 0 && (
+            {/* 3. Your Playlists (Remaining unpinned user playlists) */}
+            {mainPlaylists.length > 0 && (
               <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12), marginBottom: vs(2) }]}>
-                All Playlists
+                Your Playlists
               </Text>
             )}
           </View>
@@ -539,7 +556,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           </TouchableOpacity>
         )}
         ListEmptyComponent={
-          playlists.length === 0 ? (
+          userPlaylists.length === 0 ? (
             <View style={styles.emptyContainer}>
               <FolderPlus size={s(46)} color={Colors.textMuted} />
               <Text style={[styles.emptyTitle, { fontSize: fs(18) }]}>No Playlists Yet</Text>

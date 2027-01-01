@@ -16,6 +16,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  SharedValue,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
@@ -29,6 +30,7 @@ import {
   Check,
   ChevronDown,
   Download,
+  GripVertical,
   Heart,
   ListMusic,
   ListPlus,
@@ -56,13 +58,39 @@ import { Track } from '../types';
 import { AddToPlaylistModal } from './AddToPlaylistModal';
 import { SongArtwork } from './SongArtwork';
 
+const triggerQueueHaptic = () => {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+};
+
 const SwipeableSheetQueueRow: React.FC<{
   item: Track;
+  index: number;
+  totalCount: number;
+  rowHeight: number;
   panelWidth: number;
   artSize: number;
+  activeDragIdx: SharedValue<number>;
+  dragTargetIdx: SharedValue<number>;
+  dragTranslationY: SharedValue<number>;
+  onDragStateChange: (draggingIndex: number) => void;
+  onReorder: (from: number, to: number) => void;
   onPress: () => void;
   onRemove: () => void;
-}> = ({ item, panelWidth, artSize, onPress, onRemove }) => {
+}> = React.memo(({
+  item,
+  index,
+  totalCount,
+  rowHeight,
+  panelWidth,
+  artSize,
+  activeDragIdx,
+  dragTargetIdx,
+  dragTranslationY,
+  onDragStateChange,
+  onReorder,
+  onPress,
+  onRemove,
+}) => {
   const translateX = useSharedValue(0);
   const removedRef = useRef(false);
   const threshold = Math.min(-panelWidth * 0.28, -80);
@@ -96,37 +124,110 @@ const SwipeableSheetQueueRow: React.FC<{
       }
     });
 
-  const animatedStyle = useAnimatedStyle(() => ({
+  const dragGesture = Gesture.Pan()
+    .activeOffsetY([-4, 4])
+    .failOffsetX([-20, 20])
+    .onStart(() => {
+      activeDragIdx.value = index;
+      dragTargetIdx.value = index;
+      dragTranslationY.value = 0;
+      runOnJS(onDragStateChange)(index);
+      runOnJS(triggerQueueHaptic)();
+    })
+    .onUpdate((e) => {
+      const minY = -index * rowHeight;
+      const maxY = (totalCount - 1 - index) * rowHeight;
+      const clampedY = Math.max(minY, Math.min(e.translationY, maxY));
+      dragTranslationY.value = clampedY;
+      const nextTarget = Math.max(
+        0,
+        Math.min(totalCount - 1, Math.round(index + clampedY / rowHeight))
+      );
+      if (nextTarget !== dragTargetIdx.value) {
+        dragTargetIdx.value = nextTarget;
+        runOnJS(triggerQueueHaptic)();
+      }
+    })
+    .onFinalize(() => {
+      const from = activeDragIdx.value;
+      const to = dragTargetIdx.value;
+      activeDragIdx.value = -1;
+      dragTargetIdx.value = -1;
+      dragTranslationY.value = 0;
+      runOnJS(onDragStateChange)(-1);
+      if (from === index && to !== -1 && from !== to) {
+        runOnJS(onReorder)(from, to);
+      }
+    });
+
+  const swipeStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
 
+  const reorderStyle = useAnimatedStyle(() => {
+    const active = activeDragIdx.value;
+    const target = dragTargetIdx.value;
+    if (active === index) {
+      return {
+        transform: [{ translateY: dragTranslationY.value }, { scale: 1.02 }],
+        zIndex: 50,
+        elevation: 6,
+      };
+    }
+    let shift = 0;
+    if (active !== -1 && target !== -1) {
+      if (active < target && index > active && index <= target) {
+        shift = -rowHeight;
+      } else if (active > target && index >= target && index < active) {
+        shift = rowHeight;
+      }
+    }
+    return {
+      transform: [
+        { translateY: active === -1 ? 0 : withTiming(shift, { duration: 140 }) },
+        { scale: 1 },
+      ],
+      zIndex: 1,
+      elevation: 0,
+    };
+  });
+
   return (
-    <View style={styles.queueSwipeWrap}>
-      <View style={styles.queueDeleteBack} pointerEvents="none">
-        <Trash2 size={14} color={Colors.red} />
-      </View>
-      <GestureDetector gesture={pan}>
-        <Animated.View style={[styles.queueRowSurface, animatedStyle]}>
-          <TouchableOpacity
-            style={styles.queueRow}
-            onPress={onPress}
-            activeOpacity={0.75}
-          >
-            <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
-            <View style={styles.queueMeta}>
-              <Text style={styles.queueTitle} numberOfLines={1}>
-                {item.title}
-              </Text>
-              <Text style={styles.queueArtist} numberOfLines={1}>
-                {item.artist}
-              </Text>
+    <Animated.View style={reorderStyle}>
+      <View style={[styles.queueSwipeWrap, { height: rowHeight }]}>
+        <View style={styles.queueDeleteBack} pointerEvents="none">
+          <Trash2 size={14} color={Colors.red} />
+        </View>
+        <GestureDetector gesture={pan}>
+          <Animated.View style={[styles.queueRowSurface, { height: rowHeight }, swipeStyle]}>
+            <View style={[styles.queueRow, { height: rowHeight }]}>
+              <TouchableOpacity
+                style={styles.queueRowTap}
+                onPress={onPress}
+                activeOpacity={0.75}
+              >
+                <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
+                <View style={styles.queueMeta}>
+                  <Text style={styles.queueTitle} numberOfLines={1}>
+                    {item.title}
+                  </Text>
+                  <Text style={styles.queueArtist} numberOfLines={1}>
+                    {item.artist}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+              <GestureDetector gesture={dragGesture}>
+                <View style={styles.queueDragHandle} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
+                  <GripVertical size={17} color={Colors.textMuted} />
+                </View>
+              </GestureDetector>
             </View>
-          </TouchableOpacity>
-        </Animated.View>
-      </GestureDetector>
-    </View>
+          </Animated.View>
+        </GestureDetector>
+      </View>
+    </Animated.View>
   );
-};
+});
 
 const AnimatedLyricLine: React.FC<{
   text: string;
@@ -198,6 +299,7 @@ export const NowPlayingSheet: React.FC = () => {
     isLiked,
     toggleLike,
     removeFromQueue,
+    reorderQueue,
     clearQueue,
     sleepTimerMode,
     sleepTimerRemainingSec,
@@ -209,6 +311,10 @@ export const NowPlayingSheet: React.FC = () => {
   const [isAddToPlaylistVisible, setIsAddToPlaylistVisible] = useState(false);
   const [isLyricsVisible, setIsLyricsVisible] = useState(false);
   const [isQueueVisible, setIsQueueVisible] = useState(false);
+  const [draggingQueueIdx, setDraggingQueueIdx] = useState(-1);
+  const activeQueueDragIdx = useSharedValue(-1);
+  const targetQueueDragIdx = useSharedValue(-1);
+  const queueDragTranslationY = useSharedValue(0);
   const [isSleepTimerVisible, setIsSleepTimerVisible] = useState(false);
   const [isRemoveDownloadConfirmOpen, setIsRemoveDownloadConfirmOpen] = useState(false);
   const [customSleepMinutes, setCustomSleepMinutes] = useState('');
@@ -250,7 +356,26 @@ export const NowPlayingSheet: React.FC = () => {
   const downloading = currentTrack ? isDownloading(currentTrack.videoId) : false;
   const liked = currentTrack ? isLiked(currentTrack.videoId) : false;
   const safeQueueIndex = Math.max(0, playbackState.queueIndex || 0);
-  const upNextTracks = queue.slice(safeQueueIndex + 1);
+  const upNextTracks = useMemo(
+    () => queue.slice(safeQueueIndex + 1),
+    [queue, safeQueueIndex]
+  );
+  const upNextKeys = useMemo(() => {
+    const counts = new Map<string, number>();
+    return upNextTracks.map((t) => {
+      const c = counts.get(t.videoId) || 0;
+      counts.set(t.videoId, c + 1);
+      return c === 0 ? t.videoId : `${t.videoId}__${c}`;
+    });
+  }, [upNextTracks]);
+  const queueArtSize = s(42);
+  const queueRowHeight = queueArtSize + 14;
+  const handleReorderUpNext = useCallback(
+    (fromOffset: number, toOffset: number) => {
+      reorderQueue(safeQueueIndex + 1 + fromOffset, safeQueueIndex + 1 + toOffset);
+    },
+    [reorderQueue, safeQueueIndex]
+  );
 
   // Fetch lyrics when track changes
   useEffect(() => {
@@ -622,15 +747,36 @@ export const NowPlayingSheet: React.FC = () => {
               ) : (
                 <FlatList
                   data={upNextTracks}
-                  keyExtractor={(item, i) => `${item.videoId}_${i}`}
+                  keyExtractor={(_, i) => upNextKeys[i] || String(i)}
+                  scrollEnabled={draggingQueueIdx === -1}
+                  removeClippedSubviews={false}
                   showsVerticalScrollIndicator={false}
+                  CellRendererComponent={({ index: cellIdx, style, children, ...props }) => (
+                    <View
+                      {...props}
+                      style={[
+                        style,
+                        cellIdx === draggingQueueIdx ? { zIndex: 100, elevation: 8 } : { zIndex: 1 },
+                      ]}
+                    >
+                      {children}
+                    </View>
+                  )}
                   renderItem={({ item, index }) => {
                     const actualIdx = safeQueueIndex + 1 + index;
                     return (
                       <SwipeableSheetQueueRow
                         item={item}
+                        index={index}
+                        totalCount={upNextTracks.length}
+                        rowHeight={queueRowHeight}
                         panelWidth={artworkSize}
-                        artSize={s(42)}
+                        artSize={queueArtSize}
+                        activeDragIdx={activeQueueDragIdx}
+                        dragTargetIdx={targetQueueDragIdx}
+                        dragTranslationY={queueDragTranslationY}
+                        onDragStateChange={setDraggingQueueIdx}
+                        onReorder={handleReorderUpNext}
                         onPress={() => playTrack(item, queue, actualIdx)}
                         onRemove={() => removeFromQueue(actualIdx)}
                       />
@@ -1361,10 +1507,22 @@ const styles = StyleSheet.create({
   queueRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 7,
-    gap: 10,
+    gap: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: Colors.borderSubtle,
+  },
+  queueRowTap: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingVertical: 7,
+    gap: 10,
+  },
+  queueDragHandle: {
+    paddingHorizontal: 6,
+    paddingVertical: 10,
+    justifyContent: 'center',
+    alignItems: 'center',
   },
   queueMeta: {
     flex: 1,

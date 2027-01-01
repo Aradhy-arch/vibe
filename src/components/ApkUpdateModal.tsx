@@ -1,6 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Linking,
   Modal,
   Pressable,
   StyleSheet,
@@ -8,7 +7,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { CheckCircle2, Download, ExternalLink, PackageCheck, ShieldAlert, X } from 'lucide-react-native';
+import { CheckCircle2, Download, PackageCheck, ShieldAlert, X } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
 import * as VibeAudio from '../../modules/vibe-audio';
 import { useAppTheme } from '../hooks/useAppTheme';
@@ -25,7 +24,8 @@ interface ApkUpdateModalProps {
   visible: boolean;
   updateInfo: ApkUpdateInfo | null;
   onDismiss: () => void;
-  onCopyLink?: (url: string) => void;
+  onBackground?: () => void;
+  onBackgroundComplete?: (needsUi: boolean) => void;
 }
 
 type InstallStage = 'idle' | 'downloading' | 'ready' | 'permission_needed' | 'error';
@@ -38,7 +38,8 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   visible,
   updateInfo,
   onDismiss,
-  onCopyLink,
+  onBackground,
+  onBackgroundComplete,
 }) => {
   const { colors } = useAppTheme();
   const { s, fs } = useResponsive();
@@ -52,22 +53,24 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const downloadTaskRef = useRef<ReturnType<typeof createApkDownloadTask> | null>(null);
   const cancelledRef = useRef(false);
+  const isBackgroundedRef = useRef(false);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
 
   useEffect(() => {
-    if (!visible) {
-      cancelledRef.current = true;
-      const activeTask = downloadTaskRef.current;
-      downloadTaskRef.current = null;
-      if (activeTask) {
-        activeTask.cancel().catch(() => {});
-      } else {
-        cleanupCachedApks().catch(() => {});
-      }
-      setStage('idle');
-      setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
-      setDownloadedUri(null);
-      setErrorMsg(null);
+    if (visible) {
+      isBackgroundedRef.current = false;
+      return;
     }
+    if (isBackgroundedRef.current || downloadTaskRef.current) {
+      return;
+    }
+    cancelledRef.current = true;
+    cleanupCachedApks().catch(() => {});
+    setStage('idle');
+    setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
+    setDownloadedUri(null);
+    setErrorMsg(null);
   }, [visible]);
 
   if (!visible || !updateInfo) return null;
@@ -81,17 +84,24 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
 
   const canInstallInApp = updateInfo.hasDirectApk && VibeAudio.hasNativeApkInstaller();
 
-  const triggerNativeInstall = async (localUri: string) => {
+  const triggerNativeInstall = async (
+    localUri: string
+  ): Promise<'launched' | 'permission_required' | 'error'> => {
     const res = await VibeAudio.installApk(localUri);
     if (res === 'launched') {
       setStage('ready');
+      return 'launched';
     } else if (res === 'permission_required') {
       setStage('permission_needed');
+      return 'permission_required';
     } else if (res === 'unsupported') {
-      Linking.openURL(updateInfo.apkUrl).catch(() => {});
-    } else {
-      setErrorMsg('Could not open Android package installer. Use the browser link below.');
+      setErrorMsg('In-app APK installer is not supported on this device.');
       setStage('error');
+      return 'error';
+    } else {
+      setErrorMsg('Could not open Android package installer. Please try again.');
+      setStage('error');
+      return 'error';
     }
   };
 
@@ -106,13 +116,13 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
     }
 
     if (!canInstallInApp) {
-      Linking.openURL(updateInfo.apkUrl).catch(() => {
-        onCopyLink?.(updateInfo.apkUrl);
-      });
+      setErrorMsg('In-app APK installer is not supported on this device.');
+      setStage('error');
       return;
     }
 
     cancelledRef.current = false;
+    isBackgroundedRef.current = false;
     setErrorMsg(null);
     setProgressState({
       writtenBytes: 0,
@@ -135,30 +145,39 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
       if (cancelledRef.current) return;
       setDownloadedUri(localUri);
       setStage('ready');
-      await triggerNativeInstall(localUri);
+      const installOutcome = await triggerNativeInstall(localUri);
+      if (!visibleRef.current) {
+        const needsUi = installOutcome === 'permission_required' || installOutcome === 'error';
+        if (!needsUi) {
+          isBackgroundedRef.current = false;
+        }
+        onBackgroundComplete?.(needsUi);
+      }
     } catch (e: any) {
       downloadTaskRef.current = null;
       if (cancelledRef.current) return;
-      setErrorMsg(e?.message || 'Download interrupted. Try opening in browser.');
+      setErrorMsg(e?.message || 'Download interrupted. Please try again.');
       setStage('error');
+      if (!visibleRef.current) {
+        onBackgroundComplete?.(true);
+      }
     }
   };
 
   const handleCancelDownload = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     cancelledRef.current = true;
+    isBackgroundedRef.current = false;
     await downloadTaskRef.current?.cancel().catch(() => {});
     downloadTaskRef.current = null;
     setStage('idle');
     setProgressState({ writtenBytes: 0, totalBytes: 0, progress: 0 });
   };
 
-  const handleOpenWebsite = () => {
+  const handleBackgroundDownload = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const targetUrl = updateInfo.apkUrl || updateInfo.releaseUrl || 'https://try-vibe.pages.dev';
-    Linking.openURL(targetUrl).catch(() => {
-      onCopyLink?.(targetUrl);
-    });
+    isBackgroundedRef.current = true;
+    onBackground?.();
   };
 
   const pct = Math.round(progressState.progress * 100);
@@ -170,7 +189,7 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
       animationType="fade"
       onRequestClose={() => {
         if (stage === 'downloading') {
-          handleCancelDownload();
+          handleBackgroundDownload();
         } else if (!updateInfo.forceUpdate) {
           onDismiss();
         }
@@ -180,7 +199,11 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
         <Pressable
           style={StyleSheet.absoluteFill}
           onPress={() => {
-            if (!updateInfo.forceUpdate && stage !== 'downloading') onDismiss();
+            if (stage === 'downloading') {
+              handleBackgroundDownload();
+            } else if (!updateInfo.forceUpdate) {
+              onDismiss();
+            }
           }}
         />
         <View
@@ -285,6 +308,22 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
                   </Text>
                 </TouchableOpacity>
               </View>
+
+              <TouchableOpacity
+                onPress={handleBackgroundDownload}
+                style={[
+                  styles.backgroundBtn,
+                  {
+                    backgroundColor: colors.mauveGlow,
+                    borderColor: colors.borderAccent,
+                  },
+                ]}
+                activeOpacity={0.8}
+              >
+                <Text style={[styles.backgroundBtnText, { color: pillCol }]}>
+                  Background
+                </Text>
+              </TouchableOpacity>
             </View>
           ) : (
             <>
@@ -362,22 +401,6 @@ export const ApkUpdateModal: React.FC<ApkUpdateModalProps> = ({
               </Text>
             </TouchableOpacity>
           )}
-
-          <TouchableOpacity
-            onPress={handleOpenWebsite}
-            activeOpacity={0.7}
-            style={styles.urlWrap}
-          >
-            <View style={styles.urlRow}>
-              <ExternalLink size={11} color={pillCol} />
-              <Text style={[styles.urlHint, { color: colors.textSecondary }]}>
-                GitHub / browser download:{' '}
-                <Text style={[styles.urlLinkText, { color: pillCol }]}>
-                  {updateInfo.apkUrl}
-                </Text>
-              </Text>
-            </View>
-          </TouchableOpacity>
         </View>
       </View>
     </Modal>
@@ -537,24 +560,15 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  urlWrap: {
+  backgroundBtn: {
     alignItems: 'center',
-    marginTop: 6,
-    paddingVertical: 4,
-  },
-  urlRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 5,
-    flexWrap: 'wrap',
     justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
   },
-  urlHint: {
-    fontSize: 11.5,
-    textAlign: 'center',
-  },
-  urlLinkText: {
+  backgroundBtnText: {
+    fontSize: 13.5,
     fontWeight: '700',
-    textDecorationLine: 'underline',
   },
 });

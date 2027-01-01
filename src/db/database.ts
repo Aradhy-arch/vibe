@@ -4,6 +4,67 @@ import { AppProfile, AppSettings, DismissedTrack, DownloadedTrack, Playlist, Pla
 let dbInstance: SQLite.SQLiteDatabase | null = null;
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
 
+// In-memory local-first caches backed by SQLite
+let playlistsMemoryCache: Playlist[] | null = null;
+const playlistTracksMemoryCache = new Map<string, PlaylistTrack[]>();
+
+export function getCachedPlaylistsSync(): Playlist[] | null {
+  return playlistsMemoryCache;
+}
+
+export function getCachedTracksForPlaylistSync(playlistId: string): PlaylistTrack[] | null {
+  return playlistTracksMemoryCache.get(playlistId) ?? null;
+}
+
+export function invalidatePlaylistCache(playlistId?: string): void {
+  playlistsMemoryCache = null;
+  if (playlistId) {
+    playlistTracksMemoryCache.delete(playlistId);
+  } else {
+    playlistTracksMemoryCache.clear();
+  }
+}
+
+export async function preloadPlaylistTracksCache(): Promise<void> {
+  const db = await getDatabase();
+  const rows = await db.getAllAsync<{
+    id: string;
+    playlist_id: string;
+    video_id: string;
+    title: string;
+    artist: string;
+    artwork_url: string;
+    duration_sec: number;
+    position: number;
+  }>(
+    'SELECT id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position FROM playlist_tracks ORDER BY playlist_id, position ASC'
+  );
+
+  const grouped = new Map<string, PlaylistTrack[]>();
+  for (const r of rows) {
+    let list = grouped.get(r.playlist_id);
+    if (!list) {
+      list = [];
+      grouped.set(r.playlist_id, list);
+    }
+    list.push({
+      id: r.id,
+      playlistId: r.playlist_id,
+      videoId: r.video_id,
+      title: r.title,
+      artist: r.artist,
+      artworkUrl: r.artwork_url,
+      durationSec: r.duration_sec,
+      position: r.position,
+    });
+  }
+
+  playlistTracksMemoryCache.clear();
+  grouped.forEach((tracks, pid) => {
+    playlistTracksMemoryCache.set(pid, tracks);
+  });
+}
+
 export async function getDatabase(): Promise<SQLite.SQLiteDatabase> {
   if (dbInstance) return dbInstance;
   if (!dbPromise) {
@@ -224,7 +285,7 @@ export async function createPlaylist(name: string): Promise<Playlist> {
     createdAt,
   ]);
 
-  return {
+  const created: Playlist = {
     id,
     name: name.trim(),
     createdAt,
@@ -232,54 +293,79 @@ export async function createPlaylist(name: string): Promise<Playlist> {
     totalDurationSec: 0,
     artworkPreviews: [],
   };
+  playlistTracksMemoryCache.set(id, []);
+  playlistsMemoryCache = playlistsMemoryCache ? [created, ...playlistsMemoryCache] : null;
+  return created;
 }
 
 export async function getPlaylists(): Promise<Playlist[]> {
   const db = await getDatabase();
-  const playlists = await db.getAllAsync<{ id: string; name: string; created_at: number }>(
-    'SELECT id, name, created_at FROM playlists ORDER BY created_at DESC'
-  );
+  const [playlists, allTracks] = await Promise.all([
+    db.getAllAsync<{ id: string; name: string; created_at: number }>(
+      'SELECT id, name, created_at FROM playlists ORDER BY created_at DESC'
+    ),
+    db.getAllAsync<{ playlist_id: string; artwork_url: string; duration_sec: number }>(
+      'SELECT playlist_id, artwork_url, duration_sec FROM playlist_tracks ORDER BY position ASC'
+    ),
+  ]);
 
-  const results: Playlist[] = [];
+  const statsByPlaylist = new Map<
+    string,
+    { trackCount: number; totalDurationSec: number; previews: string[]; previewSet: Set<string> }
+  >();
 
-  for (const pl of playlists) {
-    const tracks = await db.getAllAsync<{ artwork_url: string; duration_sec: number }>(
-      'SELECT artwork_url, duration_sec FROM playlist_tracks WHERE playlist_id = ? ORDER BY position ASC',
-      [pl.id]
-    );
+  for (const t of allTracks) {
+    let entry = statsByPlaylist.get(t.playlist_id);
+    if (!entry) {
+      entry = { trackCount: 0, totalDurationSec: 0, previews: [], previewSet: new Set() };
+      statsByPlaylist.set(t.playlist_id, entry);
+    }
+    entry.trackCount += 1;
+    entry.totalDurationSec += t.duration_sec || 0;
+    if (entry.previews.length < 4 && typeof t.artwork_url === 'string') {
+      const url = t.artwork_url.trim();
+      if (url.length > 0 && !url.toLowerCase().includes('mosaic.scdn.co') && !entry.previewSet.has(url)) {
+        entry.previewSet.add(url);
+        entry.previews.push(url);
+      }
+    }
+  }
 
-    const trackCount = tracks.length;
-    const totalDurationSec = tracks.reduce((sum, t) => sum + (t.duration_sec || 0), 0);
-    const artworkPreviews = Array.from(
-      new Set(
-        tracks
-          .map((t) => (typeof t.artwork_url === 'string' ? t.artwork_url.trim() : ''))
-          .filter((url) => url.length > 0 && !url.toLowerCase().includes('mosaic.scdn.co'))
-      )
-    ).slice(0, 4);
-
-    results.push({
+  const results: Playlist[] = playlists.map((pl) => {
+    const stats = statsByPlaylist.get(pl.id);
+    return {
       id: pl.id,
       name: pl.name,
       createdAt: pl.created_at,
-      trackCount,
-      totalDurationSec,
-      artworkPreviews,
-    });
-  }
+      trackCount: stats?.trackCount || 0,
+      totalDurationSec: stats?.totalDurationSec || 0,
+      artworkPreviews: stats?.previews || [],
+    };
+  });
 
+  playlistsMemoryCache = results;
   return results;
 }
 
 export async function renamePlaylist(id: string, newName: string): Promise<void> {
   const db = await getDatabase();
-  await db.runAsync('UPDATE playlists SET name = ? WHERE id = ?', [newName.trim(), id]);
+  const trimmed = newName.trim();
+  await db.runAsync('UPDATE playlists SET name = ? WHERE id = ?', [trimmed, id]);
+  if (playlistsMemoryCache) {
+    playlistsMemoryCache = playlistsMemoryCache.map((pl) =>
+      pl.id === id ? { ...pl, name: trimmed } : pl
+    );
+  }
 }
 
 export async function deletePlaylist(id: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM playlist_tracks WHERE playlist_id = ?', [id]);
   await db.runAsync('DELETE FROM playlists WHERE id = ?', [id]);
+  playlistTracksMemoryCache.delete(id);
+  if (playlistsMemoryCache) {
+    playlistsMemoryCache = playlistsMemoryCache.filter((pl) => pl.id !== id);
+  }
 }
 
 // ==========================================
@@ -321,7 +407,27 @@ export async function addTrackToPlaylist(playlistId: string, track: Track): Prom
       position,
     ]
   );
-  return (result.changes ?? 0) > 0;
+  const inserted = (result.changes ?? 0) > 0;
+  if (inserted) {
+    const cached = playlistTracksMemoryCache.get(playlistId);
+    if (cached) {
+      playlistTracksMemoryCache.set(playlistId, [
+        ...cached,
+        {
+          id,
+          playlistId,
+          videoId: String(track.videoId),
+          title: String(track.title || 'Unknown Track'),
+          artist: String(track.artist || 'Unknown Artist'),
+          artworkUrl: String(track.artworkUrl || ''),
+          durationSec: safeDuration,
+          position,
+        },
+      ]);
+    }
+    playlistsMemoryCache = null;
+  }
+  return inserted;
 }
 
 export async function getPlaylistsContainingTrack(videoId: string): Promise<string[]> {
@@ -337,6 +443,13 @@ export async function getPlaylistsContainingTrack(videoId: string): Promise<stri
 export async function removeTrackFromPlaylist(playlistTrackId: string): Promise<void> {
   const db = await getDatabase();
   await db.runAsync('DELETE FROM playlist_tracks WHERE id = ?', [playlistTrackId]);
+  playlistTracksMemoryCache.forEach((list, pid) => {
+    const filtered = list.filter((t) => t.id !== playlistTrackId);
+    if (filtered.length !== list.length) {
+      playlistTracksMemoryCache.set(pid, filtered);
+    }
+  });
+  playlistsMemoryCache = null;
 }
 
 export async function getTracksForPlaylist(playlistId: string): Promise<PlaylistTrack[]> {
@@ -355,7 +468,7 @@ export async function getTracksForPlaylist(playlistId: string): Promise<Playlist
     [playlistId]
   );
 
-  return rows.map((r) => ({
+  const mapped = rows.map((r) => ({
     id: r.id,
     playlistId: r.playlist_id,
     videoId: r.video_id,
@@ -365,15 +478,34 @@ export async function getTracksForPlaylist(playlistId: string): Promise<Playlist
     durationSec: r.duration_sec,
     position: r.position,
   }));
+  playlistTracksMemoryCache.set(playlistId, mapped);
+  return mapped;
 }
 
 export async function reorderPlaylistTracks(playlistId: string, trackIdsInOrder: string[]): Promise<void> {
   const db = await getDatabase();
-  for (let i = 0; i < trackIdsInOrder.length; i++) {
-    await db.runAsync(
-      'UPDATE playlist_tracks SET position = ? WHERE id = ? AND playlist_id = ?',
-      [i, trackIdsInOrder[i], playlistId]
-    );
+  await db.withTransactionAsync(async () => {
+    for (let i = 0; i < trackIdsInOrder.length; i++) {
+      await db.runAsync(
+        'UPDATE playlist_tracks SET position = ? WHERE id = ? AND playlist_id = ?',
+        [i, trackIdsInOrder[i], playlistId]
+      );
+    }
+  });
+
+  const cached = playlistTracksMemoryCache.get(playlistId);
+  if (cached) {
+    const byId = new Map(cached.map((t) => [t.id, t]));
+    const reordered: PlaylistTrack[] = [];
+    trackIdsInOrder.forEach((id, i) => {
+      const item = byId.get(id);
+      if (item) reordered.push({ ...item, position: i });
+    });
+    if (reordered.length === cached.length) {
+      playlistTracksMemoryCache.set(playlistId, reordered);
+    } else {
+      playlistTracksMemoryCache.delete(playlistId);
+    }
   }
 }
 
@@ -871,6 +1003,24 @@ export async function updateAppProfile(partial: Partial<AppProfile>): Promise<Ap
   );
 
   return next;
+}
+
+export async function getCachedHomeRecommendations(): Promise<Track[]> {
+  try {
+    const raw = await getSettingValue('cached_home_recommendations');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((t) => Boolean(t && t.videoId)) : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function setCachedHomeRecommendations(tracks: Track[]): Promise<void> {
+  try {
+    const trimmed = (tracks || []).slice(0, 20);
+    await setSettingValue('cached_home_recommendations', JSON.stringify(trimmed));
+  } catch {}
 }
 
 export async function seedPreferenceWeights(artists: string[], genres: string[]): Promise<void> {

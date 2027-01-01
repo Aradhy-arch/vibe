@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -39,8 +39,8 @@ import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { usePlayer } from '../context/PlayerContext';
 import {
+  getCachedTracksForPlaylistSync,
   getTracksForPlaylist,
-  reorderPlaylistTracks,
 } from '../db/database';
 import { useResponsive } from '../hooks/useResponsive';
 import { Colors, Typography } from '../theme/catppuccin';
@@ -74,6 +74,7 @@ interface PlaylistTrackRowProps {
   isLiked: boolean;
   durationLabel: string;
   artSize: number;
+  rowHeight: number;
   rowPaddingH: number;
   titleFontSize: number;
   artistFontSize: number;
@@ -90,61 +91,78 @@ const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
     isLiked,
     durationLabel,
     artSize,
+    rowHeight,
     rowPaddingH,
     titleFontSize,
     artistFontSize,
     onPlay,
     onToggleLike,
     onMore,
-  }) => (
-    <View style={[styles.trackRow, { paddingHorizontal: rowPaddingH }, isCurrent && styles.trackRowActive]}>
-      <TouchableOpacity
-        onPress={() => onPlay(index)}
-        style={styles.trackMain}
-        activeOpacity={0.75}
-      >
-        <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
-        <View style={styles.meta}>
-          <Text
-            style={[styles.trackTitle, { fontSize: titleFontSize }, isCurrent && { color: Colors.mauve }]}
-            numberOfLines={1}
-          >
-            {item.title}
-          </Text>
-          <Text style={[styles.trackArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
-            {item.artist} • {durationLabel}
-          </Text>
-        </View>
-      </TouchableOpacity>
+  }) => {
+    const handlePlay = useCallback(() => {
+      onPlay(index);
+    }, [index, onPlay]);
 
-      <TouchableOpacity
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-          onToggleLike(item);
-        }}
-        style={styles.trackMoreBtn}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-        accessibilityLabel={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
-      >
-        <Heart
-          size={17}
-          color={isLiked ? Colors.mauve : Colors.textSecondary}
-          fill={isLiked ? Colors.mauve : 'none'}
-        />
-      </TouchableOpacity>
+    const handleLike = useCallback(() => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      onToggleLike(item);
+    }, [item, onToggleLike]);
 
-      <TouchableOpacity
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-          onMore(item, index);
-        }}
-        style={styles.trackMoreBtn}
-        hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+    const handleMore = useCallback(() => {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+      onMore(item, index);
+    }, [index, item, onMore]);
+
+    return (
+      <View
+        style={[
+          styles.trackRow,
+          { height: rowHeight, paddingHorizontal: rowPaddingH, paddingVertical: 0 },
+          isCurrent && styles.trackRowActive,
+        ]}
       >
-        <MoreVertical size={18} color={Colors.textSecondary} />
-      </TouchableOpacity>
-    </View>
-  )
+        <TouchableOpacity
+          onPress={handlePlay}
+          style={styles.trackMain}
+          activeOpacity={0.75}
+        >
+          <SongArtwork uri={item.artworkUrl} size={artSize} borderRadius={8} />
+          <View style={styles.meta}>
+            <Text
+              style={[styles.trackTitle, { fontSize: titleFontSize }, isCurrent && { color: Colors.mauve }]}
+              numberOfLines={1}
+            >
+              {item.title}
+            </Text>
+            <Text style={[styles.trackArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
+              {item.artist} • {durationLabel}
+            </Text>
+          </View>
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={handleLike}
+          style={styles.trackMoreBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityLabel={isLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'}
+        >
+          <Heart
+            size={17}
+            color={isLiked ? Colors.mauve : Colors.textSecondary}
+            fill={isLiked ? Colors.mauve : 'none'}
+          />
+        </TouchableOpacity>
+
+        <TouchableOpacity
+          onPress={handleMore}
+          style={styles.trackMoreBtn}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+        >
+          <MoreVertical size={18} color={Colors.textSecondary} />
+        </TouchableOpacity>
+      </View>
+    );
+  }
 );
 
 export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
@@ -169,6 +187,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     removeTrackFromPlaylist,
     deletePlaylist,
     renamePlaylist,
+    reorderPlaylistTracks,
     settings,
     updateSettings,
     showToast,
@@ -176,6 +195,7 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const isLikedSongs = playlist.id === LIKED_SONGS_PLAYLIST_ID;
   const isDownloads = playlist.id === DOWNLOADS_PLAYLIST_ID;
   const isSpecialCollection = isLikedSongs || isDownloads;
+  const currentVideoId = playbackState.currentTrack?.videoId ?? null;
   const pinnedIds = settings.pinnedPlaylistIds || [];
   const isPinnedToHome = isLikedSongs
     ? settings.pinLikedToHome
@@ -192,8 +212,39 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
   const batchCancelRef = useRef(false);
   const batchPauseRef = useRef(false);
 
-  const [tracks, setTracks] = useState<PlaylistTrack[]>([]);
-  const [isLoadingTracks, setIsLoadingTracks] = useState<boolean>(!isSpecialCollection);
+  const [tracks, setTracks] = useState<PlaylistTrack[]>(() => {
+    if (isLikedSongs) {
+      return likedTracks.map((t, idx) => ({
+        id: `liked_${t.videoId}`,
+        playlistId: LIKED_SONGS_PLAYLIST_ID,
+        videoId: t.videoId,
+        title: t.title,
+        artist: t.artist,
+        artworkUrl: t.artworkUrl,
+        durationSec: t.durationSec,
+        position: idx,
+      }));
+    }
+    if (isDownloads) {
+      return downloadedTracks.map((d, idx) => ({
+        id: `dl_${d.videoId}`,
+        playlistId: DOWNLOADS_PLAYLIST_ID,
+        videoId: d.videoId,
+        title: d.title,
+        artist: d.artist,
+        artworkUrl: d.localArtworkUri || d.artworkUrl || '',
+        durationSec: d.durationSec,
+        position: idx,
+      }));
+    }
+    return getCachedTracksForPlaylistSync(playlist.id) || [];
+  });
+  const [isLoadingTracks, setIsLoadingTracks] = useState<boolean>(
+    () => !isSpecialCollection && !getCachedTracksForPlaylistSync(playlist.id)
+  );
+  const tracksRef = useRef<PlaylistTrack[]>(tracks);
+  tracksRef.current = tracks;
+  const [headerHeight, setHeaderHeight] = useState<number>(0);
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [editedTitle, setEditedTitle] = useState(playlist.name);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -206,9 +257,15 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     index: number;
   } | null>(null);
 
+  useEffect(() => {
+    setEditedTitle(playlist.name);
+  }, [playlist.id, playlist.name]);
+
   const loadTracks = useCallback(async () => {
     if (isLikedSongs || isDownloads) return;
-    setIsLoadingTracks(true);
+    if (tracksRef.current.length === 0) {
+      setIsLoadingTracks(true);
+    }
     try {
       const items = await getTracksForPlaylist(playlist.id);
       setTracks(items);
@@ -219,45 +276,25 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     }
   }, [isDownloads, isLikedSongs, playlist.id]);
 
+  // Load regular playlist tracks locally first, then verify from SQLite without resetting on unrelated state changes
   useEffect(() => {
-    if (isLikedSongs) {
-      setTracks(
-        likedTracks.map((t, idx) => ({
-          id: `liked_${t.videoId}`,
-          playlistId: LIKED_SONGS_PLAYLIST_ID,
-          videoId: t.videoId,
-          title: t.title,
-          artist: t.artist,
-          artworkUrl: t.artworkUrl,
-          durationSec: t.durationSec,
-          position: idx,
-        }))
-      );
+    if (isSpecialCollection) return;
+
+    const cached = getCachedTracksForPlaylistSync(playlist.id);
+    if (cached) {
+      setTracks(cached);
       setIsLoadingTracks(false);
-      return;
-    }
-    if (isDownloads) {
-      setTracks(
-        downloadedTracks.map((d, idx) => ({
-          id: `dl_${d.videoId}`,
-          playlistId: DOWNLOADS_PLAYLIST_ID,
-          videoId: d.videoId,
-          title: d.title,
-          artist: d.artist,
-          artworkUrl: d.localArtworkUri || d.artworkUrl || '',
-          durationSec: d.durationSec,
-          position: idx,
-        }))
-      );
-      setIsLoadingTracks(false);
-      return;
+    } else {
+      setTracks([]);
+      setIsLoadingTracks(true);
     }
 
     let cancelled = false;
-    setIsLoadingTracks(true);
     getTracksForPlaylist(playlist.id)
       .then((items) => {
-        if (!cancelled) setTracks(items);
+        if (!cancelled) {
+          setTracks(items);
+        }
       })
       .catch((e) => {
         console.warn('Error loading playlist tracks', e);
@@ -269,9 +306,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [downloadedTracks, isDownloads, isLikedSongs, playlist.id]);
+  }, [isSpecialCollection, playlist.id]);
 
-  // Keep Liked Songs view live when liking/unliking inside it without affecting normal playlists
+  // Keep Liked Songs view live
   useEffect(() => {
     if (!isLikedSongs) return;
     setTracks(
@@ -286,30 +323,63 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
         position: idx,
       }))
     );
+    setIsLoadingTracks(false);
   }, [isLikedSongs, likedTracks]);
 
-  const formatDuration = (sec: number) => {
+  // Keep Downloads view live
+  useEffect(() => {
+    if (!isDownloads) return;
+    setTracks(
+      downloadedTracks.map((d, idx) => ({
+        id: `dl_${d.videoId}`,
+        playlistId: DOWNLOADS_PLAYLIST_ID,
+        videoId: d.videoId,
+        title: d.title,
+        artist: d.artist,
+        artworkUrl: d.localArtworkUri || d.artworkUrl || '',
+        durationSec: d.durationSec,
+        position: idx,
+      }))
+    );
+    setIsLoadingTracks(false);
+  }, [isDownloads, downloadedTracks]);
+
+  const formatDuration = useCallback((sec: number) => {
     const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
     const m = Math.floor(safeSec / 60);
     const s = Math.floor(safeSec % 60);
     return `${m}:${s < 10 ? '0' : ''}${s}`;
-  };
+  }, []);
 
-  const mapToTrackList = (playlistTracks: PlaylistTrack[]): Track[] =>
+  const mapToTrackList = useCallback((playlistTracks: PlaylistTrack[]): Track[] =>
     playlistTracks.map((pt) => ({
       videoId: pt.videoId,
       title: pt.title,
       artist: pt.artist,
       artworkUrl: pt.artworkUrl,
       durationSec: pt.durationSec,
-    }));
+    })), []);
 
-  const handlePlayFromTrack = (index: number) => {
+  const handlePlayFromTrack = useCallback((index: number) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    const mapped = mapToTrackList(tracks);
+    const mapped = mapToTrackList(tracksRef.current);
     if (!mapped[index]) return;
     playTrack(mapped[index], mapped, index);
-  };
+  }, [mapToTrackList, playTrack]);
+
+  const handleToggleTrackLike = useCallback((track: PlaylistTrack) => {
+    void toggleLike({
+      videoId: track.videoId,
+      title: track.title,
+      artist: track.artist,
+      artworkUrl: track.artworkUrl,
+      durationSec: track.durationSec,
+    });
+  }, [toggleLike]);
+
+  const handleOpenTrackMore = useCallback((track: PlaylistTrack, index: number) => {
+    setTrackMenuTarget({ track, index });
+  }, []);
 
   const handlePlayAll = () => {
     if (tracks.length === 0) return;
@@ -581,27 +651,86 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
     }
   };
 
+  const artSize = s(46);
+  const rowHeight = artSize + 16;
+  const rowPaddingH = s(18);
+  const titleFontSize = fs(14.5);
+  const artistFontSize = fs(12);
+
+  const keyExtractor = useCallback((item: PlaylistTrack) => item.id, []);
+
+  const getItemLayout = useCallback(
+    (_data: ArrayLike<PlaylistTrack> | null | undefined, index: number) => ({
+      length: rowHeight,
+      offset: headerHeight + rowHeight * index,
+      index,
+    }),
+    [headerHeight, rowHeight]
+  );
+
+  const renderTrackItem = useCallback(
+    ({ item, index }: { item: PlaylistTrack; index: number }) => (
+      <PlaylistTrackRow
+        item={item}
+        index={index}
+        isCurrent={currentVideoId === item.videoId}
+        isLiked={isLiked(item.videoId)}
+        durationLabel={formatDuration(item.durationSec)}
+        artSize={artSize}
+        rowHeight={rowHeight}
+        rowPaddingH={rowPaddingH}
+        titleFontSize={titleFontSize}
+        artistFontSize={artistFontSize}
+        onPlay={handlePlayFromTrack}
+        onToggleLike={handleToggleTrackLike}
+        onMore={handleOpenTrackMore}
+      />
+    ),
+    [
+      artSize,
+      artistFontSize,
+      currentVideoId,
+      formatDuration,
+      handleOpenTrackMore,
+      handlePlayFromTrack,
+      handleToggleTrackLike,
+      isLiked,
+      rowHeight,
+      rowPaddingH,
+      titleFontSize,
+    ]
+  );
+
   const heroArtSize = s(166);
-  const heroArtworks = Array.from(
-    new Set(
-      tracks
-        .map((t) => (typeof t.artworkUrl === 'string' ? t.artworkUrl.trim() : ''))
-        .filter((u) => u.length > 0 && !u.toLowerCase().includes('mosaic.scdn.co'))
-    )
-  ).slice(0, 4);
+  const heroArtworks = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const t of tracks) {
+      const u = typeof t.artworkUrl === 'string' ? t.artworkUrl.trim() : '';
+      if (u.length > 0 && !u.toLowerCase().includes('mosaic.scdn.co') && !seen.has(u)) {
+        seen.add(u);
+        out.push(u);
+        if (out.length === 4) break;
+      }
+    }
+    return out;
+  }, [tracks]);
 
   return (
     <View style={styles.container}>
       <FlatList
         data={tracks}
-        keyExtractor={(item) => item.id}
-        initialNumToRender={12}
-        maxToRenderPerBatch={12}
-        windowSize={7}
+        keyExtractor={keyExtractor}
+        initialNumToRender={14}
+        maxToRenderPerBatch={10}
+        windowSize={5}
+        removeClippedSubviews={true}
+        getItemLayout={headerHeight > 0 ? getItemLayout : undefined}
         contentContainerStyle={{
           paddingBottom: (insets.bottom > 0 ? insets.bottom : 8) + vs(150),
         }}
         ListHeaderComponent={
+          <View onLayout={(e) => setHeaderHeight(e.nativeEvent.layout.height)}>
           <LinearGradient
             colors={[
               isDownloads ? 'rgba(116, 199, 236, 0.22)' : 'rgba(203, 166, 247, 0.25)',
@@ -883,31 +1012,9 @@ export const PlaylistDetailScreen: React.FC<PlaylistDetailScreenProps> = ({
               </View>
             )}
           </LinearGradient>
+          </View>
         }
-        renderItem={({ item, index }) => (
-          <PlaylistTrackRow
-            item={item}
-            index={index}
-            isCurrent={playbackState.currentTrack?.videoId === item.videoId}
-            isLiked={isLiked(item.videoId)}
-            durationLabel={formatDuration(item.durationSec)}
-            artSize={s(46)}
-            rowPaddingH={s(18)}
-            titleFontSize={fs(14.5)}
-            artistFontSize={fs(12)}
-            onPlay={handlePlayFromTrack}
-            onToggleLike={(t) =>
-              void toggleLike({
-                videoId: t.videoId,
-                title: t.title,
-                artist: t.artist,
-                artworkUrl: t.artworkUrl,
-                durationSec: t.durationSec,
-              })
-            }
-            onMore={(t, idx) => setTrackMenuTarget({ track: t, index: idx })}
-          />
-        )}
+        renderItem={renderTrackItem}
         ListEmptyComponent={
           isLoadingTracks ? (
             <View style={styles.emptyContainer}>

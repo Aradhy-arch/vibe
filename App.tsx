@@ -143,6 +143,7 @@ const AppToast: React.FC = () => {
 
 const MainNavigator: React.FC = () => {
   const {
+    playlists,
     isNowPlayingExpanded,
     setIsNowPlayingExpanded,
     showToast,
@@ -152,6 +153,7 @@ const MainNavigator: React.FC = () => {
   const [activeTab, setActiveTab] = useState<PrimaryTab>('home');
   const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [apkUpdateInfo, setApkUpdateInfo] = useState<ApkUpdateInfo | null>(null);
+  const [isApkModalVisible, setIsApkModalVisible] = useState<boolean>(false);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
   const [isCheckingOnboarding, setIsCheckingOnboarding] = useState<boolean>(true);
   const [hasCompletedOnboarding, setHasCompletedOnboarding] = useState<boolean>(true);
@@ -161,6 +163,7 @@ const MainNavigator: React.FC = () => {
     cloud: CloudBackupSnapshot;
   } | null>(null);
   const lastBackPressRef = useRef<number>(0);
+  const isApkDownloadingBgRef = useRef<boolean>(false);
 
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
@@ -214,7 +217,10 @@ const MainNavigator: React.FC = () => {
         triggerSilentOtaCheck();
         checkForApkUpdate()
           .then((info) => {
-            if (info) setApkUpdateInfo(info);
+            if (info && !isApkDownloadingBgRef.current) {
+              setApkUpdateInfo(info);
+              setIsApkModalVisible(true);
+            }
           })
           .catch(() => {});
       } else {
@@ -225,7 +231,10 @@ const MainNavigator: React.FC = () => {
     const apkTimer = setTimeout(() => {
       checkForApkUpdate()
         .then((info) => {
-          if (info) setApkUpdateInfo(info);
+          if (info && !isApkDownloadingBgRef.current) {
+            setApkUpdateInfo(info);
+            setIsApkModalVisible(true);
+          }
         })
         .catch(() => {});
     }, 2500);
@@ -453,7 +462,7 @@ const MainNavigator: React.FC = () => {
           {selectedPlaylist ? (
             <PlaylistDetailScreen
               key={selectedPlaylist.id}
-              playlist={selectedPlaylist}
+              playlist={playlists.find((p) => p.id === selectedPlaylist.id) || selectedPlaylist}
               onBack={() => setSelectedPlaylist(null)}
             />
           ) : activeTab === 'home' ? (
@@ -633,18 +642,28 @@ const MainNavigator: React.FC = () => {
 
       {/* OTA-Safe New APK Available Modal */}
       <ApkUpdateModal
-        visible={!!apkUpdateInfo}
+        visible={isApkModalVisible && !!apkUpdateInfo}
         updateInfo={apkUpdateInfo}
         onDismiss={() => {
+          isApkDownloadingBgRef.current = false;
+          setIsApkModalVisible(false);
           if (apkUpdateInfo?.latestVersion) {
             dismissApkVersion(apkUpdateInfo.latestVersion).catch(() => {});
           }
           setApkUpdateInfo(null);
         }}
-        onCopyLink={(url) => {
-          Linking.openURL(url).catch(() => {
-            showToast(`Update link: ${url}`);
-          });
+        onBackground={() => {
+          isApkDownloadingBgRef.current = true;
+          setIsApkModalVisible(false);
+          showToast('Downloading update in background...');
+        }}
+        onBackgroundComplete={(needsUi) => {
+          isApkDownloadingBgRef.current = false;
+          if (needsUi) {
+            setIsApkModalVisible(true);
+          } else {
+            setApkUpdateInfo(null);
+          }
         }}
       />
     </View>

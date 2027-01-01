@@ -6,6 +6,8 @@ import {
   getPlaylists,
   getRecentTracks,
   getTracksForPlaylist,
+  invalidatePlaylistCache,
+  preloadPlaylistTracksCache,
   updateAppProfile,
 } from '../db/database';
 import { RecentTrack, Track } from '../types';
@@ -64,6 +66,22 @@ export type SignInResolution =
 
 let syncDebounceTimer: ReturnType<typeof setTimeout> | null = null;
 let isSyncInFlight = false;
+const cloudSyncAppliedListeners = new Set<() => void>();
+
+export function addCloudSyncAppliedListener(listener: () => void): () => void {
+  cloudSyncAppliedListeners.add(listener);
+  return () => {
+    cloudSyncAppliedListeners.delete(listener);
+  };
+}
+
+function notifyCloudSyncApplied(): void {
+  cloudSyncAppliedListeners.forEach((cb) => {
+    try {
+      cb();
+    } catch {}
+  });
+}
 
 function formatSupabaseError(err: unknown, context: string): Error {
   if (err instanceof Error && err.message) {
@@ -430,74 +448,114 @@ export async function inspectCloudSignInConflict(userId: string): Promise<SignIn
 async function applySnapshotToLocalSqlite(
   userId: string,
   snap: CloudBackupSnapshot,
-  syncedAtIso: string
+  syncedAtIso: string,
+  options?: { allowEmptyOverwrite?: boolean }
 ): Promise<void> {
   const db = await getDatabase();
+  const allowEmptyOverwrite = Boolean(options?.allowEmptyOverwrite);
+
+  // Preserve existing local playlist IDs so open views, caches, and pins never break
+  const existingPlaylists = await db.getAllAsync<{ id: string; name: string }>(
+    'SELECT id, name FROM playlists'
+  );
+  const existingIdsByName = new Map<string, string[]>();
+  for (const row of existingPlaylists) {
+    const key = (row.name || '').trim().toLowerCase();
+    const list = existingIdsByName.get(key) || [];
+    list.push(row.id);
+    existingIdsByName.set(key, list);
+  }
+  const usedIds = new Set<string>();
+
+  const existingLikedCountRow = await db.getFirstAsync<{ count: number }>(
+    'SELECT COUNT(*) as count FROM liked_tracks'
+  );
+  const existingLikedCount = existingLikedCountRow?.count || 0;
+
+  const incomingPlaylists = Array.isArray(snap.playlists) ? snap.playlists : [];
+  const incomingLiked = Array.isArray(snap.liked_tracks) ? snap.liked_tracks : [];
+  const shouldUpdatePlaylists =
+    allowEmptyOverwrite || incomingPlaylists.length > 0 || existingPlaylists.length === 0;
+  const shouldUpdateLiked =
+    allowEmptyOverwrite || incomingLiked.length > 0 || existingLikedCount === 0;
+
   await db.withTransactionAsync(async () => {
-    await db.execAsync(`
-      DELETE FROM playlist_tracks;
-      DELETE FROM playlists;
-      DELETE FROM liked_tracks;
-      DELETE FROM dismissed_tracks;
-      DELETE FROM preference_weights;
-    `);
+    if (shouldUpdatePlaylists) {
+      await db.execAsync(`
+        DELETE FROM playlist_tracks;
+        DELETE FROM playlists;
+      `);
 
-    for (const pl of snap.playlists || []) {
-      const playlistId =
-        'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
-      const playlistName = (pl.name || 'Playlist').trim() || 'Playlist';
-      const createdAt = Number.isFinite(Number(pl.created_at)) ? Number(pl.created_at) : Date.now();
+      for (const pl of incomingPlaylists) {
+        const playlistName = (pl.name || 'Playlist').trim() || 'Playlist';
+        const candidates = existingIdsByName.get(playlistName.toLowerCase()) || [];
+        const matchedId = candidates.find((cid) => !usedIds.has(cid));
+        const playlistId =
+          matchedId ||
+          'pl_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+        usedIds.add(playlistId);
 
-      await db.runAsync('INSERT INTO playlists (id, name, created_at) VALUES (?, ?, ?)', [
-        playlistId,
-        playlistName,
-        createdAt,
-      ]);
+        const createdAt = Number.isFinite(Number(pl.created_at)) ? Number(pl.created_at) : Date.now();
 
-      let position = 0;
-      for (const track of pl.tracks || []) {
-        if (!track?.videoId) continue;
-        const ptId =
-          'pt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
-        const safeDuration = Number.isFinite(Number(track.durationSec))
-          ? Math.max(0, Math.round(Number(track.durationSec)))
-          : 0;
-        const res = await db.runAsync(
-          `INSERT OR IGNORE INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-          [
-            ptId,
-            playlistId,
-            String(track.videoId),
-            String(track.title || 'Unknown Track'),
-            String(track.artist || 'Unknown Artist'),
-            String(track.artworkUrl || ''),
-            safeDuration,
-            position,
-          ]
-        );
-        if ((res.changes ?? 0) > 0) {
-          position++;
+        await db.runAsync('INSERT INTO playlists (id, name, created_at) VALUES (?, ?, ?)', [
+          playlistId,
+          playlistName,
+          createdAt,
+        ]);
+
+        let position = 0;
+        for (const track of pl.tracks || []) {
+          if (!track?.videoId) continue;
+          const ptId =
+            'pt_' + Date.now().toString(36) + '_' + Math.random().toString(36).substring(2, 8);
+          const safeDuration = Number.isFinite(Number(track.durationSec))
+            ? Math.max(0, Math.round(Number(track.durationSec)))
+            : 0;
+          const res = await db.runAsync(
+            `INSERT OR IGNORE INTO playlist_tracks (id, playlist_id, video_id, title, artist, artwork_url, duration_sec, position)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            [
+              ptId,
+              playlistId,
+              String(track.videoId),
+              String(track.title || 'Unknown Track'),
+              String(track.artist || 'Unknown Artist'),
+              String(track.artworkUrl || ''),
+              safeDuration,
+              position,
+            ]
+          );
+          if ((res.changes ?? 0) > 0) {
+            position++;
+          }
         }
       }
     }
 
-    for (const liked of snap.liked_tracks || []) {
-      if (!liked?.videoId) continue;
-      await db.runAsync(
-        `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)`,
-        [
-          liked.videoId,
-          liked.title || 'Unknown Track',
-          liked.artist || 'Unknown Artist',
-          liked.artworkUrl || '',
-          liked.genre || '',
-          liked.durationSec || 0,
-          liked.liked_at || Date.now(),
-        ]
-      );
+    if (shouldUpdateLiked) {
+      await db.execAsync('DELETE FROM liked_tracks;');
+      for (const liked of incomingLiked) {
+        if (!liked?.videoId) continue;
+        await db.runAsync(
+          `INSERT OR REPLACE INTO liked_tracks (video_id, title, artist, artwork_url, genre, duration_sec, liked_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+          [
+            liked.videoId,
+            liked.title || 'Unknown Track',
+            liked.artist || 'Unknown Artist',
+            liked.artworkUrl || '',
+            liked.genre || '',
+            liked.durationSec || 0,
+            liked.liked_at || Date.now(),
+          ]
+        );
+      }
     }
+
+    await db.execAsync(`
+      DELETE FROM dismissed_tracks;
+      DELETE FROM preference_weights;
+    `);
 
     for (const d of snap.dismissed_tracks || []) {
       if (!d?.video_id) continue;
@@ -536,6 +594,9 @@ async function applySnapshotToLocalSqlite(
     }
   });
 
+  invalidatePlaylistCache();
+  await preloadPlaylistTracksCache().catch(() => {});
+
   await updateAppProfile({
     hasCompletedOnboarding: true,
     displayName: (snap.display_name || '').trim(),
@@ -546,6 +607,7 @@ async function applySnapshotToLocalSqlite(
     lastSyncedAt: syncedAtIso,
   });
   await recordLastSyncedAt(syncedAtIso);
+  notifyCloudSyncApplied();
 }
 
 export async function pushLocalBackupToCloud(userId?: string): Promise<string> {
@@ -590,7 +652,7 @@ export async function replaceLocalWithCloudBackup(
   cloud: CloudBackupSnapshot
 ): Promise<void> {
   const syncedAt = cloud.updated_at || new Date().toISOString();
-  await applySnapshotToLocalSqlite(userId, cloud, syncedAt);
+  await applySnapshotToLocalSqlite(userId, cloud, syncedAt, { allowEmptyOverwrite: true });
 }
 
 export async function mergeLocalAndCloudBackups(

@@ -3,6 +3,7 @@ import React, {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,20 +16,23 @@ import {
   deleteDownloadedTrack as dbDeleteDownloadedTrack,
   deletePlaylist as dbDeletePlaylist,
   getDownloadedTracks as dbGetDownloadedTracks,
+  getCachedPlaylistsSync,
   getLikedTracks as dbGetLikedTracks,
   getPlaylists as dbGetPlaylists,
   getRecentTracks as dbGetRecentTracks,
   getSettings as dbGetSettings,
+  preloadPlaylistTracksCache,
   recordRecentTrack as dbRecordRecentTrack,
   removeLikedTrack as dbRemoveLikedTrack,
   removeTrackFromPlaylist as dbRemoveTrackFromPlaylist,
   renamePlaylist as dbRenamePlaylist,
+  reorderPlaylistTracks as dbReorderPlaylistTracks,
   saveDownloadedTrack as dbSaveDownloadedTrack,
   saveLikedTrack as dbSaveLikedTrack,
   updateSetting as dbUpdateSetting,
 } from '../db/database';
 import { BUILTIN_CRATE_DISCOVERIES, getRecommendations, invalidateStreamCache, resolveStream } from '../services/audioService';
-import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
+import { addCloudSyncAppliedListener, scheduleBackgroundCloudSync } from '../services/cloudSyncService';
 import { getTrackLyrics } from '../services/lyricsService';
 import { AppSettings, DownloadedTrack, PlaybackState, Playlist, RecentTrack, Track } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
@@ -83,6 +87,7 @@ interface PlayerContextType {
   removeTrackFromPlaylist: (playlistTrackId: string) => Promise<void>;
   deletePlaylist: (playlistId: string) => Promise<void>;
   renamePlaylist: (playlistId: string, name: string) => Promise<void>;
+  reorderPlaylistTracks: (playlistId: string, trackIdsInOrder: string[]) => Promise<void>;
   sleepTimerMode: 'off' | 'countdown' | 'end_of_track';
   sleepTimerRemainingSec: number;
   setSleepTimerMinutes: (minutes: number) => void;
@@ -161,7 +166,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [queue, setQueue] = useState<Track[]>([]);
   const [settings, setSettings] = useState<AppSettings>(defaultSettings);
   const [recents, setRecents] = useState<RecentTrack[]>([]);
-  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>(() => getCachedPlaylistsSync() || []);
   const [likedTracks, setLikedTracks] = useState<Track[]>([]);
   const [downloadedTracks, setDownloadedTracks] = useState<DownloadedTrack[]>([]);
   const [downloadingIds, setDownloadingIds] = useState<Set<string>>(new Set());
@@ -291,6 +296,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           refreshRecents(),
           refreshPlaylists(),
           refreshDownloadedTracks(),
+          preloadPlaylistTracksCache(),
         ]);
 
         await ensureDownloadDirectories();
@@ -304,6 +310,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       }
     }
     loadInitialData();
+    const unsubscribeSync = addCloudSyncAppliedListener(() => {
+      refreshPlaylists().catch(() => {});
+      refreshRecents().catch(() => {});
+    });
+    return () => {
+      unsubscribeSync();
+    };
   }, [refreshRecents, refreshPlaylists, refreshDownloadedTracks]);
 
   // Subscribe to native playback events
@@ -863,6 +876,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   const reorderQueue = useCallback((fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
     setQueue((prev) => {
       if (fromIndex < 0 || fromIndex >= prev.length || toIndex < 0 || toIndex >= prev.length) {
         return prev;
@@ -1065,14 +1079,25 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       } else if (key === 'loopEnabled') {
         await VibeAudio.setLoopMode(value as boolean);
         setPlaybackState((prev) => ({ ...prev, loopMode: value as boolean }));
+      } else if (
+        key === 'pinnedPlaylistIds' ||
+        key === 'pinLikedToHome' ||
+        key === 'pinDownloadsToHome'
+      ) {
+        scheduleBackgroundCloudSync();
       }
     },
     []
   );
 
-  const isLiked = useCallback(
-    (videoId: string) => likedTracks.some((t) => t.videoId === videoId),
+  const likedIdSet = useMemo(
+    () => new Set(likedTracks.map((t) => t.videoId)),
     [likedTracks]
+  );
+
+  const isLiked = useCallback(
+    (videoId: string) => likedIdSet.has(videoId),
+    [likedIdSet]
   );
 
   const toggleLike = useCallback(
@@ -1145,6 +1170,15 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const renamePlaylist = useCallback(
     async (playlistId: string, name: string) => {
       await dbRenamePlaylist(playlistId, name);
+      await refreshPlaylists();
+      scheduleBackgroundCloudSync();
+    },
+    [refreshPlaylists]
+  );
+
+  const reorderPlaylistTracks = useCallback(
+    async (playlistId: string, trackIdsInOrder: string[]) => {
+      await dbReorderPlaylistTracks(playlistId, trackIdsInOrder);
       await refreshPlaylists();
       scheduleBackgroundCloudSync();
     },
@@ -1246,6 +1280,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         removeTrackFromPlaylist,
         deletePlaylist,
         renamePlaylist,
+        reorderPlaylistTracks,
         sleepTimerMode,
         sleepTimerRemainingSec,
         setSleepTimerMinutes,

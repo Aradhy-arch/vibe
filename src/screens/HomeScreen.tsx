@@ -12,6 +12,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Easing,
+  SharedValue,
   cancelAnimation,
   runOnJS,
   useAnimatedStyle,
@@ -23,6 +24,7 @@ import Animated, {
 import {
   ChevronDown,
   ChevronUp,
+  GripVertical,
   Heart,
   ListMusic,
   ListPlus,
@@ -48,7 +50,7 @@ import {
 } from '../components/SwipeableRecommendCard';
 import { VibeLogo } from '../components/VibeLogo';
 import { usePlayer } from '../context/PlayerContext';
-import { getAppProfile } from '../db/database';
+import { getAppProfile, getCachedHomeRecommendations, setCachedHomeRecommendations } from '../db/database';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { useResponsive } from '../hooks/useResponsive';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
@@ -76,24 +78,40 @@ interface SwipeableQueueRowProps {
   idx: number;
   actualQueueIndex: number;
   totalUpNext: number;
+  rowHeight: number;
   screenWidth: number;
   artSize: number;
   titleFontSize: number;
   artistFontSize: number;
+  activeDragIdx: SharedValue<number>;
+  dragTargetIdx: SharedValue<number>;
+  dragTranslationY: SharedValue<number>;
+  onDragStateChange: (draggingIdx: number) => void;
+  onReorder: (from: number, to: number) => void;
   onPressTrack: () => void;
   onMoveUp: () => void;
   onMoveDown: () => void;
   onRemove: () => void;
 }
 
+const triggerHomeQueueHaptic = () => {
+  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+};
+
 const SwipeableQueueRow: React.FC<SwipeableQueueRowProps> = ({
   track,
   idx,
   totalUpNext,
+  rowHeight,
   screenWidth,
   artSize,
   titleFontSize,
   artistFontSize,
+  activeDragIdx,
+  dragTargetIdx,
+  dragTranslationY,
+  onDragStateChange,
+  onReorder,
   onPressTrack,
   onMoveUp,
   onMoveDown,
@@ -102,6 +120,7 @@ const SwipeableQueueRow: React.FC<SwipeableQueueRowProps> = ({
   const translateX = useSharedValue(0);
   const removedRef = useRef(false);
   const dismissThreshold = Math.min(-screenWidth * 0.28, -90);
+  const rowStep = rowHeight + 8;
 
   useEffect(() => {
     removedRef.current = false;
@@ -135,53 +154,124 @@ const SwipeableQueueRow: React.FC<SwipeableQueueRowProps> = ({
       }
     });
 
+  const dragGesture = Gesture.Pan()
+    .activeOffsetY([-4, 4])
+    .failOffsetX([-20, 20])
+    .onStart(() => {
+      activeDragIdx.value = idx;
+      dragTargetIdx.value = idx;
+      dragTranslationY.value = 0;
+      runOnJS(onDragStateChange)(idx);
+      runOnJS(triggerHomeQueueHaptic)();
+    })
+    .onUpdate((e) => {
+      const minY = -idx * rowStep;
+      const maxY = (totalUpNext - 1 - idx) * rowStep;
+      const clampedY = Math.max(minY, Math.min(e.translationY, maxY));
+      dragTranslationY.value = clampedY;
+      const nextTarget = Math.max(
+        0,
+        Math.min(totalUpNext - 1, Math.round(idx + clampedY / rowStep))
+      );
+      if (nextTarget !== dragTargetIdx.value) {
+        dragTargetIdx.value = nextTarget;
+        runOnJS(triggerHomeQueueHaptic)();
+      }
+    })
+    .onFinalize(() => {
+      const from = activeDragIdx.value;
+      const to = dragTargetIdx.value;
+      activeDragIdx.value = -1;
+      dragTargetIdx.value = -1;
+      dragTranslationY.value = 0;
+      runOnJS(onDragStateChange)(-1);
+      if (from === idx && to !== -1 && from !== to) {
+        runOnJS(onReorder)(from, to);
+      }
+    });
+
   const rowStyle = useAnimatedStyle(() => ({
     transform: [{ translateX: translateX.value }],
   }));
 
+  const dragRowStyle = useAnimatedStyle(() => {
+    const active = activeDragIdx.value;
+    const target = dragTargetIdx.value;
+    if (active === idx) {
+      return {
+        transform: [{ translateY: dragTranslationY.value }, { scale: 1.02 }],
+        zIndex: 50,
+        elevation: 6,
+      };
+    }
+    let shift = 0;
+    if (active !== -1 && target !== -1) {
+      if (active < target && idx > active && idx <= target) {
+        shift = -rowStep;
+      } else if (active > target && idx >= target && idx < active) {
+        shift = rowStep;
+      }
+    }
+    return {
+      transform: [
+        { translateY: active === -1 ? 0 : withTiming(shift, { duration: 140 }) },
+        { scale: 1 },
+      ],
+      zIndex: 1,
+      elevation: 0,
+    };
+  });
+
   return (
-    <View style={styles.swipeRowContainer}>
-      <View style={styles.swipeDeleteBackdrop} pointerEvents="none">
-        <Trash2 size={16} color={Colors.red} />
-        <Text style={styles.swipeDeleteText}>Remove</Text>
-      </View>
+    <Animated.View style={dragRowStyle}>
+      <View style={[styles.swipeRowContainer, { height: rowHeight }]}>
+        <View style={styles.swipeDeleteBackdrop} pointerEvents="none">
+          <Trash2 size={16} color={Colors.red} />
+          <Text style={styles.swipeDeleteText}>Remove</Text>
+        </View>
 
-      <GestureDetector gesture={pan}>
-        <Animated.View style={[styles.upNextRow, rowStyle]}>
-          <TouchableOpacity
-            style={styles.upNextMain}
-            onPress={onPressTrack}
-            activeOpacity={0.75}
-          >
-            <SongArtwork uri={track.artworkUrl} size={artSize} borderRadius={8} />
-            <View style={styles.upNextMeta}>
-              <Text style={[styles.upNextTitle, { fontSize: titleFontSize }]} numberOfLines={1}>
-                {track.title}
-              </Text>
-              <Text style={[styles.upNextArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
-                {track.artist}
-              </Text>
-            </View>
-          </TouchableOpacity>
-
-          <View style={styles.upNextActions}>
-            {idx > 0 && (
-              <TouchableOpacity onPress={onMoveUp} style={styles.reorderBtn}>
-                <ChevronUp size={17} color={Colors.mauve} />
-              </TouchableOpacity>
-            )}
-            {idx < totalUpNext - 1 && (
-              <TouchableOpacity onPress={onMoveDown} style={styles.reorderBtn}>
-                <ChevronDown size={17} color={Colors.textSecondary} />
-              </TouchableOpacity>
-            )}
-            <TouchableOpacity onPress={onRemove} style={styles.reorderBtn}>
-              <X size={16} color={Colors.textMuted} />
+        <GestureDetector gesture={pan}>
+          <Animated.View style={[styles.upNextRow, { height: rowHeight }, rowStyle]}>
+            <TouchableOpacity
+              style={styles.upNextMain}
+              onPress={onPressTrack}
+              activeOpacity={0.75}
+            >
+              <SongArtwork uri={track.artworkUrl} size={artSize} borderRadius={8} />
+              <View style={styles.upNextMeta}>
+                <Text style={[styles.upNextTitle, { fontSize: titleFontSize }]} numberOfLines={1}>
+                  {track.title}
+                </Text>
+                <Text style={[styles.upNextArtist, { fontSize: artistFontSize }]} numberOfLines={1}>
+                  {track.artist}
+                </Text>
+              </View>
             </TouchableOpacity>
-          </View>
-        </Animated.View>
-      </GestureDetector>
-    </View>
+
+            <View style={styles.upNextActions}>
+              {idx > 0 && (
+                <TouchableOpacity onPress={onMoveUp} style={styles.reorderBtn}>
+                  <ChevronUp size={17} color={Colors.mauve} />
+                </TouchableOpacity>
+              )}
+              {idx < totalUpNext - 1 && (
+                <TouchableOpacity onPress={onMoveDown} style={styles.reorderBtn}>
+                  <ChevronDown size={17} color={Colors.textSecondary} />
+                </TouchableOpacity>
+              )}
+              <GestureDetector gesture={dragGesture}>
+                <View style={styles.reorderBtn} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
+                  <GripVertical size={16} color={Colors.textMuted} />
+                </View>
+              </GestureDetector>
+              <TouchableOpacity onPress={onRemove} style={styles.reorderBtn}>
+                <X size={16} color={Colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+          </Animated.View>
+        </GestureDetector>
+      </View>
+    </Animated.View>
   );
 };
 
@@ -235,6 +325,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   const [crateEmptyNotice, setCrateEmptyNotice] = useState<string | null>(null);
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [activeFilter, setActiveFilter] = useState<HomeFilter>('all');
+  const [draggingQueueIdx, setDraggingQueueIdx] = useState<number>(-1);
+  const activeQueueDragIdx = useSharedValue(-1);
+  const targetQueueDragIdx = useSharedValue(-1);
+  const queueDragTranslationY = useSharedValue(0);
   const [playlistTargetTrack, setPlaylistTargetTrack] = useState<Track | null>(null);
   const [likedThisSession, setLikedThisSession] = useState<Track[]>([]);
   const [displayName, setDisplayName] = useState<string>('');
@@ -319,12 +413,18 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
       if (recs && recs.length > 0) {
         if (replaceExisting) {
           setRecommendations(recs);
+          setCachedHomeRecommendations(recs).catch(() => {});
         } else {
           setRecommendations((prev) => {
-            if (prev.length === 0) return recs;
+            if (prev.length === 0) {
+              setCachedHomeRecommendations(recs).catch(() => {});
+              return recs;
+            }
             const existingIds = new Set(prev.map((t) => t.videoId));
             const uniqueToAdd = recs.filter((t) => !existingIds.has(t.videoId));
-            return [...prev, ...uniqueToAdd];
+            const merged = [...prev, ...uniqueToAdd];
+            setCachedHomeRecommendations(merged).catch(() => {});
+            return merged;
           });
         }
         VibeAudio.setRecommendedTrack(recs[0]).catch(() => {});
@@ -358,7 +458,23 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
   }, [loadRecommendations]);
 
   useEffect(() => {
-    void loadRecommendations(false);
+    let active = true;
+    getCachedHomeRecommendations()
+      .then((cached) => {
+        if (active && cached.length > 0 && recommendationsRef.current.length === 0) {
+          setRecommendations(cached);
+          setIsLoadingRecs(false);
+        }
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) {
+          void loadRecommendations(false);
+        }
+      });
+    return () => {
+      active = false;
+    };
   }, [loadRecommendations]);
 
   const handleSwipeLeftDismiss = useCallback(
@@ -465,6 +581,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
 
   const safeQueueIndex = Math.max(0, playbackState.queueIndex || 0);
   const upNextTracks = queue.slice(safeQueueIndex + 1);
+  const upNextKeys = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    return upNextTracks.map((t) => {
+      const c = counts.get(t.videoId) || 0;
+      counts.set(t.videoId, c + 1);
+      return c === 0 ? t.videoId : `${t.videoId}__${c}`;
+    });
+  }, [upNextTracks]);
   const topCard = recommendations[0];
   const shelfTracks = recommendations.slice(3, 15);
   const pinnedPlaylists = playlists.filter((pl) =>
@@ -477,6 +601,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     <ScrollView
       style={[styles.container, { backgroundColor: colors.canvas }]}
       contentContainerStyle={{ paddingBottom: vs(170) }}
+      scrollEnabled={draggingQueueIdx === -1}
       showsVerticalScrollIndicator={false}
       refreshControl={
         <RefreshControl
@@ -864,17 +989,25 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
           <View style={styles.upNextList}>
             {upNextTracks.map((track, idx) => {
               const actualQueueIndex = safeQueueIndex + 1 + idx;
+              const queueArtSize = s(44);
+              const queueRowHeight = queueArtSize + 18;
               return (
                 <SwipeableQueueRow
-                  key={`${track.videoId}_${idx}`}
+                  key={upNextKeys[idx] || `${track.videoId}_${idx}`}
                   track={track}
                   idx={idx}
                   actualQueueIndex={actualQueueIndex}
                   totalUpNext={upNextTracks.length}
+                  rowHeight={queueRowHeight}
                   screenWidth={width}
-                  artSize={s(44)}
+                  artSize={queueArtSize}
                   titleFontSize={fs(13.5)}
                   artistFontSize={fs(11.5)}
+                  activeDragIdx={activeQueueDragIdx}
+                  dragTargetIdx={targetQueueDragIdx}
+                  dragTranslationY={queueDragTranslationY}
+                  onDragStateChange={setDraggingQueueIdx}
+                  onReorder={(from, to) => reorderQueue(safeQueueIndex + 1 + from, safeQueueIndex + 1 + to)}
                   onPressTrack={() => {
                     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                     playTrack(track, queue, actualQueueIndex);
