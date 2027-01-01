@@ -10,7 +10,6 @@ import * as FileSystem from 'expo-file-system/legacy';
 import * as VibeAudio from '../../modules/vibe-audio';
 import {
   addTrackToPlaylist as dbAddTrackToPlaylist,
-  clearCachedStreamUrl,
   clearRecentTracks as dbClearRecentTracks,
   createPlaylist as dbCreatePlaylist,
   deleteDownloadedTrack as dbDeleteDownloadedTrack,
@@ -28,7 +27,7 @@ import {
   saveLikedTrack as dbSaveLikedTrack,
   updateSetting as dbUpdateSetting,
 } from '../db/database';
-import { BUILTIN_CRATE_DISCOVERIES, getRecommendations, resolveStream } from '../services/audioService';
+import { BUILTIN_CRATE_DISCOVERIES, getRecommendations, invalidateStreamCache, resolveStream } from '../services/audioService';
 import { scheduleBackgroundCloudSync } from '../services/cloudSyncService';
 import { getTrackLyrics } from '../services/lyricsService';
 import { AppSettings, DownloadedTrack, PlaybackState, Playlist, RecentTrack, Track } from '../types';
@@ -437,7 +436,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
           return;
         }
         retriedVideoIdRef.current = curTrack.videoId;
-        await clearCachedStreamUrl(curTrack.videoId).catch(() => {});
+        await invalidateStreamCache(curTrack.videoId);
         const cleanRetryTrack: Track = { ...curTrack, streamUrl: undefined };
         const curQueue = queueRef.current;
         const curIdx = expectedQueueIndexRef.current;

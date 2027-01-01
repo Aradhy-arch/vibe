@@ -69,10 +69,54 @@ export function toFriendlyErrorMessage(
   }
 
   // Map specific ExoPlayer / NewPipe / YouTube / HTTP errors to friendly messages BEFORE generic filter
+  // YouTube bot-check / sign-in walls
+  if (
+    lower.includes('sign in to confirm') ||
+    lower.includes('not a bot') ||
+    lower.includes('login_required') ||
+    lower.includes('recaptcha')
+  ) {
+    return 'YouTube temporarily blocked playback — please try again shortly.';
+  }
+
+  // Age / geographic / membership restrictions
+  if (
+    lower.includes('age-restricted') ||
+    lower.includes('age restricted') ||
+    lower.includes('confirm your age')
+  ) {
+    return 'This track is age-restricted and cannot be streamed.';
+  }
+  if (
+    lower.includes('geographic restriction') ||
+    lower.includes('geo-restricted') ||
+    lower.includes('not made this video available in your country') ||
+    lower.includes("client's country")
+  ) {
+    return 'This track is unavailable in your region.';
+  }
+  if (
+    lower.includes('music premium') ||
+    lower.includes('paid video') ||
+    lower.includes('members-only') ||
+    lower.includes('members only')
+  ) {
+    return 'This track requires YouTube Music Premium or channel membership.';
+  }
+
+  // Stream resolution failure surfaced from native NewPipeService
+  if (
+    lower.includes('stream resolution failed') ||
+    lower.includes('no playable audio')
+  ) {
+    return 'Could not resolve a playable audio stream — please try again.';
+  }
+
   // Unrecognized input format / codec issues
   if (
     lower.includes('unrecognizedinputformat') ||
     lower.includes('unrecognized format') ||
+    lower.includes('error_code_parsing_container_unsupported') ||
     lower.includes('codec') ||
     lower.includes('unsupported') ||
     lower.includes('format not supported')
@@ -101,7 +145,7 @@ export function toFriendlyErrorMessage(
 
   // HTTP status codes with context
   if (lower.includes('403') || lower.includes('forbidden')) {
-    return 'Content blocked or unavailable in your region.';
+    return 'Stream expired or blocked (403) — please try again.';
   }
   if (lower.includes('404') || lower.includes('not found')) {
     return 'Track no longer available.';
@@ -116,6 +160,7 @@ export function toFriendlyErrorMessage(
   // Generic playback exception
   if (
     lower.includes('playbackexception') ||
+    lower.includes('error_code_io_bad_http_status') ||
     (lower.includes('exoplayer') && (lower.includes('error') || lower.includes('fail')))
   ) {
     return 'Playback failed — check your connection and try again.';
@@ -124,14 +169,10 @@ export function toFriendlyErrorMessage(
   // HTTP data source errors
   if (
     lower.includes('httpdatasource') ||
+    lower.includes('error_code_io_') ||
     lower.includes('datasource') && (lower.includes('error') || lower.includes('fail'))
   ) {
     return 'Could not load audio stream — please try again.';
-  }
-
-  // reCAPTCHA / bot detection
-  if (lower.includes('recaptcha')) {
-    return 'Access restricted — please try again later.';
   }
 
   // SQLite / database errors

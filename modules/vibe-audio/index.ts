@@ -732,6 +732,18 @@ export function addDownloadProgressListener(
 
 export type ApkInstallResult = 'launched' | 'permission_required' | 'unsupported' | 'failed';
 
+export function getNativeAppVersion(): string | null {
+  if (Platform.OS !== 'android' || typeof VibeAudioNative?.getAppVersion !== 'function') {
+    return null;
+  }
+  try {
+    const v = VibeAudioNative.getAppVersion();
+    return typeof v === 'string' && v.trim().length > 0 ? v.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
 export function hasNativeApkInstaller(): boolean {
   return Platform.OS === 'android' && typeof VibeAudioNative?.installApk === 'function';
 }

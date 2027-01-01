@@ -1,5 +1,6 @@
 import * as VibeAudio from '../../modules/vibe-audio';
 import {
+  clearCachedStreamUrl,
   clearDismissedTracks as dbClearDismissed,
   dismissTrack as dbDismissTrack,
   getAllExcludedTrackIds,
@@ -281,13 +282,28 @@ export async function searchTracks(query: string, smartAudioMatch: boolean = tru
 const STREAM_CACHE_TTL_MS = 4 * 60 * 60 * 1000;
 const streamMemoryCache = new Map<string, { url: string; expiresAt: number }>();
 
+function isStreamUrlExpired(url: string): boolean {
+  const match = /[?&]expire=(\d+)/.exec(url);
+  if (!match) return false;
+  const expiresAtMs = Number(match[1]) * 1000;
+  return Number.isFinite(expiresAtMs) && expiresAtMs - 120_000 <= Date.now();
+}
+
+export async function invalidateStreamCache(videoId: string): Promise<void> {
+  streamMemoryCache.delete(videoId);
+  await clearCachedStreamUrl(videoId).catch(() => {});
+}
+
 /**
  * Resolves high-bitrate audio stream URL, checking in-memory cache and 4-hour SQLite cache first.
  */
 export async function resolveStream(videoId: string, query?: string): Promise<string | null> {
   const mem = streamMemoryCache.get(videoId);
-  if (mem && mem.expiresAt > Date.now()) {
+  if (mem && mem.expiresAt > Date.now() && !isStreamUrlExpired(mem.url)) {
     return mem.url;
+  }
+  if (mem) {
+    streamMemoryCache.delete(videoId);
   }
 
   const cachedUrl = await getCachedStreamUrl(videoId);
@@ -295,7 +311,8 @@ export async function resolveStream(videoId: string, query?: string): Promise<st
     cachedUrl &&
     !cachedUrl.includes('localhost') &&
     !cachedUrl.includes('127.0.0.1') &&
-    !cachedUrl.includes('192.168.')
+    !cachedUrl.includes('192.168.') &&
+    !isStreamUrlExpired(cachedUrl)
   ) {
     streamMemoryCache.set(videoId, { url: cachedUrl, expiresAt: Date.now() + STREAM_CACHE_TTL_MS });
     return cachedUrl;

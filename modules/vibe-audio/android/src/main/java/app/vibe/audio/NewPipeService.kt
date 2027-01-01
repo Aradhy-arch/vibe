@@ -24,7 +24,22 @@ import java.util.concurrent.atomic.AtomicBoolean
 object NewPipeService {
     private const val TAG = "VibeNewPipe"
     private const val DESKTOP_USER_AGENT =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:140.0) Gecko/20100101 Firefox/140.0"
+    private const val ANDROID_VR_USER_AGENT =
+        "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+    private const val ANDROID_USER_AGENT =
+        "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip"
+    private const val IOS_USER_AGENT =
+        "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)"
+
+    @Volatile
+    private var lastResolutionError: String? = null
+
+    fun consumeLastResolutionError(): String? {
+        val err = lastResolutionError
+        lastResolutionError = null
+        return err
+    }
 
     private val isInitialized = AtomicBoolean(false)
     private val youtubeIdRegex = Regex("^[a-zA-Z0-9_-]{11}$")
@@ -61,8 +76,15 @@ object NewPipeService {
     fun getPlaybackHeaders(url: String): Map<String, String> {
         return try {
             when {
-                YoutubeParsingHelper.isVisionOsStreamingUrl(url) -> mapOf(
+                YoutubeParsingHelper.isVisionOsStreamingUrl(url) ||
+                    url.contains("c=VISIONOS") ||
+                    url.contains("EgVo2aDSNQ") -> mapOf(
                     "User-Agent" to YoutubeParsingHelper.getVisionOsUserAgent(null)
+                )
+                url.contains("c=WEB_REMIX") -> mapOf(
+                    "User-Agent" to DESKTOP_USER_AGENT,
+                    "Origin" to "https://music.youtube.com",
+                    "Referer" to "https://music.youtube.com/"
                 )
                 YoutubeParsingHelper.isWebStreamingUrl(url) -> mapOf(
                     "User-Agent" to DESKTOP_USER_AGENT,
@@ -70,7 +92,13 @@ object NewPipeService {
                     "Referer" to "https://www.youtube.com/"
                 )
                 url.contains("c=ANDROID_VR") -> mapOf(
-                    "User-Agent" to "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
+                    "User-Agent" to ANDROID_VR_USER_AGENT
+                )
+                url.contains("c=IOS") -> mapOf(
+                    "User-Agent" to IOS_USER_AGENT
+                )
+                url.contains("c=ANDROID") -> mapOf(
+                    "User-Agent" to ANDROID_USER_AGENT
                 )
                 else -> mapOf(
                     "User-Agent" to DESKTOP_USER_AGENT
@@ -195,6 +223,7 @@ object NewPipeService {
             }
         }
 
+        lastResolutionError = null
         // Primary: NewPipeExtractor
         try {
             val watchUrl = "https://www.youtube.com/watch?v=$targetId"
@@ -204,81 +233,195 @@ object NewPipeService {
             val audioStreams = streamInfo.audioStreams.filter {
                 it.isUrl && !it.content.isNullOrBlank() && it.content.startsWith("http")
             }
-            val m4aStreams = audioStreams.filter { it.format == MediaFormat.M4A }
-            val candidateStreams = if (m4aStreams.isNotEmpty()) m4aStreams else audioStreams
+            val sortedStreams = audioStreams.sortedWith(
+                compareByDescending<AudioStream> { it.format == MediaFormat.M4A }
+                    .thenByDescending { if (it.averageBitrate > 0) it.averageBitrate else it.bitrate }
+            )
 
-            val bestStream: AudioStream? = candidateStreams.maxByOrNull {
-                if (it.averageBitrate > 0) it.averageBitrate else it.bitrate
+            for (stream in sortedStreams) {
+                val candidateUrl = stream.content
+                if (!candidateUrl.isNullOrBlank() && isStreamReachable(candidateUrl)) {
+                    return@withContext candidateUrl
+                }
             }
-
-            if (bestStream != null && !bestStream.content.isNullOrBlank()) {
-                return@withContext bestStream.content
+            if (sortedStreams.isNotEmpty()) {
+                lastResolutionError = "HTTP 403 from audio stream CDN"
             }
         } catch (t: Throwable) {
+            lastResolutionError = t.message ?: t.javaClass.simpleName
             Log.w(TAG, "NewPipe extraction failed for $targetId: ${t.message}", t)
         }
 
-        // Secondary fallback: Innertube ANDROID_VR + Piped API
+        // Secondary fallback: Direct InnerTube (VISIONOS + ANDROID_VR with visitorData) & Piped
         return@withContext try {
             resolveFallback(targetId)
         } catch (t: Throwable) {
+            if (lastResolutionError.isNullOrBlank()) {
+                lastResolutionError = t.message ?: t.javaClass.simpleName
+            }
             Log.w(TAG, "Fallback resolution error for $targetId: ${t.message}")
             null
         }
     }
 
-    private fun resolveFallback(targetId: String): String? {
-        // 1. Try YouTube InnerTube ANDROID_VR player (returns unciphered direct URLs)
-        try {
+    private fun isStreamReachable(url: String): Boolean {
+        return try {
+            val reqBuilder = Request.Builder()
+                .url(url)
+                .header("Range", "bytes=0-0")
+            for ((k, v) in getPlaybackHeaders(url)) {
+                reqBuilder.header(k, v)
+            }
+            fallbackHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (!res.isSuccessful && res.code != 206) {
+                    lastResolutionError = "HTTP ${res.code} ${res.message}"
+                    false
+                } else {
+                    true
+                }
+            }
+        } catch (e: Exception) {
+            lastResolutionError = e.message ?: e.javaClass.simpleName
+            false
+        }
+    }
+
+    private fun fetchVisitorData(clientJson: JSONObject, headers: Map<String, String>): String? {
+        return try {
             val payload = JSONObject().apply {
-                put("context", JSONObject().apply {
-                    put("client", JSONObject().apply {
-                        put("hl", "en")
-                        put("gl", "US")
-                        put("clientName", "ANDROID_VR")
-                        put("clientVersion", "1.60.19")
-                    })
-                })
+                put("context", JSONObject().apply { put("client", clientJson) })
+            }.toString()
+            val reqBuilder = Request.Builder()
+                .url("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+            for ((k, v) in headers) {
+                reqBuilder.header(k, v)
+            }
+            fallbackHttpClient.newCall(reqBuilder.build()).execute().use { res ->
+                if (!res.isSuccessful) return null
+                val body = res.body?.string() ?: return null
+                JSONObject(body).optJSONObject("responseContext")?.optString("visitorData")
+                    ?.takeIf { it.isNotBlank() }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun parseDirectAudioUrlFromPlayerResponse(json: JSONObject): String? {
+        val playability = json.optJSONObject("playabilityStatus")
+        val status = playability?.optString("status") ?: ""
+        if (status.isNotEmpty() && !status.equals("OK", ignoreCase = true)) {
+            val reason = playability?.optString("reason")
+            if (!reason.isNullOrBlank()) {
+                lastResolutionError = "$status: $reason"
+            }
+            return null
+        }
+        val formats = json.optJSONObject("streamingData")?.optJSONArray("adaptiveFormats") ?: return null
+        val candidates = mutableListOf<Pair<Int, String>>()
+        for (i in 0 until formats.length()) {
+            val fmt = formats.getJSONObject(i)
+            val mime = fmt.optString("mimeType")
+            val directUrl = fmt.optString("url")
+            if (mime.startsWith("audio/") && directUrl.startsWith("http")) {
+                val bitrate = fmt.optInt("bitrate", 0)
+                val score = if (mime.contains("mp4")) bitrate + 1_000_000 else bitrate
+                candidates.add(score to directUrl)
+            }
+        }
+        candidates.sortByDescending { it.first }
+        for ((_, url) in candidates) {
+            if (isStreamReachable(url)) {
+                return url
+            }
+        }
+        return null
+    }
+
+    private fun resolveFallback(targetId: String): String? {
+        // 1. Try YouTube InnerTube VISIONOS with fresh visitorData
+        try {
+            val visionUa = YoutubeParsingHelper.getVisionOsUserAgent(null)
+            val clientObj = JSONObject().apply {
+                put("clientName", "VISIONOS")
+                put("clientVersion", "1.04")
+                put("deviceMake", "Apple")
+                put("deviceModel", "RealityDevice17,1")
+                put("osName", "visionOS")
+                put("osVersion", "26.6.0.23O770")
+                put("hl", "en")
+                put("gl", "US")
+                put("utcOffsetMinutes", 0)
+            }
+            val headers = mapOf(
+                "User-Agent" to visionUa,
+                "X-Goog-Api-Format-Version" to "2"
+            )
+            fetchVisitorData(clientObj, headers)?.let { clientObj.put("visitorData", it) }
+
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply { put("client", clientObj) })
                 put("videoId", targetId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
             }.toString()
 
             val req = Request.Builder()
-                .url("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
+                .url("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false&id=$targetId")
                 .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
-                .header(
-                    "User-Agent",
-                    "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip"
-                )
+                .header("User-Agent", visionUa)
+                .header("X-Goog-Api-Format-Version", "2")
                 .build()
 
             fallbackHttpClient.newCall(req).execute().use { res ->
                 if (res.isSuccessful) {
-                    val body = res.body?.string()
-                    if (!body.isNullOrBlank()) {
-                        val json = JSONObject(body)
-                        val streamingData = json.optJSONObject("streamingData")
-                        val formats = streamingData?.optJSONArray("adaptiveFormats")
-                        if (formats != null) {
-                            var bestUrl: String? = null
-                            var bestBitrate = -1
-                            for (i in 0 until formats.length()) {
-                                val fmt = formats.getJSONObject(i)
-                                val mime = fmt.optString("mimeType")
-                                val directUrl = fmt.optString("url")
-                                if (mime.startsWith("audio/") && directUrl.startsWith("http")) {
-                                    val bitrate = fmt.optInt("bitrate", 0)
-                                    val isMp4 = mime.contains("mp4")
-                                    val score = if (isMp4) bitrate + 1_000_000 else bitrate
-                                    if (score > bestBitrate) {
-                                        bestBitrate = score
-                                        bestUrl = directUrl
-                                    }
-                                }
-                            }
-                            if (!bestUrl.isNullOrBlank()) {
-                                return bestUrl
-                            }
-                        }
+                    res.body?.string()?.takeIf { it.isNotBlank() }?.let { body ->
+                        parseDirectAudioUrlFromPlayerResponse(JSONObject(body))?.let { return it }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "VISIONOS fallback failed for $targetId: ${e.message}")
+        }
+
+        // 2. Try YouTube InnerTube ANDROID_VR player with complete device metadata & visitorData
+        try {
+            val clientObj = JSONObject().apply {
+                put("hl", "en")
+                put("gl", "US")
+                put("clientName", "ANDROID_VR")
+                put("clientVersion", "1.60.19")
+                put("deviceMake", "Oculus")
+                put("deviceModel", "Quest 3")
+                put("osName", "Android")
+                put("osVersion", "12L")
+                put("androidSdkVersion", 32)
+            }
+            val headers = mapOf(
+                "User-Agent" to ANDROID_VR_USER_AGENT,
+                "X-Goog-Api-Format-Version" to "2"
+            )
+            fetchVisitorData(clientObj, headers)?.let { clientObj.put("visitorData", it) }
+
+            val payload = JSONObject().apply {
+                put("context", JSONObject().apply { put("client", clientObj) })
+                put("videoId", targetId)
+                put("contentCheckOk", true)
+                put("racyCheckOk", true)
+            }.toString()
+
+            val req = Request.Builder()
+                .url("https://youtubei.googleapis.com/youtubei/v1/player?prettyPrint=false")
+                .post(payload.toRequestBody("application/json; charset=utf-8".toMediaType()))
+                .header("User-Agent", ANDROID_VR_USER_AGENT)
+                .header("X-Goog-Api-Format-Version", "2")
+                .build()
+
+            fallbackHttpClient.newCall(req).execute().use { res ->
+                if (res.isSuccessful) {
+                    res.body?.string()?.takeIf { it.isNotBlank() }?.let { body ->
+                        parseDirectAudioUrlFromPlayerResponse(JSONObject(body))?.let { return it }
                     }
                 }
             }
@@ -286,7 +429,7 @@ object NewPipeService {
             Log.w(TAG, "ANDROID_VR fallback failed for $targetId: ${e.message}")
         }
 
-        // 2. Try Piped instances
+        // 3. Last-resort Piped instances
         val instances = listOf(
             "https://pipedapi.kavin.rocks/streams/",
             "https://api.piped.private.coffee/streams/",

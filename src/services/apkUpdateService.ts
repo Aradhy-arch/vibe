@@ -1,5 +1,6 @@
 import Constants from 'expo-constants';
 import * as FileSystem from 'expo-file-system/legacy';
+import { getNativeAppVersion } from '../../modules/vibe-audio';
 import { getDatabase } from '../db/database';
 
 const GITHUB_LATEST_RELEASE_URL =
@@ -15,13 +16,17 @@ function normalizeVersion(raw: string): string {
 }
 
 export function getInstalledAppVersion(): string {
+  const nativeVersion = getNativeAppVersion();
+  if (nativeVersion) {
+    return normalizeVersion(nativeVersion) || '1.1.1';
+  }
   const manifest2Version = (
     Constants as unknown as {
       manifest2?: { extra?: { expoClient?: { version?: string } } };
     }
   ).manifest2?.extra?.expoClient?.version;
-  const raw = Constants.expoConfig?.version || manifest2Version || '1.1.0';
-  return normalizeVersion(raw) || '1.1.0';
+  const raw = Constants.expoConfig?.version || manifest2Version || '1.1.1';
+  return normalizeVersion(raw) || '1.1.1';
 }
 
 export async function cleanupCachedApks(): Promise<void> {

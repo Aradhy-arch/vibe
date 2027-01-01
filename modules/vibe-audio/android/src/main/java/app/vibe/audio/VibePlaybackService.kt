@@ -393,7 +393,20 @@ class VibePlaybackService : MediaSessionService() {
             override fun onPlayerError(error: PlaybackException) {
                 stopProgressTicker()
                 releaseCpuWakeLock()
-                val msg = error.message ?: "Playback error: ${error.errorCodeName}"
+                val causeChain = generateSequence<Throwable>(error) { it.cause }
+                    .mapNotNull { t ->
+                        val name = t.javaClass.simpleName
+                        val detail = t.message?.takeIf { it.isNotBlank() }
+                        if (detail != null) "$name: $detail" else name
+                    }
+                    .distinct()
+                    .take(4)
+                    .joinToString(" | ")
+                val msg = if (causeChain.isNotBlank()) {
+                    "${error.errorCodeName}: $causeChain"
+                } else {
+                    error.message ?: "Playback error: ${error.errorCodeName}"
+                }
                 Log.e(TAG, "ExoPlayer error: $msg", error)
                 listener?.onError(msg)
                 emitState()
@@ -764,8 +777,14 @@ class VibePlaybackService : MediaSessionService() {
 
                     preloadNextMediaItem()
                 } else {
-                    Log.e(TAG, "Failed to resolve audio stream for ${track.title} (${track.videoId})")
-                    listener?.onError("Failed to resolve audio stream for: ${track.title}")
+                    val detail = NewPipeService.consumeLastResolutionError()
+                    val errMsg = if (!detail.isNullOrBlank()) {
+                        "Stream resolution failed: $detail"
+                    } else {
+                        "Failed to resolve audio stream for: ${track.title}"
+                    }
+                    Log.e(TAG, "Failed to resolve audio stream for ${track.title} (${track.videoId}): $errMsg")
+                    listener?.onError(errMsg)
                     emitState()
                 }
             } finally {

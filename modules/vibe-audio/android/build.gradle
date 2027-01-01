@@ -4,7 +4,7 @@ plugins {
 }
 
 group = 'app.vibe.audio'
-version = '1.0.0'
+version = '1.1.1'
 
 expoModule {
   canBePublished false
@@ -13,8 +13,8 @@ expoModule {
 android {
   namespace "app.vibe.audio"
   defaultConfig {
-    versionCode 1
-    versionName "1.0.0"
+    versionCode 3
+    versionName "1.1.1"
     consumerProguardFiles 'consumer-rules.pro'
   }
 

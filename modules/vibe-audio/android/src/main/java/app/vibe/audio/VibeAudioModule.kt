@@ -379,6 +379,20 @@ class VibeAudioModule : Module(), VibePlaybackService.PlaybackListener, VibeDown
             extractSharedVibeContentFromActivity()
         }
 
+        Function("getAppVersion") {
+            try {
+                val context = appContext.reactContext
+                if (context != null) {
+                    val info = context.packageManager.getPackageInfo(context.packageName, 0)
+                    info.versionName ?: ""
+                } else {
+                    ""
+                }
+            } catch (_: Throwable) {
+                ""
+            }
+        }
+
         AsyncFunction("installApk") { filePath: String ->
             launchApkInstaller(filePath)
         }
