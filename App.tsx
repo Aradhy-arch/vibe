@@ -144,6 +144,7 @@ const AppToast: React.FC = () => {
 const MainNavigator: React.FC = () => {
   const {
     playlists,
+    playbackState,
     isNowPlayingExpanded,
     setIsNowPlayingExpanded,
     showToast,
@@ -164,6 +165,8 @@ const MainNavigator: React.FC = () => {
   } | null>(null);
   const lastBackPressRef = useRef<number>(0);
   const isApkDownloadingBgRef = useRef<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
+  isPlayingRef.current = Boolean(playbackState?.isPlaying);
 
   const insets = useSafeAreaInsets();
   const bottomInset = insets.bottom > 0 ? insets.bottom : 8;
@@ -197,7 +200,9 @@ const MainNavigator: React.FC = () => {
     };
 
     const triggerSilentOtaCheck = () => {
-      checkForSilentOtaUpdateIfDue().catch(() => {});
+      checkForSilentOtaUpdateIfDue({
+        isPlaybackActive: () => isPlayingRef.current,
+      }).catch(() => {});
     };
 
     cleanupCachedApks().catch(() => {});

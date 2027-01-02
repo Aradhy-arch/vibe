@@ -34,6 +34,7 @@ import {
 import * as Haptics from 'expo-haptics';
 import * as Updates from 'expo-updates';
 import { getInstalledAppVersion } from '../services/apkUpdateService';
+import { isOtaUpdatesSupported } from '../services/otaUpdateService';
 import { usePlayer } from '../context/PlayerContext';
 import { CloudConflictModal } from '../components/CloudConflictModal';
 import { VibeLogo } from '../components/VibeLogo';
@@ -97,7 +98,15 @@ interface ConfirmDialogState {
 
 export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
-  const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists, refreshRecents } = usePlayer();
+  const {
+    playbackState,
+    settings,
+    updateSettings,
+    showToast,
+    clearRecentTracks,
+    refreshPlaylists,
+    refreshRecents,
+  } = usePlayer();
   const installedVersion = getInstalledAppVersion();
   const { colors, activeEvent, effectsEnabled } = useAppTheme();
   const { s, fs, vs } = useResponsive();
@@ -214,9 +223,9 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
   const handleCheckForUpdates = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    if (!Updates.isEnabled) {
+    if (!isOtaUpdatesSupported()) {
       setUpdateStatus('unavailable');
-      setUpdateMessage('OTA updates are disabled in development / Expo Go builds.');
+      setUpdateMessage('OTA updates are disabled in development / non-EAS builds.');
       showToast('OTA updates require a standalone build');
       return;
     }
@@ -226,7 +235,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setUpdateMessage('Checking EAS Update channel...');
       const checkResult = await Updates.checkForUpdateAsync();
 
-      if (!checkResult.isAvailable) {
+      if (!checkResult?.isAvailable) {
         setUpdateStatus('upToDate');
         setUpdateMessage('You are already running the latest update.');
         showToast('vibe is up to date');
@@ -237,10 +246,14 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
       setUpdateMessage('Update found! Downloading new bundle...');
       const fetchResult = await Updates.fetchUpdateAsync();
 
-      if (fetchResult.isNew) {
+      if (fetchResult?.isNew) {
+        if (!playbackState?.isPlaying) {
+          await Updates.reloadAsync();
+          return;
+        }
         setUpdateStatus('ready');
-        setUpdateMessage('Update downloaded and ready to apply.');
-        showToast('Update ready! Tap Restart to apply');
+        setUpdateMessage('Update downloaded — applies automatically on next launch.');
+        showToast('Update staged for next launch');
       } else {
         setUpdateStatus('upToDate');
         setUpdateMessage('You are already running the latest update.');
@@ -256,6 +269,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
 
   const handleApplyUpdate = async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium).catch(() => {});
+    if (!isOtaUpdatesSupported()) return;
     try {
       await Updates.reloadAsync();
     } catch (e: any) {
@@ -264,12 +278,18 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     }
   };
 
-  const currentChannel = Updates.channel || 'preview';
-  const currentUpdateLabel = Updates.updateId
-    ? `OTA ${Updates.updateId.slice(0, 8)}`
-    : Updates.isEmbeddedLaunch
-      ? 'Embedded Bundle'
-      : 'Development';
+  let currentChannel = 'preview';
+  let currentUpdateLabel = 'Development';
+  try {
+    if (Platform.OS !== 'web' && Updates) {
+      currentChannel = Updates.channel || 'preview';
+      currentUpdateLabel = Updates.updateId
+        ? `OTA ${Updates.updateId.slice(0, 8)}`
+        : Updates.isEmbeddedLaunch
+          ? 'Embedded Bundle'
+          : 'Development';
+    }
+  } catch {}
 
   const handleKeepPlayingToggle = async (val: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ActivityIndicator,
   FlatList,
@@ -13,19 +13,18 @@ import {
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import {
-  Download,
   FileDown,
   FolderPlus,
-  Heart,
   Link2,
   ListMusic,
   Pin,
   Plus,
   Settings as SettingsIcon,
-  Trash2,
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
+import { DownloadsBadge } from '../components/DownloadsBadge';
+import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { useResponsive } from '../hooks/useResponsive';
@@ -34,9 +33,7 @@ import {
   DOWNLOADS_PLAYLIST_ID,
   LIKED_SONGS_PLAYLIST_ID,
   Playlist,
-  PlaylistTrack,
 } from '../types';
-import { PlaylistTrackRow } from './PlaylistDetailScreen';
 import { importPlaylistFromUrl, pickAndParseVibePlaylist } from '../services/vibePlaylistService';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
 
@@ -44,8 +41,6 @@ interface LibraryScreenProps {
   onOpenPlaylist: (playlist: Playlist) => void;
   onOpenSettings?: () => void;
 }
-
-type LibraryTab = 'playlists' | 'liked';
 
 export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   onOpenPlaylist,
@@ -55,12 +50,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     playlists,
     likedTracks,
     downloadedTracks,
-    playbackState,
-    isLiked,
-    toggleLike,
-    playTrack,
-    addToQueue,
-    downloadTrack,
     settings,
     createPlaylist,
     addTrackToPlaylist,
@@ -68,10 +57,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
   } = usePlayer();
   const { colors, isNewYear } = useAppTheme();
   const { width, s, fs, vs, isCompact } = useResponsive();
-  const [activeTab, setActiveTab] = useState<LibraryTab>('playlists');
-  const [likedTrackMenuTarget, setLikedTrackMenuTarget] = useState<PlaylistTrack | null>(null);
-  const likedTracksRef = useRef(likedTracks);
-  likedTracksRef.current = likedTracks;
   const tabHorizontalPad = width < 380 ? s(8) : s(10);
   const tabFontSize = fs(12.5);
   const tabGap = isCompact ? s(6) : s(8);
@@ -99,6 +84,20 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     return [...pinned, ...unpinned];
   }, [userPlaylists, pinnedIdSet]);
 
+  const likedPlaylist = useMemo<Playlist>(
+    () => ({
+      id: LIKED_SONGS_PLAYLIST_ID,
+      name: 'Liked Songs',
+      createdAt: 0,
+      trackCount: likedTracks.length,
+      totalDurationSec: likedTracks.reduce(
+        (sum, t) => sum + (Number.isFinite(t.durationSec) ? t.durationSec : 0),
+        0
+      ),
+    }),
+    [likedTracks]
+  );
+
   const downloadsPlaylist = useMemo<Playlist>(
     () => ({
       id: DOWNLOADS_PLAYLIST_ID,
@@ -111,106 +110,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       ),
     }),
     [downloadedTracks]
-  );
-
-  const likedPlaylistTracks = useMemo<PlaylistTrack[]>(
-    () =>
-      likedTracks.map((t, idx) => ({
-        id: `liked_${t.videoId}`,
-        playlistId: LIKED_SONGS_PLAYLIST_ID,
-        videoId: t.videoId,
-        title: t.title,
-        artist: t.artist,
-        artworkUrl: t.artworkUrl,
-        durationSec: t.durationSec,
-        position: idx,
-      })),
-    [likedTracks]
-  );
-
-  const artSize = s(46);
-  const rowHeight = artSize + 16;
-  const rowPaddingH = s(18);
-  const titleFontSize = fs(14.5);
-  const artistFontSize = fs(12);
-  const currentVideoId = playbackState.currentTrack?.videoId;
-
-  const formatTrackDuration = useCallback((sec: number) => {
-    const safeSec = Number.isFinite(sec) && sec > 0 ? sec : 0;
-    const m = Math.floor(safeSec / 60);
-    const sVal = Math.floor(safeSec % 60);
-    return `${m}:${sVal < 10 ? '0' : ''}${sVal}`;
-  }, []);
-
-  const handlePlayLikedTrack = useCallback(
-    (index: number) => {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-      const list = likedTracksRef.current;
-      if (!list[index]) return;
-      playTrack(list[index], list, index);
-    },
-    [playTrack]
-  );
-
-  const handleToggleLikedTrack = useCallback(
-    (track: PlaylistTrack) => {
-      void toggleLike({
-        videoId: track.videoId,
-        title: track.title,
-        artist: track.artist,
-        artworkUrl: track.artworkUrl,
-        durationSec: track.durationSec,
-      });
-    },
-    [toggleLike]
-  );
-
-  const handleOpenLikedTrackMore = useCallback((track: PlaylistTrack) => {
-    setLikedTrackMenuTarget(track);
-  }, []);
-
-  const likedKeyExtractor = useCallback((item: PlaylistTrack) => item.id, []);
-
-  const getLikedItemLayout = useCallback(
-    (_data: ArrayLike<PlaylistTrack> | null | undefined, index: number) => ({
-      length: rowHeight,
-      offset: rowHeight * index,
-      index,
-    }),
-    [rowHeight]
-  );
-
-  const renderLikedTrackItem = useCallback(
-    ({ item, index }: { item: PlaylistTrack; index: number }) => (
-      <PlaylistTrackRow
-        item={item}
-        index={index}
-        isCurrent={currentVideoId === item.videoId}
-        isLiked={isLiked(item.videoId)}
-        durationLabel={formatTrackDuration(item.durationSec)}
-        artSize={artSize}
-        rowHeight={rowHeight}
-        rowPaddingH={rowPaddingH}
-        titleFontSize={titleFontSize}
-        artistFontSize={artistFontSize}
-        onPlay={handlePlayLikedTrack}
-        onToggleLike={handleToggleLikedTrack}
-        onMore={handleOpenLikedTrackMore}
-      />
-    ),
-    [
-      artSize,
-      artistFontSize,
-      currentVideoId,
-      formatTrackDuration,
-      handleOpenLikedTrackMore,
-      handlePlayLikedTrack,
-      handleToggleLikedTrack,
-      isLiked,
-      rowHeight,
-      rowPaddingH,
-      titleFontSize,
-    ]
   );
 
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
@@ -283,7 +182,23 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
     }
   };
 
-  const renderCoverMosaic = (previews: string[] = []) => {
+  const renderCoverMosaic = (previews: string[] = [], playlistId?: string) => {
+    if (playlistId === LIKED_SONGS_PLAYLIST_ID) {
+      return (
+        <View style={styles.mosaicPlaceholder}>
+          <LikedSongsBadge size={s(64)} borderRadius={s(14)} iconSize={s(28)} />
+        </View>
+      );
+    }
+
+    if (playlistId === DOWNLOADS_PLAYLIST_ID) {
+      return (
+        <View style={styles.mosaicPlaceholder}>
+          <DownloadsBadge size={s(64)} borderRadius={s(14)} iconSize={s(28)} />
+        </View>
+      );
+    }
+
     const distinctPreviews = Array.from(
       new Set(
         (Array.isArray(previews) ? previews : [])
@@ -415,15 +330,14 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setActiveTab('playlists');
             }}
             style={[
               styles.tabButton,
               {
                 paddingVertical: vs(7.5),
                 paddingHorizontal: tabHorizontalPad,
-                backgroundColor: activeTab === 'playlists' ? colors.mauve : colors.surfaceElevated,
-                borderColor: activeTab === 'playlists' ? colors.mauve : colors.borderSubtle,
+                backgroundColor: colors.mauve,
+                borderColor: colors.mauve,
               },
             ]}
             activeOpacity={0.8}
@@ -435,9 +349,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               style={[
                 styles.tabButtonText,
                 {
-                  color: activeTab === 'playlists' ? colors.canvas : colors.textSecondary,
+                  color: colors.canvas,
                   fontSize: tabFontSize,
-                  fontWeight: activeTab === 'playlists' ? '700' : '600',
+                  fontWeight: '700',
                 },
               ]}
             >
@@ -448,15 +362,15 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           <TouchableOpacity
             onPress={() => {
               Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              setActiveTab('liked');
+              onOpenPlaylist(likedPlaylist);
             }}
             style={[
               styles.tabButton,
               {
                 paddingVertical: vs(7.5),
                 paddingHorizontal: tabHorizontalPad,
-                backgroundColor: activeTab === 'liked' ? colors.mauve : colors.surfaceElevated,
-                borderColor: activeTab === 'liked' ? colors.mauve : colors.borderSubtle,
+                backgroundColor: colors.surfaceElevated,
+                borderColor: colors.borderSubtle,
               },
             ]}
             activeOpacity={0.8}
@@ -468,9 +382,9 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               style={[
                 styles.tabButtonText,
                 {
-                  color: activeTab === 'liked' ? colors.canvas : colors.textSecondary,
+                  color: colors.textSecondary,
                   fontSize: tabFontSize,
-                  fontWeight: activeTab === 'liked' ? '700' : '600',
+                  fontWeight: '600',
                 },
               ]}
             >
@@ -509,7 +423,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
         </View>
       </LinearGradient>
 
-      {activeTab === 'playlists' ? (
       <FlatList
         key="library-playlists-grid"
         data={orderedPlaylists}
@@ -552,7 +465,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
               activeOpacity={0.82}
             >
               <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
-                {renderCoverMosaic(item.artworkPreviews)}
+                {renderCoverMosaic(item.artworkPreviews, item.id)}
                 {isPinned && (
                   <View
                     style={[
@@ -608,119 +521,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           ) : undefined
         }
       />
-      ) : (
-        <FlatList
-          key="library-liked-tracks"
-          data={likedPlaylistTracks}
-          keyExtractor={likedKeyExtractor}
-          initialNumToRender={14}
-          maxToRenderPerBatch={10}
-          windowSize={5}
-          removeClippedSubviews={true}
-          getItemLayout={getLikedItemLayout}
-          contentContainerStyle={{ paddingBottom: vs(190), paddingTop: vs(4) }}
-          renderItem={renderLikedTrackItem}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Heart size={s(46)} color={colors.mauve} />
-              <Text style={[styles.emptyTitle, { fontSize: fs(16) }]}>
-                No liked songs yet.
-              </Text>
-              <Text style={[styles.emptySubtitle, { fontSize: fs(13.5) }]}>
-                Tap the heart icon on any track to save it here.
-              </Text>
-            </View>
-          }
-        />
-      )}
-
-      {likedTrackMenuTarget && (
-        <Modal
-          visible={!!likedTrackMenuTarget}
-          transparent
-          animationType="fade"
-          onRequestClose={() => setLikedTrackMenuTarget(null)}
-        >
-          <TouchableWithoutFeedback onPress={() => setLikedTrackMenuTarget(null)}>
-            <View style={styles.trackMenuOverlay}>
-              <TouchableWithoutFeedback>
-                <View style={styles.trackMenuCard}>
-                  <View style={styles.trackMenuHeader}>
-                    <View style={{ flex: 1, marginRight: 12 }}>
-                      <Text style={styles.trackMenuTitle} numberOfLines={1}>
-                        {likedTrackMenuTarget.title}
-                      </Text>
-                      <Text style={styles.trackMenuSubtitle} numberOfLines={1}>
-                        {likedTrackMenuTarget.artist}
-                      </Text>
-                    </View>
-                    <TouchableOpacity onPress={() => setLikedTrackMenuTarget(null)}>
-                      <X size={20} color={Colors.textMuted} />
-                    </TouchableOpacity>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.trackMenuItem}
-                    onPress={() => {
-                      const t = likedTrackMenuTarget;
-                      setLikedTrackMenuTarget(null);
-                      addToQueue({
-                        videoId: t.videoId,
-                        title: t.title,
-                        artist: t.artist,
-                        artworkUrl: t.artworkUrl,
-                        durationSec: t.durationSec,
-                      });
-                      showToast(`Queued "${t.title}"`);
-                    }}
-                  >
-                    <Plus size={18} color={Colors.textSecondary} />
-                    <Text style={styles.trackMenuItemText}>Add to Up Next</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.trackMenuItem}
-                    onPress={() => {
-                      const t = likedTrackMenuTarget;
-                      setLikedTrackMenuTarget(null);
-                      downloadTrack({
-                        videoId: t.videoId,
-                        title: t.title,
-                        artist: t.artist,
-                        artworkUrl: t.artworkUrl,
-                        durationSec: t.durationSec,
-                      });
-                    }}
-                  >
-                    <Download size={18} color={Colors.textSecondary} />
-                    <Text style={styles.trackMenuItemText}>Download for Offline</Text>
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.trackMenuItem}
-                    onPress={() => {
-                      const t = likedTrackMenuTarget;
-                      setLikedTrackMenuTarget(null);
-                      void toggleLike({
-                        videoId: t.videoId,
-                        title: t.title,
-                        artist: t.artist,
-                        artworkUrl: t.artworkUrl,
-                        durationSec: t.durationSec,
-                      });
-                    }}
-                  >
-                    <Trash2 size={18} color="rgba(243, 139, 168, 0.85)" />
-                    <Text style={[styles.trackMenuItemText, { color: Colors.red }]}>
-                      Remove from Liked Songs
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              </TouchableWithoutFeedback>
-            </View>
-          </TouchableWithoutFeedback>
-        </Modal>
-      )}
 
       {/* Import Playlist Modal (Link or .vibe File) */}
       <Modal
