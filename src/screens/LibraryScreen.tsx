@@ -23,8 +23,6 @@ import {
   X,
 } from 'lucide-react-native';
 import * as Haptics from 'expo-haptics';
-import { DownloadsBadge } from '../components/DownloadsBadge';
-import { LikedSongsBadge } from '../components/LikedSongsBadge';
 import { usePlayer } from '../context/PlayerContext';
 import { useAppTheme } from '../hooks/useAppTheme';
 import { useResponsive } from '../hooks/useResponsive';
@@ -48,7 +46,6 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
 }) => {
   const {
     playlists,
-    likedTracks,
     downloadedTracks,
     settings,
     createPlaylist,
@@ -78,28 +75,11 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       ),
     [settings.pinnedPlaylistIds]
   );
-  const pinnedPlaylists = useMemo(
-    () => userPlaylists.filter((pl) => pinnedIdSet.has(pl.id)),
-    [userPlaylists, pinnedIdSet]
-  );
-  const mainPlaylists = useMemo(
-    () => userPlaylists.filter((pl) => !pinnedIdSet.has(pl.id)),
-    [userPlaylists, pinnedIdSet]
-  );
-
-  const likedSongsPlaylist = useMemo<Playlist>(
-    () => ({
-      id: LIKED_SONGS_PLAYLIST_ID,
-      name: 'Liked Songs',
-      createdAt: 0,
-      trackCount: likedTracks.length,
-      totalDurationSec: likedTracks.reduce(
-        (sum, t) => sum + (Number.isFinite(t.durationSec) ? t.durationSec : 0),
-        0
-      ),
-    }),
-    [likedTracks]
-  );
+  const orderedPlaylists = useMemo(() => {
+    const pinned = userPlaylists.filter((pl) => pinnedIdSet.has(pl.id));
+    const unpinned = userPlaylists.filter((pl) => !pinnedIdSet.has(pl.id));
+    return [...pinned, ...unpinned];
+  }, [userPlaylists, pinnedIdSet]);
 
   const downloadsPlaylist = useMemo<Playlist>(
     () => ({
@@ -372,7 +352,7 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
       {/* Playlists Grid */}
       <FlatList
         key="library-playlists-grid"
-        data={mainPlaylists}
+        data={orderedPlaylists}
         keyExtractor={(item) => item.id}
         numColumns={2}
         initialNumToRender={8}
@@ -384,177 +364,71 @@ export const LibraryScreen: React.FC<LibraryScreenProps> = ({
           { paddingHorizontal: s(18), paddingBottom: vs(190), paddingTop: vs(8) },
         ]}
         ListHeaderComponent={
-          <View style={{ marginBottom: vs(10) }}>
-            {/* 1. Quick Access (Liked Songs & Downloads permanently at top) */}
-            <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12), marginBottom: vs(8) }]}>
-              Quick Access
-            </Text>
-            <View style={[styles.sectionRow, { gap: s(8), marginBottom: vs(16) }]}>
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onOpenPlaylist(likedSongsPlaylist);
-                }}
-                style={[
-                  styles.collectionTile,
-                  {
-                    height: s(54),
-                    borderRadius: s(12),
-                    backgroundColor: colors.surface,
-                    borderColor: colors.borderSubtle,
-                  },
-                ]}
-                activeOpacity={0.82}
-              >
-                <LikedSongsBadge size={s(52)} borderRadius={0} iconSize={s(20)} />
-                <View style={styles.collectionMeta}>
-                  <Text
-                    style={[styles.collectionTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    ellipsizeMode="tail"
-                  >
-                    Liked Songs
-                  </Text>
-                  <Text style={[styles.collectionSub, { color: colors.textSecondary, fontSize: fs(11) }]} numberOfLines={1}>
-                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                onPress={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  onOpenPlaylist(downloadsPlaylist);
-                }}
-                style={[
-                  styles.collectionTile,
-                  {
-                    height: s(54),
-                    borderRadius: s(12),
-                    backgroundColor: colors.surface,
-                    borderColor: colors.borderSubtle,
-                  },
-                ]}
-                activeOpacity={0.82}
-              >
-                <DownloadsBadge size={s(52)} borderRadius={0} iconSize={s(20)} />
-                <View style={styles.collectionMeta}>
-                  <Text
-                    style={[styles.collectionTitle, { color: colors.textPrimary, fontSize: fs(13) }]}
-                    numberOfLines={1}
-                    adjustsFontSizeToFit
-                    minimumFontScale={0.75}
-                    ellipsizeMode="tail"
-                  >
-                    Downloads
-                  </Text>
-                  <Text style={[styles.collectionSub, { color: colors.textSecondary, fontSize: fs(11) }]} numberOfLines={1}>
-                    {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-            </View>
-
-            {/* 2. Pinned (Strictly user-pinned playlists only) */}
-            {pinnedPlaylists.length > 0 && (
-              <View style={{ marginBottom: vs(14) }}>
-                <View style={[styles.sectionHeaderRow, { marginBottom: vs(8) }]}>
-                  <Pin size={s(13)} color={colors.mauve} />
-                  <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12) }]}>
-                    Pinned
-                  </Text>
-                </View>
-                <View style={styles.pinnedGrid}>
-                  {pinnedPlaylists.map((item) => (
-                    <TouchableOpacity
-                      key={item.id}
-                      onPress={() => {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                        onOpenPlaylist(item);
-                      }}
-                      style={[
-                        styles.card,
-                        {
-                          backgroundColor: colors.surface,
-                          borderColor: colors.borderAccent,
-                          padding: s(10),
-                          borderRadius: s(14),
-                          marginBottom: s(10),
-                        },
-                      ]}
-                      activeOpacity={0.82}
-                    >
-                      <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
-                        {renderCoverMosaic(item.artworkPreviews)}
-                      </View>
-                      <Text
-                        style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
-                        numberOfLines={1}
-                        adjustsFontSizeToFit
-                        minimumFontScale={0.75}
-                        ellipsizeMode="tail"
-                      >
-                        {item.name}
-                      </Text>
-                      <Text style={[styles.playlistMeta, { color: colors.textSecondary, fontSize: fs(11.5) }]}>
-                        {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
-                        {(item.totalDurationSec || 0) > 0
-                          ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
-                          : ''}
-                      </Text>
-                    </TouchableOpacity>
-                  ))}
-                </View>
-              </View>
-            )}
-
-            {/* 3. Your Playlists (Remaining unpinned user playlists) */}
-            {mainPlaylists.length > 0 && (
+          orderedPlaylists.length > 0 ? (
+            <View style={{ marginBottom: vs(10) }}>
               <Text style={[styles.sectionLabel, { color: colors.textSecondary, fontSize: fs(12), marginBottom: vs(2) }]}>
                 Your Playlists
               </Text>
-            )}
-          </View>
-        }
-        renderItem={({ item }) => (
-          <TouchableOpacity
-            onPress={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-              onOpenPlaylist(item);
-            }}
-            style={[
-              styles.card,
-              {
-                backgroundColor: colors.surface,
-                borderColor: colors.borderSubtle,
-                padding: s(10),
-                borderRadius: s(14),
-              },
-            ]}
-            activeOpacity={0.82}
-          >
-            <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
-              {renderCoverMosaic(item.artworkPreviews)}
             </View>
-            <Text
-              style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
-              numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.75}
-              ellipsizeMode="tail"
+          ) : undefined
+        }
+        renderItem={({ item }) => {
+          const isPinned = pinnedIdSet.has(item.id);
+          return (
+            <TouchableOpacity
+              onPress={() => {
+                Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+                onOpenPlaylist(item);
+              }}
+              style={[
+                styles.card,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: isPinned ? colors.borderAccent : colors.borderSubtle,
+                  padding: s(10),
+                  borderRadius: s(14),
+                },
+              ]}
+              activeOpacity={0.82}
             >
-              {item.name}
-            </Text>
-            <Text style={[styles.playlistMeta, { color: colors.textSecondary, fontSize: fs(11.5) }]}>
-              {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
-              {(item.totalDurationSec || 0) > 0
-                ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
-                : ''}
-            </Text>
-          </TouchableOpacity>
-        )}
+              <View style={[styles.coverWrapper, { borderRadius: s(10), marginBottom: vs(9) }]} pointerEvents="none">
+                {renderCoverMosaic(item.artworkPreviews)}
+                {isPinned && (
+                  <View
+                    style={[
+                      styles.pinBadge,
+                      {
+                        top: s(6),
+                        right: s(6),
+                        backgroundColor: colors.surfaceOverlay,
+                        borderColor: colors.borderAccent,
+                        borderRadius: s(999),
+                        padding: s(5),
+                      },
+                    ]}
+                  >
+                    <Pin size={s(11)} color={colors.mauve} fill={colors.mauve} />
+                  </View>
+                )}
+              </View>
+              <Text
+                style={[styles.playlistName, { color: colors.textPrimary, fontSize: fs(14) }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.75}
+                ellipsizeMode="tail"
+              >
+                {item.name}
+              </Text>
+              <Text style={[styles.playlistMeta, { color: colors.textSecondary, fontSize: fs(11.5) }]}>
+                {item.trackCount || 0} {(item.trackCount || 0) === 1 ? 'track' : 'tracks'}
+                {(item.totalDurationSec || 0) > 0
+                  ? ` • ${formatTotalDuration(item.totalDurationSec || 0)}`
+                  : ''}
+              </Text>
+            </TouchableOpacity>
+          );
+        }}
         ListEmptyComponent={
           userPlaylists.length === 0 ? (
             <View style={styles.emptyContainer}>
@@ -780,42 +654,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     overflow: 'hidden',
   },
-  sectionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  collectionTile: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  collectionMeta: {
-    flex: 1,
-    paddingHorizontal: 10,
-  },
-  collectionTitle: {
-    fontWeight: '700',
-  },
-  collectionSub: {
-    marginTop: 1,
-  },
-  sectionHeaderRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
   sectionLabel: {
     fontWeight: '600',
     letterSpacing: 0.3,
   },
-  pinnedGrid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
+  pinBadge: {
+    position: 'absolute',
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   coverWrapper: {
+    position: 'relative',
     width: '100%',
     aspectRatio: 1,
     overflow: 'hidden',
