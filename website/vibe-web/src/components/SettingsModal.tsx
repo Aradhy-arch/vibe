@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { SeekStep } from '../types';
+import { getActiveEvent } from '../utils/eventCycler';
 import { VibeLogo } from './VibeLogo';
 
 interface ConfirmDialogState {
@@ -42,6 +43,7 @@ export const SettingsModal: React.FC = () => {
     cloudUser,
     lastSyncedAt,
     isSyncing,
+    cloudSyncStatus,
     signInWithGoogle,
     signOut,
     triggerCloudSync,
@@ -64,6 +66,7 @@ export const SettingsModal: React.FC = () => {
   if (!isSettingsOpen) return null;
 
   const seekOptions: SeekStep[] = [5, 10, 15];
+  const activeEvent = getActiveEvent();
 
   return (
     <div
@@ -97,10 +100,8 @@ export const SettingsModal: React.FC = () => {
           <div className="setting-card">
             <div className="setting-main-row">
               <div className="setting-text-group">
-                <div className="setting-label">New Year 2027 Theme</div>
-                <div className="setting-desc">
-                  Catppuccin Mocha Mauve with firework bursts, star twinkles &amp; gold confetti.
-                </div>
+                <div className="setting-label">{activeEvent.themeLabel}</div>
+                <div className="setting-desc">{activeEvent.themeDesc}</div>
               </div>
               <button
                 type="button"
@@ -108,7 +109,7 @@ export const SettingsModal: React.FC = () => {
                 onClick={toggleNewYearTheme}
                 role="switch"
                 aria-checked={newYearTheme}
-                aria-label="New Year 2027 Theme"
+                aria-label={activeEvent.themeLabel}
               >
                 <span className="vibe-switch-thumb" />
               </button>
@@ -226,8 +227,23 @@ export const SettingsModal: React.FC = () => {
           </div>
 
           <div className="setting-card">
-            <div className="setting-label">
-              {cloudUser ? 'Connected to Google' : 'Offline Local Mode'}
+            <div className="setting-main-row" style={{ marginBottom: 4 }}>
+              <div className="setting-label">
+                {cloudUser ? 'Connected to Google' : 'Offline Local Mode'}
+              </div>
+              {cloudUser && (
+                <span
+                  className={`cloud-status-pill ${
+                    cloudSyncStatus === 'synced' && !isSyncing ? 'synced' : ''
+                  }`}
+                >
+                  {isSyncing || cloudSyncStatus === 'syncing'
+                    ? 'Syncing...'
+                    : cloudSyncStatus === 'error'
+                      ? 'Sync paused'
+                      : 'Cloud Save synced'}
+                </span>
+              )}
             </div>
             <div className="setting-desc">
               {cloudUser

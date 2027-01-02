@@ -15,11 +15,12 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import { usePlaybackProgress, usePlayer } from '../context/PlayerContext';
+import { getActiveEvent } from '../utils/eventCycler';
 import { formatMs } from '../utils/format';
+import { DraggableQueueList } from './DraggableQueueList';
 import { LyricsContent } from './LyricsDrawer';
 import { SongArtwork } from './SongArtwork';
 import { TrackMenuModal } from './TrackMenuModal';
@@ -76,6 +77,7 @@ export const NowPlayingSheet: React.FC = () => {
     isLiked,
     toggleLike,
     removeFromQueue,
+    reorderQueue,
     clearQueue,
     sleepTimerMode,
     sleepTimerRemainingSec,
@@ -105,6 +107,7 @@ export const NowPlayingSheet: React.FC = () => {
   if (!isNowPlayingOpen || !currentTrack) return null;
 
   const liked = isLiked(currentTrack.videoId);
+  const activeEvent = getActiveEvent();
   const safeQueueIndex = Math.max(0, queueIndex || 0);
   const upNextTracks = queue.slice(safeQueueIndex + 1);
 
@@ -133,9 +136,9 @@ export const NowPlayingSheet: React.FC = () => {
           <div className="np-header-center">
             <div className="np-grabber" />
             <div className="np-overline-row">
-              {newYearTheme && <Sparkles size={10} className="gold-icon" />}
-              <span className="np-overline">{newYearTheme ? '2027 • PLAYING NOW' : 'PLAYING NOW'}</span>
-              {newYearTheme && <Sparkles size={10} className="gold-icon" />}
+              {newYearTheme && activeEvent.isFestive && <Sparkles size={10} className="gold-icon" />}
+              <span className="np-overline">{activeEvent.nowPlayingOverline}</span>
+              {newYearTheme && activeEvent.isFestive && <Sparkles size={10} className="gold-icon" />}
             </div>
             <div className="np-source">{isLoading ? 'Loading audio...' : 'Studio Audio'}</div>
           </div>
@@ -194,32 +197,14 @@ export const NowPlayingSheet: React.FC = () => {
                 </div>
               ) : (
                 <div className="np-queue-scroll custom-scrollbar">
-                  {upNextTracks.map((t, idx) => {
-                    const actualIdx = safeQueueIndex + 1 + idx;
-                    return (
-                      <div key={`${t.videoId}_${idx}`} className="np-queue-row">
-                        <button
-                          type="button"
-                          className="np-queue-main"
-                          onClick={() => void playTrack(t, queue, actualIdx)}
-                        >
-                          <SongArtwork uri={t.artworkUrl} alt={t.title} size={42} radius={8} />
-                          <div className="min-w-0" style={{ flex: 1, textAlign: 'left' }}>
-                            <div className="truncate font-semibold">{t.title}</div>
-                            <div className="truncate text-sub">{t.artist}</div>
-                          </div>
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          onClick={() => removeFromQueue(actualIdx)}
-                          aria-label="Remove from queue"
-                        >
-                          <Trash2 size={15} />
-                        </button>
-                      </div>
-                    );
-                  })}
+                  <DraggableQueueList
+                    tracks={upNextTracks}
+                    baseQueueIndex={safeQueueIndex + 1}
+                    compact
+                    onPlayTrack={(t, actualIdx) => void playTrack(t, queue, actualIdx)}
+                    onReorder={reorderQueue}
+                    onRemove={removeFromQueue}
+                  />
                 </div>
               )}
             </div>

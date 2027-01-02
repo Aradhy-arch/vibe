@@ -83,7 +83,7 @@ interface PlaylistTrackRowProps {
   onMore: (track: PlaylistTrack, index: number) => void;
 }
 
-const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
+export const PlaylistTrackRow = React.memo<PlaylistTrackRowProps>(
   ({
     item,
     index,

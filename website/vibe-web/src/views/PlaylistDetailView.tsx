@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Download,
@@ -7,24 +7,30 @@ import {
   ListMusic,
   Loader2,
   MoreVertical,
+  Pin,
   Play,
   Shuffle,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import { DownloadsBadge, LikedSongsBadge } from '../components/CollectionBadges';
 import { PlaylistCollage } from '../components/PlaylistCollage';
-import { SongArtwork } from '../components/SongArtwork';
 import { TrackMenuModal } from '../components/TrackMenuModal';
+import { VirtualizedTrackList } from '../components/VirtualizedTrackList';
 import { usePlayer } from '../context/PlayerContext';
 import {
   exportPlaylistAsVibeJson,
   importPlaylistFromUrl,
   readVibeFile,
 } from '../services/vibePlaylistService';
-import { Track } from '../types';
+import {
+  DOWNLOADS_PLAYLIST_ID,
+  LIKED_PLAYLIST_ID,
+  Track,
+} from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
-import { formatDuration, formatTotalDuration } from '../utils/format';
+import { formatTotalDuration } from '../utils/format';
 
 export const PlaylistDetailView: React.FC = () => {
   const {
@@ -32,6 +38,7 @@ export const PlaylistDetailView: React.FC = () => {
     openPlaylist,
     playlists,
     likedTracks,
+    downloadedTracks,
     playback,
     playTrack,
     renamePlaylist,
@@ -39,12 +46,20 @@ export const PlaylistDetailView: React.FC = () => {
     addTrackToPlaylist,
     removeTrackFromPlaylist,
     reorderPlaylistTracks,
+    isLiked,
     toggleLike,
+    removeDownload,
+    isPlaylistPinned,
+    togglePinPlaylist,
     showToast,
   } = usePlayer();
 
-  const isLikedView = selectedPlaylistId === '__liked__';
-  const playlist = playlists.find((p) => p.id === selectedPlaylistId) || null;
+  const isLikedView = selectedPlaylistId === LIKED_PLAYLIST_ID;
+  const isDownloadsView = selectedPlaylistId === DOWNLOADS_PLAYLIST_ID;
+  const isSpecialCollection = isLikedView || isDownloadsView;
+  const playlist = !isSpecialCollection
+    ? playlists.find((p) => p.id === selectedPlaylistId) || null
+    : null;
 
   const [isEditingTitle, setIsEditingTitle] = useState(false);
   const [titleDraft, setTitleDraft] = useState(playlist?.name || '');
@@ -55,6 +70,14 @@ export const PlaylistDetailView: React.FC = () => {
   const [isImportingLink, setIsImportingLink] = useState(false);
   const importInputRef = useRef<HTMLInputElement | null>(null);
   const playlistMenuRef = useRef<HTMLDivElement | null>(null);
+
+  const tracks: Track[] = isLikedView
+    ? likedTracks
+    : isDownloadsView
+      ? downloadedTracks
+      : playlist?.tracks || [];
+  const tracksRef = useRef(tracks);
+  tracksRef.current = tracks;
 
   useEffect(() => {
     setIsEditingTitle(false);
@@ -84,7 +107,27 @@ export const PlaylistDetailView: React.FC = () => {
     };
   }, [isPlaylistMenuOpen]);
 
-  if (!isLikedView && !playlist) {
+  const handlePlayAtIndex = useCallback(
+    (index: number) => {
+      const list = tracksRef.current;
+      if (!list[index]) return;
+      void playTrack(list[index], list, index);
+    },
+    [playTrack]
+  );
+
+  const handleToggleTrackLike = useCallback(
+    (track: Track) => {
+      toggleLike(track);
+    },
+    [toggleLike]
+  );
+
+  const handleOpenTrackMenu = useCallback((track: Track, index: number) => {
+    setMenuTarget({ track, index });
+  }, []);
+
+  if (!isSpecialCollection && !playlist) {
     return (
       <div className="vibe-page-body">
         <button type="button" className="btn-secondary btn-sm" onClick={() => openPlaylist(null)}>
@@ -96,8 +139,12 @@ export const PlaylistDetailView: React.FC = () => {
     );
   }
 
-  const tracks: Track[] = isLikedView ? likedTracks : playlist!.tracks;
-  const displayTitle = isLikedView ? 'Liked Songs' : playlist!.name;
+  const displayTitle = isLikedView
+    ? 'Liked Songs'
+    : isDownloadsView
+      ? 'Downloads'
+      : playlist!.name;
+  const isPinned = !isSpecialCollection && playlist ? isPlaylistPinned(playlist.id) : false;
 
   const handlePlayAll = () => {
     if (tracks.length === 0) return;
@@ -161,7 +208,7 @@ export const PlaylistDetailView: React.FC = () => {
   return (
     <div className="vibe-page">
       <header className="detail-hero-gradient">
-        <div className="detail-top-bar">
+        <div className="detail-top-bar" style={{ justifyContent: 'space-between' }}>
           <button
             type="button"
             className="icon-circle"
@@ -170,17 +217,35 @@ export const PlaylistDetailView: React.FC = () => {
           >
             <ArrowLeft size={20} />
           </button>
+
+          {!isSpecialCollection && playlist && (
+            <button
+              type="button"
+              className={`pin-pill-btn ${isPinned ? 'active' : ''}`}
+              onClick={() => togglePinPlaylist(playlist.id)}
+              aria-label={isPinned ? 'Unpin playlist from Home' : 'Pin playlist to Home'}
+            >
+              <Pin size={14} fill={isPinned ? 'currentColor' : 'none'} />
+              <span>{isPinned ? 'Pinned to Home' : 'Pin to Home'}</span>
+            </button>
+          )}
         </div>
 
-        {/* Hero Cover Mosaic (single cover vs 2x2 deduplicated collage) */}
+        {/* Hero Cover Mosaic */}
         <div className="detail-hero-layout">
           <div className="detail-cover-wrap">
-            <PlaylistCollage tracks={tracks} size={184} radius={16} isLikedCollection={isLikedView} />
+            {isLikedView ? (
+              <LikedSongsBadge size={184} radius={16} iconSize={64} />
+            ) : isDownloadsView ? (
+              <DownloadsBadge size={184} radius={16} iconSize={64} />
+            ) : (
+              <PlaylistCollage tracks={tracks} size={184} radius={16} />
+            )}
           </div>
 
           <div className="detail-info-row">
             <div className="min-w-0" style={{ flex: 1 }}>
-              {!isLikedView && isEditingTitle ? (
+              {!isSpecialCollection && isEditingTitle ? (
                 <input
                   type="text"
                   className="vibe-input detail-title-input"
@@ -193,7 +258,7 @@ export const PlaylistDetailView: React.FC = () => {
               ) : (
                 <div className="detail-title-row">
                   <h1 className="detail-title">{displayTitle}</h1>
-                  {!isLikedView && playlist && (
+                  {!isSpecialCollection && playlist && (
                     <button
                       type="button"
                       className="icon-btn"
@@ -211,7 +276,12 @@ export const PlaylistDetailView: React.FC = () => {
 
               <div className="detail-subtitle">
                 {tracks.length} {tracks.length === 1 ? 'song' : 'songs'} •{' '}
-                {isLikedView ? 'Synced collection' : 'Custom playlist'} • {formatTotalDuration(tracks)}
+                {isLikedView
+                  ? 'Synced collection'
+                  : isDownloadsView
+                    ? 'Offline saved collection'
+                    : 'Custom playlist'}{' '}
+                • {formatTotalDuration(tracks)}
               </div>
             </div>
 
@@ -264,8 +334,21 @@ export const PlaylistDetailView: React.FC = () => {
                       <span>Export .vibe</span>
                     </button>
 
-                    {!isLikedView && playlist && (
+                    {!isSpecialCollection && playlist && (
                       <>
+                        <button
+                          type="button"
+                          className="detail-dropdown-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setIsPlaylistMenuOpen(false);
+                            togglePinPlaylist(playlist.id);
+                          }}
+                        >
+                          <Pin size={15} />
+                          <span>{isPinned ? 'Unpin from Home' : 'Pin to Home'}</span>
+                        </button>
+
                         <button
                           type="button"
                           className="detail-dropdown-item"
@@ -321,52 +404,34 @@ export const PlaylistDetailView: React.FC = () => {
         {tracks.length === 0 ? (
           <div className="vibe-empty-card">
             <ListMusic size={44} className="muted-icon" />
-            <div className="vibe-empty-title">This playlist has no songs yet.</div>
+            <div className="vibe-empty-title">
+              {isDownloadsView
+                ? 'No downloaded songs yet.'
+                : isLikedView
+                  ? 'No liked songs yet.'
+                  : 'This playlist has no songs yet.'}
+            </div>
             <div className="vibe-empty-text">
-              Search for tracks, import a Spotify link, or load a .vibe file above.
+              {isDownloadsView
+                ? 'Save songs from the track menu to keep them in Downloads.'
+                : isLikedView
+                  ? 'Tap the heart on any track to add it to Liked Songs.'
+                  : 'Search for tracks, import a Spotify link, or load a .vibe file above.'}
             </div>
           </div>
         ) : (
-          <div className="detail-track-list">
-            {tracks.map((track, idx) => {
-              const isCurrent = playback.currentTrack?.videoId === track.videoId;
-              return (
-                <div
-                  key={`${track.videoId}_${idx}`}
-                  className={`detail-track-row ${isCurrent ? 'active' : ''}`}
-                >
-                  <button
-                    type="button"
-                    className="detail-track-main"
-                    onClick={() => void playTrack(track, tracks, idx)}
-                  >
-                    <SongArtwork uri={track.artworkUrl} alt={track.title} size={46} radius={8} />
-                    <div className="min-w-0" style={{ flex: 1, textAlign: 'left' }}>
-                      <div className={`detail-track-title truncate ${isCurrent ? 'active' : ''}`}>
-                        {track.title}
-                      </div>
-                      <div className="detail-track-artist truncate">
-                        {track.artist} • {formatDuration(track.durationSec)}
-                      </div>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setMenuTarget({ track, index: idx })}
-                    aria-label={`More options for ${track.title}`}
-                  >
-                    <MoreVertical size={18} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
+          <VirtualizedTrackList
+            tracks={tracks}
+            currentVideoId={playback.currentTrack?.videoId}
+            isLiked={isLiked}
+            onPlay={handlePlayAtIndex}
+            onToggleLike={handleToggleTrackLike}
+            onAction={handleOpenTrackMenu}
+          />
         )}
       </div>
 
-      {!isLikedView && playlist && (
+      {!isSpecialCollection && playlist && (
         <input
           ref={importInputRef}
           type="file"
@@ -423,12 +488,12 @@ export const PlaylistDetailView: React.FC = () => {
         track={menuTarget?.track || null}
         onClose={() => setMenuTarget(null)}
         onMoveUp={
-          !isLikedView && playlist && menuTarget && menuTarget.index > 0
+          !isSpecialCollection && playlist && menuTarget && menuTarget.index > 0
             ? () => reorderPlaylistTracks(playlist.id, menuTarget.index, menuTarget.index - 1)
             : undefined
         }
         onMoveDown={
-          !isLikedView && playlist && menuTarget && menuTarget.index < tracks.length - 1
+          !isSpecialCollection && playlist && menuTarget && menuTarget.index < tracks.length - 1
             ? () => reorderPlaylistTracks(playlist.id, menuTarget.index, menuTarget.index + 1)
             : undefined
         }
@@ -436,6 +501,7 @@ export const PlaylistDetailView: React.FC = () => {
           menuTarget
             ? () => {
                 if (isLikedView) toggleLike(menuTarget.track);
+                else if (isDownloadsView) removeDownload(menuTarget.track.videoId);
                 else if (playlist) removeTrackFromPlaylist(playlist.id, menuTarget.track.videoId);
               }
             : undefined

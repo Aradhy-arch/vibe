@@ -1,44 +1,80 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDownToLine,
   FileDown,
   FolderPlus,
   Heart,
   Link2,
   Loader2,
+  Pin,
   Play,
   Plus,
   Settings as SettingsIcon,
   Shuffle,
-  Trash2,
   X,
 } from 'lucide-react';
+import { DownloadsBadge, LikedSongsBadge } from '../components/CollectionBadges';
 import { PlaylistCollage } from '../components/PlaylistCollage';
-import { SongArtwork } from '../components/SongArtwork';
+import { TrackMenuModal } from '../components/TrackMenuModal';
+import { VirtualizedTrackList } from '../components/VirtualizedTrackList';
 import { usePlayer } from '../context/PlayerContext';
 import { importPlaylistFromUrl, readVibeFile } from '../services/vibePlaylistService';
+import {
+  DOWNLOADS_PLAYLIST_ID,
+  LIKED_PLAYLIST_ID,
+  Track,
+} from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
-import { formatDuration, formatTotalDuration } from '../utils/format';
+import { formatTotalDuration } from '../utils/format';
+
+type LibraryTab = 'playlists' | 'downloaded' | 'liked';
 
 export const LibraryView: React.FC = () => {
   const {
     playlists,
+    pinnedPlaylistIds,
     likedTracks,
+    downloadedTracks,
     playback,
     openPlaylist,
     createPlaylist,
     playTrack,
+    isLiked,
     toggleLike,
+    removeDownload,
     setSettingsOpen,
     showToast,
   } = usePlayer();
 
-  const [activeTab, setActiveTab] = useState<'playlists' | 'liked'>('playlists');
+  const [activeTab, setActiveTab] = useState<LibraryTab>('playlists');
   const [isCreating, setIsCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [isImportOpen, setIsImportOpen] = useState(false);
   const [importLink, setImportLink] = useState('');
   const [isImportingLink, setIsImportingLink] = useState(false);
+  const [menuTrack, setMenuTrack] = useState<Track | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const likedTracksRef = useRef(likedTracks);
+  likedTracksRef.current = likedTracks;
+  const downloadedTracksRef = useRef(downloadedTracks);
+  downloadedTracksRef.current = downloadedTracks;
+
+  const userPlaylists = useMemo(
+    () =>
+      playlists.filter(
+        (pl) => pl.id !== LIKED_PLAYLIST_ID && pl.id !== DOWNLOADS_PLAYLIST_ID
+      ),
+    [playlists]
+  );
+
+  const pinnedIdSet = useMemo(() => new Set(pinnedPlaylistIds), [pinnedPlaylistIds]);
+
+  const orderedPlaylists = useMemo(() => {
+    const pinned = userPlaylists.filter((pl) => pinnedIdSet.has(pl.id));
+    const unpinned = userPlaylists.filter((pl) => !pinnedIdSet.has(pl.id));
+    return [...pinned, ...unpinned];
+  }, [userPlaylists, pinnedIdSet]);
 
   const handleCreate = (e: React.FormEvent) => {
     e.preventDefault();
@@ -88,6 +124,44 @@ export const LibraryView: React.FC = () => {
     }
   };
 
+  const handlePlayLikedAt = useCallback(
+    (index: number) => {
+      const list = likedTracksRef.current;
+      if (!list[index]) return;
+      void playTrack(list[index], list, index);
+    },
+    [playTrack]
+  );
+
+  const handlePlayDownloadedAt = useCallback(
+    (index: number) => {
+      const list = downloadedTracksRef.current;
+      if (!list[index]) return;
+      void playTrack(list[index], list, index);
+    },
+    [playTrack]
+  );
+
+  const handleToggleTrackLike = useCallback(
+    (track: Track) => {
+      toggleLike(track);
+    },
+    [toggleLike]
+  );
+
+  const handleOpenMenu = useCallback((track: Track) => {
+    setMenuTrack(track);
+  }, []);
+
+  const handleRemoveDownload = useCallback(
+    (track: Track) => {
+      removeDownload(track.videoId);
+    },
+    [removeDownload]
+  );
+
+  const currentVideoId = playback.currentTrack?.videoId;
+
   return (
     <div className="vibe-page">
       <header className="library-top-gradient">
@@ -123,16 +197,29 @@ export const LibraryView: React.FC = () => {
           </div>
         </div>
 
-        <div className="library-tab-bar">
+        <div className="library-tab-bar" role="tablist" aria-label="Library filters">
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'playlists'}
             className={`library-tab-btn ${activeTab === 'playlists' ? 'active' : ''}`}
             onClick={() => setActiveTab('playlists')}
           >
-            Playlists ({playlists.length})
+            Playlists ({userPlaylists.length})
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={activeTab === 'downloaded'}
+            className={`library-tab-btn ${activeTab === 'downloaded' ? 'active' : ''}`}
+            onClick={() => setActiveTab('downloaded')}
+          >
+            Downloaded ({downloadedTracks.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'liked'}
             className={`library-tab-btn ${activeTab === 'liked' ? 'active' : ''}`}
             onClick={() => setActiveTab('liked')}
           >
@@ -166,7 +253,7 @@ export const LibraryView: React.FC = () => {
         )}
 
         {activeTab === 'playlists' ? (
-          playlists.length === 0 ? (
+          orderedPlaylists.length === 0 ? (
             <div className="vibe-empty-card">
               <FolderPlus size={44} className="muted-icon" />
               <div className="vibe-empty-title">No Playlists Yet</div>
@@ -182,23 +269,92 @@ export const LibraryView: React.FC = () => {
               </button>
             </div>
           ) : (
-            <div className="library-playlist-grid">
-              {playlists.map((pl) => (
-                <button
-                  key={pl.id}
-                  type="button"
-                  className="library-pl-card"
-                  onClick={() => openPlaylist(pl.id)}
-                >
-                  <div className="library-pl-cover">
-                    <PlaylistCollage tracks={pl.tracks} size={180} radius={10} />
+            <div className="library-playlists-wrap">
+              <div className="library-section-label">Your Playlists</div>
+              <div className="library-playlist-grid">
+                {orderedPlaylists.map((pl) => {
+                  const isPinned = pinnedIdSet.has(pl.id);
+                  return (
+                    <button
+                      key={pl.id}
+                      type="button"
+                      className={`library-pl-card ${isPinned ? 'pinned' : ''}`}
+                      onClick={() => openPlaylist(pl.id)}
+                    >
+                      <div className="library-pl-cover">
+                        <PlaylistCollage tracks={pl.tracks} size={180} radius={10} />
+                        {isPinned && (
+                          <span className="library-pin-badge" title="Pinned to Home">
+                            <Pin size={12} fill="currentColor" />
+                          </span>
+                        )}
+                      </div>
+                      <div className="library-pl-name truncate">{pl.name}</div>
+                      <div className="library-pl-meta">
+                        {pl.tracks.length} {pl.tracks.length === 1 ? 'song' : 'songs'} •{' '}
+                        {formatTotalDuration(pl.tracks)}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )
+        ) : activeTab === 'downloaded' ? (
+          downloadedTracks.length === 0 ? (
+            <div className="vibe-empty-card">
+              <ArrowDownToLine size={44} className="muted-icon" />
+              <div className="vibe-empty-title">No Downloaded Songs Yet</div>
+              <div className="vibe-empty-text">
+                Use the track menu on any song to save it to your Downloads collection.
+              </div>
+            </div>
+          ) : (
+            <div className="liked-tab-wrap">
+              <div className="liked-hero-banner">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <DownloadsBadge size={44} radius={10} iconSize={20} />
+                  <div>
+                    <div className="liked-hero-title">Downloads</div>
+                    <div className="liked-hero-sub">
+                      {downloadedTracks.length}{' '}
+                      {downloadedTracks.length === 1 ? 'track' : 'tracks'} saved
+                    </div>
                   </div>
-                  <div className="library-pl-name truncate">{pl.name}</div>
-                  <div className="library-pl-meta">
-                    {pl.tracks.length} songs • {formatTotalDuration(pl.tracks)}
-                  </div>
-                </button>
-              ))}
+                </div>
+                <div className="liked-hero-actions">
+                  <button
+                    type="button"
+                    className="icon-circle"
+                    onClick={() => {
+                      const shuffled = [...downloadedTracks].sort(() => Math.random() - 0.5);
+                      void playTrack(shuffled[0], shuffled, 0);
+                    }}
+                    aria-label="Shuffle downloads"
+                  >
+                    <Shuffle size={17} />
+                  </button>
+                  <button
+                    type="button"
+                    className="hero-play-circle"
+                    onClick={() => void playTrack(downloadedTracks[0], downloadedTracks, 0)}
+                    aria-label="Play downloads"
+                  >
+                    <Play size={19} fill="currentColor" style={{ marginLeft: 2 }} />
+                  </button>
+                </div>
+              </div>
+
+              <VirtualizedTrackList
+                tracks={downloadedTracks}
+                currentVideoId={currentVideoId}
+                isLiked={isLiked}
+                onPlay={handlePlayDownloadedAt}
+                onToggleLike={handleToggleTrackLike}
+                onAction={handleRemoveDownload}
+                actionKind="remove"
+                actionAriaLabel="Remove from Downloads"
+              />
             </div>
           )
         ) : likedTracks.length === 0 ? (
@@ -212,10 +368,13 @@ export const LibraryView: React.FC = () => {
         ) : (
           <div className="liked-tab-wrap">
             <div className="liked-hero-banner">
-              <div>
-                <div className="liked-hero-title">Liked Songs</div>
-                <div className="liked-hero-sub">
-                  {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'} synced
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <LikedSongsBadge size={44} radius={10} iconSize={20} />
+                <div>
+                  <div className="liked-hero-title">Liked Songs</div>
+                  <div className="liked-hero-sub">
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'} synced
+                  </div>
                 </div>
               </div>
               <div className="liked-hero-actions">
@@ -241,43 +400,19 @@ export const LibraryView: React.FC = () => {
               </div>
             </div>
 
-            <div className="search-results-list">
-              {likedTracks.map((track, idx) => {
-                const isCurrent = playback.currentTrack?.videoId === track.videoId;
-                return (
-                  <div key={track.videoId} className={`search-track-row ${isCurrent ? 'active' : ''}`}>
-                    <button
-                      type="button"
-                      className="search-track-main"
-                      onClick={() => void playTrack(track, likedTracks, idx)}
-                    >
-                      <SongArtwork uri={track.artworkUrl} alt={track.title} size={48} radius={8} />
-                      <div className="min-w-0" style={{ flex: 1, textAlign: 'left' }}>
-                        <div className={`search-track-title truncate ${isCurrent ? 'current' : ''}`}>
-                          {track.title}
-                        </div>
-                        <div className="search-track-artist truncate">
-                          {track.artist} • {formatDuration(track.durationSec)}
-                        </div>
-                      </div>
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      onClick={() => toggleLike(track)}
-                      aria-label="Remove from liked"
-                    >
-                      <Trash2 size={17} />
-                    </button>
-                  </div>
-                );
-              })}
-            </div>
+            <VirtualizedTrackList
+              tracks={likedTracks}
+              currentVideoId={currentVideoId}
+              isLiked={isLiked}
+              onPlay={handlePlayLikedAt}
+              onToggleLike={handleToggleTrackLike}
+              onAction={handleOpenMenu}
+            />
           </div>
         )}
       </div>
 
-      {/* Import Playlist Modal (Spotify Public Link OR .vibe File — matches Android LibraryScreen) */}
+      {/* Import Playlist Modal */}
       {isImportOpen && (
         <div
           className="modal-backdrop"
@@ -348,6 +483,8 @@ export const LibraryView: React.FC = () => {
           </div>
         </div>
       )}
+
+      <TrackMenuModal track={menuTrack} onClose={() => setMenuTrack(null)} />
     </div>
   );
 };

@@ -21,9 +21,19 @@ export interface LikedTrack extends Track {
   likedAt: number;
 }
 
+export interface DownloadedTrack extends Track {
+  downloadedAt: number;
+  cachedAudio?: boolean;
+}
+
 export interface RecentTrack extends Track {
   playedAt: number;
 }
+
+export const LIKED_PLAYLIST_ID = '__liked__';
+export const DOWNLOADS_PLAYLIST_ID = '__downloads__';
+
+export type CloudSyncStatus = 'idle' | 'syncing' | 'synced' | 'error';
 
 export interface BackupPlaylistItem {
   name: string;
@@ -57,6 +67,8 @@ export interface CloudBackupSnapshot {
     preferredLanguages: string[];
     preferredArtists: string[];
     preferredGenres: string[];
+    homeRecentHistory?: RecentTrack[];
+    pinnedPlaylistNames?: string[];
   };
   taste_profile: Record<string, BackupTasteEntry>;
   updated_at?: string;

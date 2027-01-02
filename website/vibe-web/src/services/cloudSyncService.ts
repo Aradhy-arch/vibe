@@ -6,19 +6,24 @@ import {
   CloudBackupSnapshot,
   LikedTrack,
   Playlist,
+  RecentTrack,
   Track,
 } from '../types';
 import {
   getCloudConflictResolved,
   loadDisplayName,
   loadLikedTracks,
+  loadPinnedPlaylistIds,
   loadPlaylists,
+  loadRecentTracks,
   loadSyncExtras,
   markCloudConflictResolved,
   saveDisplayName,
   saveLastSyncedAt,
   saveLikedTracks,
+  savePinnedPlaylistIds,
   savePlaylists,
+  saveRecentTracks,
   saveSyncExtras,
 } from './storage';
 import { isSupabaseConfigured, supabase } from './supabaseClient';
@@ -30,6 +35,36 @@ export type SignInResolution =
   | { status: 'already_synced'; syncedAt: string }
   | { status: 'already_resolved' }
   | { status: 'empty' };
+
+function sanitizeHomeRecents(items: unknown): RecentTrack[] {
+  if (!Array.isArray(items)) return [];
+  const byId = new Map<string, RecentTrack>();
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Partial<RecentTrack>;
+    const videoId = typeof r.videoId === 'string' ? r.videoId.trim() : '';
+    if (!videoId) continue;
+    const playedAt = Number.isFinite(Number(r.playedAt)) ? Number(r.playedAt) : 0;
+    const safeDuration = Number.isFinite(Number(r.durationSec))
+      ? Math.max(0, Math.round(Number(r.durationSec)))
+      : 0;
+    const candidate: RecentTrack = {
+      videoId,
+      title: String(r.title || 'Unknown Track'),
+      artist: String(r.artist || 'Unknown Artist'),
+      artworkUrl: typeof r.artworkUrl === 'string' ? r.artworkUrl : '',
+      durationSec: safeDuration,
+      playedAt,
+    };
+    const prev = byId.get(videoId);
+    if (!prev || candidate.playedAt >= prev.playedAt) {
+      byId.set(videoId, candidate);
+    }
+  }
+  return Array.from(byId.values())
+    .sort((a, b) => b.playedAt - a.playedAt)
+    .slice(0, 30);
+}
 
 export async function signInWithGoogleOAuth(): Promise<void> {
   if (!supabase) {
@@ -56,6 +91,8 @@ export async function signOutFromCloud(): Promise<void> {
 export function exportLocalSnapshot(): CloudBackupSnapshot {
   const playlists = loadPlaylists();
   const liked = loadLikedTracks();
+  const recents = loadRecentTracks();
+  const pinnedIds = new Set(loadPinnedPlaylistIds());
   const displayName = loadDisplayName();
   const extras = loadSyncExtras();
 
@@ -81,56 +118,128 @@ export function exportLocalSnapshot(): CloudBackupSnapshot {
     liked_at: t.likedAt || Date.now(),
   }));
 
+  const pinnedPlaylistNames = playlists
+    .filter((pl) => pinnedIds.has(pl.id))
+    .map((pl) => pl.name.trim())
+    .filter(Boolean);
+
   return {
     display_name: displayName,
     playlists: backupPlaylists,
     liked_tracks,
     dismissed_tracks: extras.dismissedTracks,
-    onboarding_prefs: extras.onboardingPrefs,
+    onboarding_prefs: {
+      ...extras.onboardingPrefs,
+      homeRecentHistory: sanitizeHomeRecents(recents).slice(0, 6),
+      pinnedPlaylistNames,
+    },
     taste_profile: extras.tasteProfile,
   };
 }
 
 export function applySnapshotLocally(
   snap: CloudBackupSnapshot,
-  syncedAtIso: string
+  syncedAtIso: string,
+  options?: { allowEmptyOverwrite?: boolean }
 ): {
   playlists: Playlist[];
   likedTracks: LikedTrack[];
+  recentTracks: RecentTrack[];
+  pinnedPlaylistIds: string[];
   displayName: string;
 } {
-  const playlists: Playlist[] = (snap.playlists || []).map((pl, idx) => ({
-    id: `pl_${pl.created_at || Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
-    name: (pl.name || 'Playlist').trim() || 'Playlist',
-    createdAt: Number.isFinite(Number(pl.created_at)) ? Number(pl.created_at) : Date.now(),
-    tracks: (pl.tracks || [])
-      .filter((t) => Boolean(t?.videoId))
-      .map((t) => ({
-        videoId: String(t.videoId),
-        title: String(t.title || 'Unknown Track'),
-        artist: String(t.artist || 'Unknown Artist'),
-        artworkUrl: String(t.artworkUrl || ''),
-        durationSec: Number.isFinite(Number(t.durationSec))
-          ? Math.max(0, Math.round(Number(t.durationSec)))
-          : 0,
-      })),
-  }));
+  const allowEmptyOverwrite = Boolean(options?.allowEmptyOverwrite);
+  const existingPlaylists = loadPlaylists();
+  const existingLiked = loadLikedTracks();
+  const existingRecents = loadRecentTracks();
+  const existingPinnedIds = loadPinnedPlaylistIds();
 
-  const likedTracks: LikedTrack[] = (snap.liked_tracks || [])
-    .filter((t) => Boolean(t?.videoId))
-    .map((t) => ({
-      videoId: t.videoId,
-      title: t.title || 'Unknown Track',
-      artist: t.artist || 'Unknown Artist',
-      artworkUrl: t.artworkUrl || '',
-      genre: t.genre,
-      durationSec: t.durationSec || 0,
-      likedAt: t.liked_at || Date.now(),
-    }));
+  // Preserve existing local playlist IDs by name so open views & pins never break
+  const existingIdsByName = new Map<string, string[]>();
+  for (const row of existingPlaylists) {
+    const key = (row.name || '').trim().toLowerCase();
+    const list = existingIdsByName.get(key) || [];
+    list.push(row.id);
+    existingIdsByName.set(key, list);
+  }
+  const usedIds = new Set<string>();
+
+  const incomingPlaylists = Array.isArray(snap.playlists) ? snap.playlists : [];
+  const shouldUpdatePlaylists =
+    allowEmptyOverwrite || incomingPlaylists.length > 0 || existingPlaylists.length === 0;
+
+  const playlists: Playlist[] = shouldUpdatePlaylists
+    ? incomingPlaylists.map((pl, idx) => {
+        const cleanName = (pl.name || 'Playlist').trim() || 'Playlist';
+        const candidates = existingIdsByName.get(cleanName.toLowerCase()) || [];
+        const matchedId = candidates.find((cid) => !usedIds.has(cid));
+        const id =
+          matchedId ||
+          `pl_${pl.created_at || Date.now()}_${idx}_${Math.random().toString(36).slice(2, 6)}`;
+        usedIds.add(id);
+
+        return {
+          id,
+          name: cleanName,
+          createdAt: Number.isFinite(Number(pl.created_at)) ? Number(pl.created_at) : Date.now(),
+          tracks: (pl.tracks || [])
+            .filter((t) => Boolean(t?.videoId))
+            .map((t) => ({
+              videoId: String(t.videoId),
+              title: String(t.title || 'Unknown Track'),
+              artist: String(t.artist || 'Unknown Artist'),
+              artworkUrl: String(t.artworkUrl || ''),
+              durationSec: Number.isFinite(Number(t.durationSec))
+                ? Math.max(0, Math.round(Number(t.durationSec)))
+                : 0,
+            })),
+        };
+      })
+    : existingPlaylists;
+
+  const incomingLiked = Array.isArray(snap.liked_tracks) ? snap.liked_tracks : [];
+  const shouldUpdateLiked =
+    allowEmptyOverwrite || incomingLiked.length > 0 || existingLiked.length === 0;
+
+  const likedTracks: LikedTrack[] = shouldUpdateLiked
+    ? incomingLiked
+        .filter((t) => Boolean(t?.videoId))
+        .map((t) => ({
+          videoId: t.videoId,
+          title: t.title || 'Unknown Track',
+          artist: t.artist || 'Unknown Artist',
+          artworkUrl: t.artworkUrl || '',
+          genre: t.genre,
+          durationSec: t.durationSec || 0,
+          likedAt: t.liked_at || Date.now(),
+        }))
+    : existingLiked;
+
+  const incomingRecents = sanitizeHomeRecents(snap.onboarding_prefs?.homeRecentHistory);
+  const recentTracks =
+    incomingRecents.length > 0
+      ? sanitizeHomeRecents([...existingRecents, ...incomingRecents])
+      : existingRecents;
+
+  // Resolve pinned playlists while preserving existing local pins
+  const validPlaylistIds = new Set(playlists.map((p) => p.id));
+  const mergedPinned = new Set(existingPinnedIds.filter((id) => validPlaylistIds.has(id)));
+  const cloudPinnedNames = snap.onboarding_prefs?.pinnedPlaylistNames;
+  if (Array.isArray(cloudPinnedNames) && cloudPinnedNames.length > 0) {
+    const nameSet = new Set(cloudPinnedNames.map((n) => String(n).trim().toLowerCase()));
+    for (const pl of playlists) {
+      if (nameSet.has(pl.name.trim().toLowerCase())) {
+        mergedPinned.add(pl.id);
+      }
+    }
+  }
+  const pinnedPlaylistIds = Array.from(mergedPinned);
 
   const displayName = (snap.display_name || '').trim();
-  savePlaylists(playlists);
-  saveLikedTracks(likedTracks);
+  if (shouldUpdatePlaylists) savePlaylists(playlists);
+  if (shouldUpdateLiked) saveLikedTracks(likedTracks);
+  if (incomingRecents.length > 0) saveRecentTracks(recentTracks);
+  savePinnedPlaylistIds(pinnedPlaylistIds);
   if (displayName) saveDisplayName(displayName);
   saveSyncExtras({
     dismissedTracks: snap.dismissed_tracks || [],
@@ -144,7 +253,7 @@ export function applySnapshotLocally(
   });
   saveLastSyncedAt(syncedAtIso);
 
-  return { playlists, likedTracks, displayName };
+  return { playlists, likedTracks, recentTracks, pinnedPlaylistIds, displayName };
 }
 
 export function hasMeaningfulData(snap: CloudBackupSnapshot | null | undefined): boolean {
@@ -153,6 +262,7 @@ export function hasMeaningfulData(snap: CloudBackupSnapshot | null | undefined):
     (snap.playlists && snap.playlists.length > 0) ||
     (snap.liked_tracks && snap.liked_tracks.length > 0) ||
     (snap.dismissed_tracks && snap.dismissed_tracks.length > 0) ||
+    (snap.onboarding_prefs?.homeRecentHistory && snap.onboarding_prefs.homeRecentHistory.length > 0) ||
     Boolean(snap.display_name && snap.display_name.trim().length > 0) ||
     Object.keys(snap.taste_profile || {}).length > 0
   );
@@ -223,6 +333,10 @@ export function mergeSnapshots(
   }
 
   const unionStrings = (a: string[] = [], b: string[] = []) => Array.from(new Set([...a, ...b]));
+  const mergedRecents = sanitizeHomeRecents([
+    ...(cloud.onboarding_prefs?.homeRecentHistory || []),
+    ...(local.onboarding_prefs?.homeRecentHistory || []),
+  ]).slice(0, 6);
 
   return {
     display_name:
@@ -245,6 +359,11 @@ export function mergeSnapshots(
       preferredGenres: unionStrings(
         cloud.onboarding_prefs?.preferredGenres,
         local.onboarding_prefs?.preferredGenres
+      ),
+      homeRecentHistory: mergedRecents,
+      pinnedPlaylistNames: unionStrings(
+        cloud.onboarding_prefs?.pinnedPlaylistNames,
+        local.onboarding_prefs?.pinnedPlaylistNames
       ),
     },
     taste_profile,
@@ -291,6 +410,10 @@ export function snapshotsEquivalent(
 }
 
 let isSyncInFlight = false;
+
+export function isCloudSyncBusy(): boolean {
+  return isSyncInFlight;
+}
 
 export async function inspectCloudConflict(userId: string): Promise<SignInResolution> {
   if (!supabase) throw new Error('Supabase is not configured');
@@ -351,6 +474,8 @@ export async function syncWithCloud(mode: 'merge' | 'push' | 'pull' = 'merge'): 
   syncedAt: string;
   playlists: Playlist[];
   likedTracks: LikedTrack[];
+  recentTracks: RecentTrack[];
+  pinnedPlaylistIds: string[];
   displayName: string;
   userId: string;
   email: string | null;
@@ -381,6 +506,8 @@ export async function syncWithCloud(mode: 'merge' | 'push' | 'pull' = 'merge'): 
         syncedAt: nowIso,
         playlists: loadPlaylists(),
         likedTracks: loadLikedTracks(),
+        recentTracks: loadRecentTracks(),
+        pinnedPlaylistIds: loadPinnedPlaylistIds(),
         displayName: local.display_name,
         userId,
         email,

@@ -1,4 +1,5 @@
 import { TextStyle, ViewStyle } from 'react-native';
+import type { VibeEventId } from '../utils/eventCycler';
 
 export const NormalColors = {
   // Canvas & Surfaces (Catppuccin Mocha Evolved — Rich Deep Depth)
@@ -72,6 +73,48 @@ export const Colors = NormalColors;
 
 export function getThemeColors(isNewYear: boolean): ThemeColors {
   return isNewYear ? NewYear2027Colors : NormalColors;
+}
+
+export function getThemeColorsForEvent(eventId: VibeEventId): ThemeColors {
+  switch (eventId) {
+    case 'new_year':
+      return NewYear2027Colors;
+    case 'diwali':
+    case 'makar_sankranti':
+      return {
+        ...NormalColors,
+        borderAccent: 'rgba(249, 226, 175, 0.36)',
+        peach: '#FAB387',
+        yellow: '#F9E2AF',
+      };
+    case 'diwali_halloween_fusion':
+    case 'halloween':
+    case 'raksha_bandhan':
+      return {
+        ...NormalColors,
+        borderAccent: 'rgba(250, 179, 135, 0.38)',
+        peach: '#FAB387',
+        yellow: '#F9E2AF',
+        mauveGlow: 'rgba(250, 179, 135, 0.18)',
+      };
+    case 'valentines_day':
+    case 'holi':
+      return {
+        ...NormalColors,
+        borderAccent: 'rgba(245, 194, 231, 0.36)',
+        pink: '#F5C2E7',
+        mauveGlow: 'rgba(245, 194, 231, 0.22)',
+      };
+    case 'independence_day':
+    case 'christmas':
+      return {
+        ...NormalColors,
+        borderAccent: 'rgba(166, 227, 161, 0.32)',
+        green: '#A6E3A1',
+      };
+    default:
+      return NormalColors;
+  }
 }
 
 export const Typography = {

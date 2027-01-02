@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Check, ChevronDown, ChevronUp, Heart, ListPlus, Plus, Trash2, X } from 'lucide-react';
+import {
+  ArrowDownToLine,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Heart,
+  ListPlus,
+  Plus,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { usePlayer } from '../context/PlayerContext';
 import { Track } from '../types';
 import { SongArtwork } from './SongArtwork';
@@ -24,6 +34,9 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
     addToQueue,
     isLiked,
     toggleLike,
+    isDownloaded,
+    downloadTrack,
+    removeDownload,
     addTrackToPlaylist,
     createPlaylist,
     showToast,
@@ -33,6 +46,7 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
 
   if (!track) return null;
   const liked = isLiked(track.videoId);
+  const downloaded = isDownloaded(track.videoId);
 
   const handleAddToPlaylist = (playlistId: string, playlistName: string) => {
     const added = addTrackToPlaylist(playlistId, track);
@@ -105,6 +119,19 @@ export const TrackMenuModal: React.FC<TrackMenuModalProps> = ({
                 fill={liked ? 'currentColor' : 'none'}
               />
               <span>{liked ? 'Remove from Liked Songs' : 'Like Song'}</span>
+            </button>
+
+            <button
+              type="button"
+              className="menu-action-row"
+              onClick={() => {
+                if (downloaded) removeDownload(track.videoId);
+                else downloadTrack(track);
+                onClose();
+              }}
+            >
+              <ArrowDownToLine size={18} className="sapphire-icon" />
+              <span>{downloaded ? 'Remove from Downloads' : 'Save to Downloads'}</span>
             </button>
 
             {onMoveUp && (

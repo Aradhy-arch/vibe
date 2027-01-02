@@ -99,7 +99,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const insets = useSafeAreaInsets();
   const { settings, updateSettings, showToast, clearRecentTracks, refreshPlaylists, refreshRecents } = usePlayer();
   const installedVersion = getInstalledAppVersion();
-  const { colors, isNewYear } = useAppTheme();
+  const { colors, activeEvent, effectsEnabled } = useAppTheme();
   const { s, fs, vs } = useResponsive();
   const [activePage, setActivePage] = useState<SettingsPage>('hub');
   const [confirmDialog, setConfirmDialog] = useState<ConfirmDialogState | null>(null);
@@ -284,7 +284,13 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
   const handleNewYearThemeToggle = async (val: boolean) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     await updateSettings('newYearTheme', val);
-    showToast(val ? 'New Year 2027 Theme enabled' : 'Standard Mocha restored');
+    showToast(
+      val
+        ? activeEvent.badgeLabel
+          ? `${activeEvent.badgeLabel} theme enabled`
+          : 'Seasonal theme enabled'
+        : 'Standard Mocha restored'
+    );
   };
 
   const handleSeekStepSelect = async (step: SeekStep) => {
@@ -362,7 +368,7 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
     {
       page: 'appearance',
       title: 'Appearance',
-      subtitle: 'New Year 2027 theme & accents',
+      subtitle: 'Seasonal event theme & accents',
       icon: <Sparkles size={s(18)} color={colors.textSecondary} />,
     },
     {
@@ -532,10 +538,10 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
             <View style={styles.settingMainRow}>
               <View style={styles.settingTextGroup}>
                 <Text style={[styles.settingLabel, { color: colors.textPrimary, fontSize: fs(15) }]}>
-                  New Year 2027 Theme
+                  {activeEvent.themeLabel}
                 </Text>
                 <Text style={[styles.settingDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
-                  Catppuccin Mocha Mauve with firework bursts, star twinkles & gold confetti.
+                  {activeEvent.themeDesc}
                 </Text>
               </View>
               <Switch
@@ -821,7 +827,8 @@ export const SettingsScreen: React.FC<SettingsScreenProps> = ({ onBack }) => {
                     vibe
                   </Text>
                   <Text style={[styles.brandSubtitle, { color: colors.textSecondary, fontSize: fs(12.5) }]}>
-                    Version {installedVersion}{isNewYear ? ' • 2027' : ''}
+                    Version {installedVersion}
+                    {effectsEnabled && activeEvent.badgeLabel ? ` • ${activeEvent.badgeLabel}` : ''}
                   </Text>
                 </View>
               </View>

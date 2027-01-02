@@ -305,7 +305,8 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
     toggleLike,
     showToast,
   } = usePlayer();
-  const { colors, isNewYear } = useAppTheme();
+  const { colors, activeEvent, effectsEnabled } = useAppTheme();
+  const isEventActive = effectsEnabled && activeEvent.id !== 'default';
   const { width, height, s, fs, vs, isCompact } = useResponsive();
   const horizontalPadding = s(18);
   const actionRowWidth = Math.max(240, width - horizontalPadding * 2);
@@ -626,13 +627,9 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
         />
       }
     >
-      {/* Atmospheric New Year 2027 / Spotify-Inspired Greeting Header */}
+      {/* Atmospheric Event-Aware / Spotify-Inspired Greeting Header */}
       <LinearGradient
-        colors={
-          isNewYear
-            ? ['rgba(203, 166, 247, 0.26)', 'rgba(249, 226, 175, 0.09)', colors.canvas]
-            : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]
-        }
+        colors={effectsEnabled ? activeEvent.heroColors : ['rgba(203, 166, 247, 0.20)', 'rgba(137, 180, 250, 0.06)', colors.canvas]}
         locations={[0, 0.5, 1]}
         style={[
           styles.heroGradient,
@@ -645,10 +642,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               style={[
                 styles.brandBadge,
                 {
-                  backgroundColor: isNewYear
+                  backgroundColor: isEventActive
                     ? 'rgba(203, 166, 247, 0.18)'
                     : 'rgba(203, 166, 247, 0.14)',
-                  borderColor: isNewYear ? 'rgba(249, 226, 175, 0.38)' : colors.borderAccent,
+                  borderColor: isEventActive ? colors.borderAccent : colors.borderAccent,
                 },
               ]}
             >
@@ -656,12 +653,14 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Text style={[styles.brandBadgeText, { color: colors.mauve, fontSize: fs(11) }]}>
                 vibe
               </Text>
-              {isNewYear && (
+              {activeEvent.badgeLabel && (
                 <>
-                  <View style={styles.yearBadge}>
-                    <Text style={styles.yearBadgeText}>2027</Text>
+                  <View style={[styles.yearBadge, { borderColor: activeEvent.accentColor }]}>
+                    <Text style={[styles.yearBadgeText, { color: activeEvent.accentColor }]}>
+                      {activeEvent.badgeLabel}
+                    </Text>
                   </View>
-                  <Sparkles size={11} color={colors.yellow} />
+                  {isEventActive && <Sparkles size={11} color={activeEvent.accentColor} />}
                 </>
               )}
             </View>
@@ -672,7 +671,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               ]}
               numberOfLines={2}
             >
-              {getRotatingGreeting(displayName, greetingSeed, isNewYear)}
+              {getRotatingGreeting(displayName, greetingSeed)}
             </Text>
           </View>
 
@@ -750,7 +749,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                   },
                   active && {
                     backgroundColor: colors.mauveGlow,
-                    borderColor: isNewYear ? 'rgba(249, 226, 175, 0.42)' : colors.mauve,
+                    borderColor: isEventActive ? colors.borderAccent : colors.mauve,
                   },
                 ]}
                 activeOpacity={0.8}
@@ -1050,13 +1049,15 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
             <View style={styles.badgeRow}>
               <Sparkles size={s(16)} color={colors.mauve} />
               <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(17) }]}>
-                {isNewYear ? '2027 Vibes' : (() => {
-                  const h = new Date().getHours();
-                  if (h >= 5 && h < 12) return 'Morning Vibes';
-                  if (h >= 12 && h < 17) return 'Afternoon Vibes';
-                  if (h >= 17 && h < 22) return 'Evening Vibes';
-                  return 'Late Night Vibes';
-                })()}
+                {activeEvent.id !== 'default'
+                  ? activeEvent.crateTitle
+                  : (() => {
+                      const h = new Date().getHours();
+                      if (h >= 5 && h < 12) return 'Morning Vibes';
+                      if (h >= 12 && h < 17) return 'Afternoon Vibes';
+                      if (h >= 17 && h < 22) return 'Evening Vibes';
+                      return 'Late Night Vibes';
+                    })()}
               </Text>
             </View>
             <TouchableOpacity
@@ -1103,9 +1104,7 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
               <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
                 {crateEmptyNotice
                   ? crateEmptyNotice
-                  : isNewYear
-                    ? "You've spun through the 2027 crate!"
-                    : "You've explored the current crate!"}
+                  : activeEvent.emptyCrateText}
               </Text>
               <TouchableOpacity
                 onPress={handleRefreshCrate}
@@ -1227,14 +1226,10 @@ export const HomeScreen: React.FC<HomeScreenProps> = ({
                     <Sparkles size={s(13)} color={Colors.mauve} />
                     <Text style={[styles.insightPillText, { fontSize: fs(11.5) }]} numberOfLines={1}>
                       {topCard.isExploratory
-                        ? isNewYear
-                          ? '2027 explore • Broadens your taste profile'
-                          : 'Explore pick • Broadens your taste profile'
+                        ? activeEvent.insightExploratory
                         : topCard.genre
-                          ? `${isNewYear ? '2027 Vibes' : 'Picked for you'} • Matches your ${topCard.genre} taste`
-                          : isNewYear
-                            ? '2027 Vibes • Fresh picks tailored to your taste'
-                            : 'Picked for you • Based on your listening & likes'}
+                          ? `${activeEvent.insightPickedPrefix} • Matches your ${topCard.genre} taste`
+                          : activeEvent.insightDefault}
                     </Text>
                   </View>
 

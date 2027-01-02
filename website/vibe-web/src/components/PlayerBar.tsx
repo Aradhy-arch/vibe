@@ -15,6 +15,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { usePlaybackProgress, usePlayer } from '../context/PlayerContext';
+import { getActiveEvent } from '../utils/eventCycler';
 import { formatMs } from '../utils/format';
 import { SongArtwork } from './SongArtwork';
 
@@ -86,6 +87,7 @@ export const PlayerBar: React.FC = () => {
 
   const { currentTrack, isPlaying, isLoading, volume, loopMode } = playback;
   const liked = currentTrack ? isLiked(currentTrack.videoId) : false;
+  const activeEvent = getActiveEvent();
 
   return (
     <>
@@ -104,7 +106,7 @@ export const PlayerBar: React.FC = () => {
             <div className="mini-pill-meta min-w-0">
               <div className="mini-pill-title truncate">{currentTrack.title}</div>
               <div className="mini-pill-sub">
-                {newYearTheme && <Sparkles size={10} className="gold-icon" />}
+                {newYearTheme && activeEvent.isFestive && <Sparkles size={10} className="gold-icon" />}
                 <span className="truncate">
                   {isLoading ? 'Loading audio...' : currentTrack.artist}
                 </span>

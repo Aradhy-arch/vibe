@@ -1,11 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronUp,
   Heart,
   ListMusic,
   ListPlus,
   Loader2,
+  Pin,
   Play,
   Plus,
   RefreshCw,
@@ -14,14 +13,27 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
+import { DownloadsBadge, LikedSongsBadge } from '../components/CollectionBadges';
+import { DraggableQueueList } from '../components/DraggableQueueList';
+import { LiveDateTime } from '../components/LiveDateTime';
+import { PlaylistCollage } from '../components/PlaylistCollage';
 import { SongArtwork } from '../components/SongArtwork';
 import { SwipeableRecommendCard } from '../components/SwipeableRecommendCard';
 import { TrackMenuModal } from '../components/TrackMenuModal';
 import { VibeLogo } from '../components/VibeLogo';
 import { usePlayer } from '../context/PlayerContext';
 import { audioEngine } from '../services/audioEngine';
+import {
+  loadCachedRecommendations,
+  saveCachedRecommendations,
+} from '../services/storage';
 import { BUILTIN_CRATE_DISCOVERIES, getRecommendations } from '../services/streamService';
-import { Track } from '../types';
+import {
+  DOWNLOADS_PLAYLIST_ID,
+  LIKED_PLAYLIST_ID,
+  Track,
+} from '../types';
+import { getActiveEvent } from '../utils/eventCycler';
 import { getRotatingGreeting } from '../utils/greetings';
 
 type HomeFilter = 'all' | 'discover' | 'queue';
@@ -30,6 +42,10 @@ export const HomeView: React.FC = () => {
   const {
     displayName,
     recentTracks,
+    playlists,
+    pinnedPlaylistIds,
+    likedTracks,
+    downloadedTracks,
     playback,
     newYearTheme,
     toggleNewYearTheme,
@@ -41,14 +57,19 @@ export const HomeView: React.FC = () => {
     toggleLike,
     recordSwipe,
     undoSwipeDismiss,
+    openPlaylist,
     setActiveTab,
     setSettingsOpen,
     showToast,
   } = usePlayer();
 
   const [activeFilter, setActiveFilter] = useState<HomeFilter>('all');
-  const [recommendations, setRecommendations] = useState<Track[]>([]);
-  const [isLoadingRecs, setIsLoadingRecs] = useState(true);
+  const [recommendations, setRecommendations] = useState<Track[]>(() =>
+    loadCachedRecommendations()
+  );
+  const [isLoadingRecs, setIsLoadingRecs] = useState<boolean>(
+    () => loadCachedRecommendations().length === 0
+  );
   const [likedThisSession, setLikedThisSession] = useState<Track[]>([]);
   const [menuTrack, setMenuTrack] = useState<Track | null>(null);
   const [greetingSeed, setGreetingSeed] = useState<number>(0);
@@ -64,14 +85,17 @@ export const HomeView: React.FC = () => {
   }, []);
 
   const loadRecommendations = useCallback(async (forceReset = false) => {
-    setIsLoadingRecs(true);
+    setIsLoadingRecs((prev) => (forceReset ? true : prev));
     try {
       const recs = await getRecommendations(currentTrackIdRef.current);
       const next = recs.length > 0 ? recs : [...BUILTIN_CRATE_DISCOVERIES];
       setRecommendations((prev) => {
-        if (forceReset || prev.length === 0) return next;
-        const existing = new Set(prev.map((t) => t.videoId));
-        return [...prev, ...next.filter((t) => !existing.has(t.videoId))];
+        const merged =
+          forceReset || prev.length === 0
+            ? next
+            : [...prev, ...next.filter((t) => !prev.some((p) => p.videoId === t.videoId))];
+        saveCachedRecommendations(merged);
+        return merged;
       });
     } finally {
       setIsLoadingRecs(false);
@@ -79,20 +103,33 @@ export const HomeView: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void loadRecommendations(true);
+    void loadRecommendations(false);
   }, [loadRecommendations]);
 
+  const activeEvent = useMemo(() => getActiveEvent(), []);
   const greeting = useMemo(
-    () => getRotatingGreeting(displayName, greetingSeed, newYearTheme),
-    [displayName, greetingSeed, newYearTheme]
+    () => getRotatingGreeting(displayName, greetingSeed),
+    [displayName, greetingSeed]
   );
+
+  const pinnedPlaylists = useMemo(() => {
+    const pinnedSet = new Set(pinnedPlaylistIds);
+    return playlists.filter(
+      (pl) =>
+        pl.id !== LIKED_PLAYLIST_ID &&
+        pl.id !== DOWNLOADS_PLAYLIST_ID &&
+        pinnedSet.has(pl.id)
+    );
+  }, [playlists, pinnedPlaylistIds]);
 
   const safeQueueIndex = Math.max(0, playback.queueIndex || 0);
   const upNextTracks = playback.queue.slice(safeQueueIndex + 1);
 
   const topCard = recommendations[0] || null;
   const shelfTracks =
-    recommendations.length > 3 ? recommendations.slice(3, 15) : BUILTIN_CRATE_DISCOVERIES.slice(0, 10);
+    recommendations.length > 3
+      ? recommendations.slice(3, 15)
+      : BUILTIN_CRATE_DISCOVERIES.slice(0, 10);
 
   const prefetchIfLow = useCallback(
     (remaining: Track[]) => {
@@ -181,26 +218,29 @@ export const HomeView: React.FC = () => {
             <div className="brand-badge">
               <VibeLogo size={17} />
               <span className="brand-badge-text">vibe</span>
-              {newYearTheme && (
+              {activeEvent.badgeLabel && (
                 <>
-                  <span className="ny-year-pill">2027</span>
-                  <Sparkles size={11} className="gold-icon" />
+                  <span className="ny-year-pill">{activeEvent.badgeLabel}</span>
+                  {newYearTheme && activeEvent.isFestive && <Sparkles size={11} className="gold-icon" />}
                 </>
               )}
             </div>
             <h1 className="vibe-hero-title">{greeting}</h1>
+            <LiveDateTime />
           </div>
 
           <div className="home-header-actions">
-            <button
-              type="button"
-              className={`icon-circle ${newYearTheme ? 'active-ny' : ''}`}
-              onClick={toggleNewYearTheme}
-              title={newYearTheme ? 'Switch to Classic Mocha' : 'Enable New Year 2027 Theme'}
-              aria-label="Toggle New Year 2027 Theme"
-            >
-              <Sparkles size={18} />
-            </button>
+            {activeEvent.id !== 'default' && (
+              <button
+                type="button"
+                className={`icon-circle ${newYearTheme ? 'active-ny' : ''}`}
+                onClick={toggleNewYearTheme}
+                title={newYearTheme ? 'Switch to Classic Mocha' : `Enable ${activeEvent.themeLabel}`}
+                aria-label="Toggle Seasonal Theme Effects"
+              >
+                <Sparkles size={18} />
+              </button>
+            )}
 
             <button
               type="button"
@@ -247,7 +287,7 @@ export const HomeView: React.FC = () => {
       </header>
 
       <div className="home-sections">
-        {/* 1. Spotify/Vibe 2-Column Jump Back In Grid */}
+        {/* 1. 2-Column Jump Back In Grid */}
         {activeFilter === 'all' && recentTracks.length > 0 && (
           <section className="vibe-section">
             <div className="jump-back-grid">
@@ -269,7 +309,75 @@ export const HomeView: React.FC = () => {
           </section>
         )}
 
-        {/* 2. Up Next Queue Shelf */}
+        {/* 2. Quick Access (Liked Songs & Downloads) */}
+        {activeFilter === 'all' && (
+          <section className="vibe-section">
+            <div className="vibe-section-header">
+              <h2>Quick Access</h2>
+            </div>
+            <div className="quick-access-grid">
+              <button
+                type="button"
+                className="pinned-tile"
+                onClick={() => openPlaylist(LIKED_PLAYLIST_ID)}
+              >
+                <LikedSongsBadge size={54} radius={0} iconSize={21} />
+                <div className="pinned-tile-meta min-w-0">
+                  <div className="pinned-tile-title truncate">Liked Songs</div>
+                  <div className="pinned-tile-sub truncate">
+                    {likedTracks.length} {likedTracks.length === 1 ? 'track' : 'tracks'}
+                  </div>
+                </div>
+              </button>
+
+              <button
+                type="button"
+                className="pinned-tile"
+                onClick={() => openPlaylist(DOWNLOADS_PLAYLIST_ID)}
+              >
+                <DownloadsBadge size={54} radius={0} iconSize={21} />
+                <div className="pinned-tile-meta min-w-0">
+                  <div className="pinned-tile-title truncate">Downloads</div>
+                  <div className="pinned-tile-sub truncate">
+                    {downloadedTracks.length} {downloadedTracks.length === 1 ? 'track' : 'tracks'}
+                  </div>
+                </div>
+              </button>
+            </div>
+          </section>
+        )}
+
+        {/* 3. Pinned (Strictly user-pinned playlists only; hidden if none pinned) */}
+        {activeFilter === 'all' && pinnedPlaylists.length > 0 && (
+          <section className="vibe-section">
+            <div className="vibe-section-header">
+              <div className="vibe-section-title-row">
+                <Pin size={16} className="accent-icon" />
+                <h2>Pinned</h2>
+              </div>
+            </div>
+            <div className="quick-access-grid">
+              {pinnedPlaylists.map((pl) => (
+                <button
+                  key={pl.id}
+                  type="button"
+                  className="pinned-tile"
+                  onClick={() => openPlaylist(pl.id)}
+                >
+                  <PlaylistCollage tracks={pl.tracks} size={54} radius={0} />
+                  <div className="pinned-tile-meta min-w-0">
+                    <div className="pinned-tile-title truncate">{pl.name}</div>
+                    <div className="pinned-tile-sub truncate">
+                      {pl.tracks.length} {pl.tracks.length === 1 ? 'track' : 'tracks'}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {/* 4. Up Next Queue Shelf (with drag-to-reorder) */}
         {(activeFilter === 'all' || activeFilter === 'queue') && upNextTracks.length > 0 && (
           <section className="vibe-section">
             <div className="vibe-section-header">
@@ -282,57 +390,13 @@ export const HomeView: React.FC = () => {
               </button>
             </div>
 
-            <div className="up-next-list">
-              {upNextTracks.map((track, idx) => {
-                const actualIdx = safeQueueIndex + 1 + idx;
-                return (
-                  <div key={`${track.videoId}_${idx}`} className="up-next-row">
-                    <button
-                      type="button"
-                      className="up-next-main"
-                      onClick={() => void playTrack(track, playback.queue, actualIdx)}
-                    >
-                      <SongArtwork uri={track.artworkUrl} alt={track.title} size={46} radius={8} />
-                      <div className="min-w-0" style={{ flex: 1, textAlign: 'left' }}>
-                        <div className="up-next-title truncate">{track.title}</div>
-                        <div className="up-next-artist truncate">{track.artist}</div>
-                      </div>
-                    </button>
-
-                    <div className="up-next-actions">
-                      {idx > 0 && (
-                        <button
-                          type="button"
-                          className="reorder-btn"
-                          onClick={() => reorderQueue(actualIdx, actualIdx - 1)}
-                          aria-label="Move up"
-                        >
-                          <ChevronUp size={16} />
-                        </button>
-                      )}
-                      {idx < upNextTracks.length - 1 && (
-                        <button
-                          type="button"
-                          className="reorder-btn"
-                          onClick={() => reorderQueue(actualIdx, actualIdx + 1)}
-                          aria-label="Move down"
-                        >
-                          <ChevronDown size={16} />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        className="reorder-btn"
-                        onClick={() => removeFromQueue(actualIdx)}
-                        aria-label="Remove from queue"
-                      >
-                        <X size={15} />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+            <DraggableQueueList
+              tracks={upNextTracks}
+              baseQueueIndex={safeQueueIndex + 1}
+              onPlayTrack={(track, actualIdx) => void playTrack(track, playback.queue, actualIdx)}
+              onReorder={reorderQueue}
+              onRemove={removeFromQueue}
+            />
           </section>
         )}
 
@@ -345,13 +409,13 @@ export const HomeView: React.FC = () => {
           </section>
         )}
 
-        {/* 3. Discover For You Interactive Swipeable Card Stack */}
+        {/* 5. Discover For You Interactive Swipeable Card Stack */}
         {(activeFilter === 'all' || activeFilter === 'discover') && (
           <section className="vibe-section">
             <div className="vibe-section-header">
               <div className="vibe-section-title-row">
                 <Sparkles size={16} className="accent-icon" />
-                <h2>{newYearTheme ? '2027 Midnight Vibes' : 'Discover For You'}</h2>
+                <h2>{activeEvent.crateTitle}</h2>
               </div>
               <button
                 type="button"
@@ -373,11 +437,7 @@ export const HomeView: React.FC = () => {
               </div>
             ) : !topCard ? (
               <div className="vibe-empty-card">
-                <div className="vibe-empty-text">
-                  {newYearTheme
-                    ? "You've spun through the 2027 midnight crate!"
-                    : "You've explored the current crate!"}
-                </div>
+                <div className="vibe-empty-text">{activeEvent.emptyCrateText}</div>
                 <button
                   type="button"
                   className="btn-primary btn-sm"
@@ -450,14 +510,10 @@ export const HomeView: React.FC = () => {
                         <Sparkles size={13} className="accent-icon" />
                         <span className="truncate">
                           {topCard.isExploratory
-                            ? newYearTheme
-                              ? 'Midnight explore • Broadens your 2027 taste'
-                              : 'Explore pick • Broadens your taste profile'
+                            ? activeEvent.insightExploratory
                             : topCard.genre
-                              ? `${newYearTheme ? '2027 party mix' : 'Picked for you'} • Matches your ${topCard.genre} taste`
-                              : newYearTheme
-                                ? '2027 Midnight crate • Party & after-hours picks'
-                                : 'Picked for you • Based on your listening & likes'}
+                              ? `${activeEvent.insightPickedPrefix} • Matches your ${topCard.genre} taste`
+                              : activeEvent.insightDefault}
                         </span>
                       </div>
 
@@ -529,7 +585,7 @@ export const HomeView: React.FC = () => {
           </section>
         )}
 
-        {/* 4. Fresh Picks Horizontal Album Shelf */}
+        {/* 6. Fresh Picks Horizontal Album Shelf */}
         {activeFilter === 'all' && shelfTracks.length > 0 && (
           <section className="vibe-section">
             <div className="vibe-section-header">

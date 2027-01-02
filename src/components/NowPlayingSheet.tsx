@@ -268,7 +268,8 @@ const AnimatedLyricLine: React.FC<{
 
 export const NowPlayingSheet: React.FC = () => {
   const insets = useSafeAreaInsets();
-  const { colors, isNewYear } = useAppTheme();
+  const { colors, activeEvent, effectsEnabled } = useAppTheme();
+  const isEventActive = effectsEnabled && activeEvent.id !== 'default';
   const { width: screenWidth, height: screenHeight, s, fs, vs } = useResponsive();
   const artworkSize = Math.round(
     Math.min(screenWidth - s(52), screenHeight * 0.35, 320)
@@ -477,7 +478,7 @@ export const NowPlayingSheet: React.FC = () => {
   }, [isNowPlayingExpanded, sheetTranslateY]);
 
   useEffect(() => {
-    if (isNowPlayingExpanded && isNewYear) {
+    if (isNowPlayingExpanded && isEventActive) {
       festiveTwinkle.value = withRepeat(
         withSequence(
           withTiming(1.0, { duration: 1800, easing: Easing.inOut(Easing.ease) }),
@@ -489,7 +490,7 @@ export const NowPlayingSheet: React.FC = () => {
     } else {
       festiveTwinkle.value = 0.85;
     }
-  }, [isNowPlayingExpanded, isNewYear, festiveTwinkle]);
+  }, [isNowPlayingExpanded, isEventActive, festiveTwinkle]);
 
   const ambientTwinkleStyle = useAnimatedStyle(() => ({
     opacity: festiveTwinkle.value,
@@ -598,7 +599,7 @@ export const NowPlayingSheet: React.FC = () => {
     <View style={[styles.fullscreenOverlay, { backgroundColor: colors.canvas }]}>
       <LinearGradient
         colors={
-          isNewYear
+          isEventActive
             ? ['#352354', '#221C34', colors.canvas]
             : ['#2E224A', '#1B192B', colors.canvas]
         }
@@ -641,8 +642,8 @@ export const NowPlayingSheet: React.FC = () => {
             >
               <View style={styles.headerGrabber} />
               <View style={styles.headerOverlineRow}>
-                {isNewYear && screenWidth >= 340 && (
-                  <Sparkles size={s(9)} color={colors.yellow} style={{ flexShrink: 0 }} />
+                {isEventActive && screenWidth >= 340 && (
+                  <Sparkles size={s(9)} color={activeEvent.accentColor} style={{ flexShrink: 0 }} />
                 )}
                 <Text
                   numberOfLines={1}
@@ -653,10 +654,10 @@ export const NowPlayingSheet: React.FC = () => {
                     { color: colors.textSecondary, fontSize: fs(10.5) },
                   ]}
                 >
-                  {isNewYear ? '2027 • Playing Now' : 'Playing Now'}
+                  {isEventActive ? activeEvent.nowPlayingOverline : 'Playing Now'}
                 </Text>
-                {isNewYear && screenWidth >= 340 && (
-                  <Sparkles size={s(9)} color={colors.yellow} style={{ flexShrink: 0 }} />
+                {isEventActive && screenWidth >= 340 && (
+                  <Sparkles size={s(9)} color={activeEvent.accentColor} style={{ flexShrink: 0 }} />
                 )}
               </View>
               <Text
@@ -1020,7 +1021,7 @@ export const NowPlayingSheet: React.FC = () => {
                   width: s(64),
                   height: s(64),
                   borderRadius: s(32),
-                  backgroundColor: isNewYear ? '#F9E2AF' : '#CDD6F4',
+                  backgroundColor: isEventActive ? activeEvent.accentColor : '#CDD6F4',
                 },
               ]}
               accessibilityLabel={playbackState.isPlaying ? 'Pause' : 'Play'}

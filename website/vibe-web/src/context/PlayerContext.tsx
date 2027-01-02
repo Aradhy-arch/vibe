@@ -11,6 +11,7 @@ import { audioEngine } from '../services/audioEngine';
 import {
   applySnapshotLocally,
   inspectCloudConflict,
+  isCloudSyncBusy,
   mergeSnapshots,
   pushSnapshotToCloud,
   signInWithGoogleOAuth,
@@ -24,10 +25,12 @@ import {
   dismissTrackLocally,
   getCloudConflictResolved,
   isOnboardingDone,
-  loadNewYearTheme,
   loadDisplayName,
+  loadDownloadedTracks,
   loadLastSyncedAt,
   loadLikedTracks,
+  loadNewYearTheme,
+  loadPinnedPlaylistIds,
   loadPlaylists,
   loadQueueState,
   loadRecentTracks,
@@ -37,10 +40,13 @@ import {
   markCloudConflictResolved,
   markOnboardingDone,
   recordSwipePreferenceLocally,
-  saveNewYearTheme,
+  restoreLargeCollectionsFromIdbIfEmpty,
   saveDisplayName,
+  saveDownloadedTracks,
   saveLikedTracks,
+  saveNewYearTheme,
   saveOnboardingPrefsLocally,
+  savePinnedPlaylistIds,
   savePlaylists,
   saveQueueState,
   saveRecentTracks,
@@ -50,11 +56,15 @@ import {
   seedPreferenceWeightsLocally,
   undismissTrackLocally,
 } from '../services/storage';
-import { getRecommendations } from '../services/streamService';
+import { buildProxyStreamUrl, getRecommendations } from '../services/streamService';
 import { supabase } from '../services/supabaseClient';
 import {
   ActiveTab,
   CloudBackupSnapshot,
+  CloudSyncStatus,
+  DOWNLOADS_PLAYLIST_ID,
+  DownloadedTrack,
+  LIKED_PLAYLIST_ID,
   LikedTrack,
   PlaybackProgressState,
   PlaybackState,
@@ -66,6 +76,7 @@ import {
   Track,
 } from '../types';
 import { toFriendlyErrorMessage } from '../utils/errorMessages';
+import { getActiveEvent } from '../utils/eventCycler';
 
 export type NowPlayingPanel = 'art' | 'lyrics' | 'queue';
 
@@ -96,6 +107,8 @@ interface PlayerContextValue {
   playback: PlaybackState;
   playlists: Playlist[];
   likedTracks: LikedTrack[];
+  downloadedTracks: DownloadedTrack[];
+  pinnedPlaylistIds: string[];
   recentTracks: RecentTrack[];
   newYearTheme: boolean;
   toggleNewYearTheme: () => void;
@@ -108,6 +121,7 @@ interface PlayerContextValue {
   cloudUser: { id: string; email: string | null } | null;
   lastSyncedAt: string | null;
   isSyncing: boolean;
+  cloudSyncStatus: CloudSyncStatus;
   cloudConflict: { userId: string; local: CloudBackupSnapshot; cloud: CloudBackupSnapshot } | null;
   resolveCloudConflictMerge: (chosenName: string) => Promise<void>;
   resolveCloudConflictUseCloud: () => Promise<void>;
@@ -144,6 +158,11 @@ interface PlayerContextValue {
   cancelSleepTimer: () => void;
   isLiked: (videoId: string) => boolean;
   toggleLike: (track: Track, silent?: boolean) => void;
+  isDownloaded: (videoId: string) => boolean;
+  downloadTrack: (track: Track, silent?: boolean) => void;
+  removeDownload: (videoId: string) => void;
+  isPlaylistPinned: (id: string) => boolean;
+  togglePinPlaylist: (id: string) => void;
   recordSwipe: (track: Track, isPositive: boolean, dismiss: boolean) => void;
   undoSwipeDismiss: (videoId: string) => void;
   clearRecentTracks: () => void;
@@ -156,7 +175,7 @@ interface PlayerContextValue {
   reorderPlaylistTracks: (playlistId: string, fromIndex: number, toIndex: number) => void;
   signInWithGoogle: () => Promise<void>;
   signOut: () => Promise<void>;
-  triggerCloudSync: (mode?: 'merge' | 'push' | 'pull') => Promise<void>;
+  triggerCloudSync: (mode?: 'merge' | 'push' | 'pull', silent?: boolean) => Promise<void>;
 }
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -177,6 +196,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
 
   const [playlists, setPlaylists] = useState<Playlist[]>(() => loadPlaylists());
   const [likedTracks, setLikedTracks] = useState<LikedTrack[]>(() => loadLikedTracks());
+  const [downloadedTracks, setDownloadedTracks] = useState<DownloadedTrack[]>(() =>
+    loadDownloadedTracks()
+  );
+  const [pinnedPlaylistIds, setPinnedPlaylistIds] = useState<string[]>(() =>
+    loadPinnedPlaylistIds()
+  );
   const [recentTracks, setRecentTracks] = useState<RecentTrack[]>(() => loadRecentTracks());
 
   const [newYearTheme, setNewYearTheme] = useState<boolean>(() => loadNewYearTheme());
@@ -188,6 +213,9 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const [cloudUser, setCloudUser] = useState<{ id: string; email: string | null } | null>(null);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(() => loadLastSyncedAt());
   const [isSyncing, setIsSyncing] = useState(false);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() =>
+    loadLastSyncedAt() ? 'synced' : 'idle'
+  );
   const [cloudConflict, setCloudConflict] = useState<{
     userId: string;
     local: CloudBackupSnapshot;
@@ -253,12 +281,39 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   }, []);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', newYearTheme ? 'new-year' : 'mocha');
+    const activeEvent = getActiveEvent();
+    const themeAttr = newYearTheme && activeEvent.id === 'new_year' ? 'new-year' : 'mocha';
+    const eventAttr = newYearTheme ? activeEvent.id : 'default';
+    document.documentElement.setAttribute('data-theme', themeAttr);
+    document.documentElement.setAttribute('data-event', eventAttr);
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
       metaTheme.setAttribute('content', '#11111B');
     }
   }, [newYearTheme]);
+
+  // IndexedDB fallback hydration only if localStorage was empty (never overwrites populated data)
+  useEffect(() => {
+    let active = true;
+    void restoreLargeCollectionsFromIdbIfEmpty().then((restored) => {
+      if (!active) return;
+      if (restored.playlists && restored.playlists.length > 0) {
+        setPlaylists((prev) => (prev.length === 0 ? restored.playlists! : prev));
+      }
+      if (restored.likedTracks && restored.likedTracks.length > 0) {
+        setLikedTracks((prev) => (prev.length === 0 ? restored.likedTracks! : prev));
+      }
+      if (restored.downloadedTracks && restored.downloadedTracks.length > 0) {
+        setDownloadedTracks((prev) => (prev.length === 0 ? restored.downloadedTracks! : prev));
+      }
+      if (restored.recentTracks && restored.recentTracks.length > 0) {
+        setRecentTracks((prev) => (prev.length === 0 ? restored.recentTracks! : prev));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     audioEngine.setVolume(initialVol);
@@ -595,10 +650,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       const nextQueue = [...prev.queue];
       const [moved] = nextQueue.splice(fromIndex, 1);
       nextQueue.splice(toIndex, 0, moved);
-      const currentVid = prev.currentTrack?.videoId;
-      const nextIndex = currentVid
-        ? nextQueue.findIndex((t) => t.videoId === currentVid)
-        : prev.queueIndex;
+      let nextIndex = prev.queueIndex;
+      if (fromIndex === prev.queueIndex) {
+        nextIndex = toIndex;
+      } else if (fromIndex < prev.queueIndex && toIndex >= prev.queueIndex) {
+        nextIndex = Math.max(0, prev.queueIndex - 1);
+      } else if (fromIndex > prev.queueIndex && toIndex <= prev.queueIndex) {
+        nextIndex = prev.queueIndex + 1;
+      }
       saveQueueState(nextQueue, nextIndex, prev.currentTrack);
       return { ...prev, queue: nextQueue, queueIndex: nextIndex };
     });
@@ -621,28 +680,52 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!cloudUserIdRef.current) return;
     if (syncTimerRef.current) window.clearTimeout(syncTimerRef.current);
     syncTimerRef.current = window.setTimeout(async () => {
+      if (!cloudUserIdRef.current) return;
+      if (isCloudSyncBusy()) {
+        scheduleCloudSync();
+        return;
+      }
+      setCloudSyncStatus('syncing');
       try {
         const res = await syncWithCloud('push');
         setLastSyncedAt(res.syncedAt);
+        setCloudSyncStatus('synced');
       } catch {
-        // Ignore background push failure
+        setCloudSyncStatus('error');
       }
-    }, 2500);
+    }, 1500);
   }, []);
 
   const triggerCloudSync = useCallback(
-    async (mode: 'merge' | 'push' | 'pull' = 'merge') => {
+    async (mode: 'merge' | 'push' | 'pull' = 'merge', silent = false) => {
       setIsSyncing(true);
+      setCloudSyncStatus('syncing');
       try {
         const res = await syncWithCloud(mode);
-        setPlaylists(res.playlists);
-        setLikedTracks(res.likedTracks);
+        setPlaylists((prev) =>
+          res.playlists.length > 0 || prev.length === 0 ? res.playlists : prev
+        );
+        setLikedTracks((prev) =>
+          res.likedTracks.length > 0 || prev.length === 0 ? res.likedTracks : prev
+        );
+        if (res.recentTracks.length > 0) {
+          setRecentTracks(res.recentTracks);
+        }
+        if (res.pinnedPlaylistIds.length > 0) {
+          setPinnedPlaylistIds((prev) =>
+            Array.from(new Set([...prev, ...res.pinnedPlaylistIds]))
+          );
+        }
         if (res.displayName) setDisplayNameState(res.displayName);
         setLastSyncedAt(res.syncedAt);
+        setCloudSyncStatus('synced');
         updateCloudUser({ id: res.userId, email: res.email });
-        showToast('Cloud Save synced');
+        if (!silent) showToast('Cloud Save synced');
       } catch (err) {
-        showToast(toFriendlyErrorMessage(err, 'Cloud sync failed. Please try again.'));
+        setCloudSyncStatus('error');
+        if (!silent) {
+          showToast(toFriendlyErrorMessage(err, 'Cloud sync failed. Please try again.'));
+        }
       } finally {
         setIsSyncing(false);
       }
@@ -663,16 +746,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (res.status === 'already_synced') {
           setLastSyncedAt(res.syncedAt);
+          setCloudSyncStatus('synced');
           return;
         }
         if (res.status === 'already_resolved') {
+          setCloudSyncStatus(loadLastSyncedAt() ? 'synced' : 'idle');
           return;
         }
         markCloudConflictResolved(
           userId,
           res.status === 'restore_cloud' ? (res.cloud.updated_at ?? null) : null
         );
-        await triggerCloudSync('merge');
+        await triggerCloudSync('merge', true);
       } catch {
         checkedConflictUserRef.current = null;
       }
@@ -684,14 +769,18 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     async (chosenName: string) => {
       if (!cloudConflict) return;
       setIsSyncing(true);
+      setCloudSyncStatus('syncing');
       try {
         const merged = mergeSnapshots(cloudConflict.local, cloudConflict.cloud, chosenName);
         const nowIso = await pushSnapshotToCloud(cloudConflict.userId, merged);
-        const applied = applySnapshotLocally(merged, nowIso);
+        const applied = applySnapshotLocally(merged, nowIso, { allowEmptyOverwrite: true });
         setPlaylists(applied.playlists);
         setLikedTracks(applied.likedTracks);
+        if (applied.recentTracks.length > 0) setRecentTracks(applied.recentTracks);
+        setPinnedPlaylistIds(applied.pinnedPlaylistIds);
         if (applied.displayName) setDisplayNameState(applied.displayName);
         setLastSyncedAt(nowIso);
+        setCloudSyncStatus('synced');
         markCloudConflictResolved(cloudConflict.userId, nowIso);
         setCloudConflict(null);
         markOnboardingDone();
@@ -707,13 +796,19 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   const resolveCloudConflictUseCloud = useCallback(async () => {
     if (!cloudConflict) return;
     setIsSyncing(true);
+    setCloudSyncStatus('syncing');
     try {
       const nowIso = cloudConflict.cloud.updated_at || new Date().toISOString();
-      const applied = applySnapshotLocally(cloudConflict.cloud, nowIso);
+      const applied = applySnapshotLocally(cloudConflict.cloud, nowIso, {
+        allowEmptyOverwrite: true,
+      });
       setPlaylists(applied.playlists);
       setLikedTracks(applied.likedTracks);
+      if (applied.recentTracks.length > 0) setRecentTracks(applied.recentTracks);
+      setPinnedPlaylistIds(applied.pinnedPlaylistIds);
       if (applied.displayName) setDisplayNameState(applied.displayName);
       setLastSyncedAt(nowIso);
+      setCloudSyncStatus('synced');
       markCloudConflictResolved(cloudConflict.userId, cloudConflict.cloud.updated_at ?? nowIso);
       setCloudConflict(null);
       markOnboardingDone();
@@ -765,9 +860,13 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         }
         if (getCloudConflictResolved(user.id)) {
           checkedConflictUserRef.current = user.id;
-          void triggerCloudSync('merge');
+          window.setTimeout(() => {
+            if (mounted) void triggerCloudSync('merge', true);
+          }, 0);
         } else {
-          void handleSignedInSession(user.id, user.email ?? null);
+          window.setTimeout(() => {
+            if (mounted) void handleSignedInSession(user.id, user.email ?? null);
+          }, 0);
         }
       }
     });
@@ -800,10 +899,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     };
   }, [handleSignedInSession, triggerCloudSync, updateCloudUser]);
 
-  const isLiked = useCallback(
-    (videoId: string) => likedTracks.some((t) => t.videoId === videoId),
-    [likedTracks]
+  const likedIdSet = useMemo(() => new Set(likedTracks.map((t) => t.videoId)), [likedTracks]);
+  const downloadedIdSet = useMemo(
+    () => new Set(downloadedTracks.map((t) => t.videoId)),
+    [downloadedTracks]
   );
+  const pinnedIdSet = useMemo(() => new Set(pinnedPlaylistIds), [pinnedPlaylistIds]);
+
+  const isLiked = useCallback((videoId: string) => likedIdSet.has(videoId), [likedIdSet]);
 
   const toggleLike = useCallback(
     (track: Track, silent = false) => {
@@ -816,6 +919,65 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         if (!silent) {
           showToast(exists ? `Removed "${track.title}" from Liked` : `Liked "${track.title}"`);
         }
+        return next;
+      });
+      scheduleCloudSync();
+    },
+    [scheduleCloudSync, showToast]
+  );
+
+  const isDownloaded = useCallback((videoId: string) => downloadedIdSet.has(videoId), [downloadedIdSet]);
+
+  const downloadTrack = useCallback(
+    (track: Track, silent = false) => {
+      setDownloadedTracks((prev) => {
+        const exists = prev.some((t) => t.videoId === track.videoId);
+        if (exists) return prev;
+        const next: DownloadedTrack[] = [{ ...track, downloadedAt: Date.now() }, ...prev];
+        saveDownloadedTracks(next);
+        if (!silent) {
+          showToast(`Saved "${track.title}" to Downloads`);
+        }
+        return next;
+      });
+
+      // Best-effort background cache of proxy audio stream when Cache Storage is available
+      const proxyUrl = buildProxyStreamUrl(track);
+      if (proxyUrl && typeof caches !== 'undefined') {
+        void caches
+          .open('vibe-audio-downloads')
+          .then((cache) => cache.add(proxyUrl).catch(() => {}))
+          .catch(() => {});
+      }
+    },
+    [showToast]
+  );
+
+  const removeDownload = useCallback(
+    (videoId: string) => {
+      setDownloadedTracks((prev) => {
+        const target = prev.find((t) => t.videoId === videoId);
+        const next = prev.filter((t) => t.videoId !== videoId);
+        saveDownloadedTracks(next);
+        if (target) {
+          showToast(`Removed "${target.title}" from Downloads`);
+        }
+        return next;
+      });
+    },
+    [showToast]
+  );
+
+  const isPlaylistPinned = useCallback((id: string) => pinnedIdSet.has(id), [pinnedIdSet]);
+
+  const togglePinPlaylist = useCallback(
+    (id: string) => {
+      if (id === LIKED_PLAYLIST_ID || id === DOWNLOADS_PLAYLIST_ID) return;
+      setPinnedPlaylistIds((prev) => {
+        const exists = prev.includes(id);
+        const next = exists ? prev.filter((x) => x !== id) : [id, ...prev];
+        savePinnedPlaylistIds(next);
+        showToast(exists ? 'Unpinned playlist from Home' : 'Pinned playlist to Home');
         return next;
       });
       scheduleCloudSync();
@@ -893,6 +1055,12 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
         savePlaylists(next);
         return next;
       });
+      setPinnedPlaylistIds((prev) => {
+        if (!prev.includes(id)) return prev;
+        const next = prev.filter((pid) => pid !== id);
+        savePinnedPlaylistIds(next);
+        return next;
+      });
       setSelectedPlaylistId((cur) => (cur === id ? null : cur));
       scheduleCloudSync();
       showToast('Playlist deleted');
@@ -966,7 +1134,14 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setNewYearTheme((prev) => {
       const next = !prev;
       saveNewYearTheme(next);
-      showToast(next ? 'New Year 2027 Theme enabled' : 'Standard Mocha restored');
+      const activeEvent = getActiveEvent();
+      showToast(
+        next
+          ? activeEvent.badgeLabel
+            ? `${activeEvent.badgeLabel} theme enabled`
+            : 'Seasonal theme enabled'
+          : 'Classic Mocha restored'
+      );
       return next;
     });
   }, [showToast]);
@@ -1029,6 +1204,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     setCloudConflict(null);
     updateCloudUser(null);
     setLastSyncedAt(null);
+    setCloudSyncStatus('idle');
     showToast('Signed out — local data kept');
   }, [cloudUser?.id, showToast, updateCloudUser]);
 
@@ -1044,6 +1220,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playback,
       playlists,
       likedTracks,
+      downloadedTracks,
+      pinnedPlaylistIds,
       recentTracks,
       newYearTheme,
       toggleNewYearTheme,
@@ -1056,6 +1234,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cloudUser,
       lastSyncedAt,
       isSyncing,
+      cloudSyncStatus,
       cloudConflict,
       resolveCloudConflictMerge,
       resolveCloudConflictUseCloud,
@@ -1092,6 +1271,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cancelSleepTimer,
       isLiked,
       toggleLike,
+      isDownloaded,
+      downloadTrack,
+      removeDownload,
+      isPlaylistPinned,
+      togglePinPlaylist,
       recordSwipe,
       undoSwipeDismiss,
       clearRecentTracks,
@@ -1117,6 +1301,8 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       playback,
       playlists,
       likedTracks,
+      downloadedTracks,
+      pinnedPlaylistIds,
       recentTracks,
       newYearTheme,
       toggleNewYearTheme,
@@ -1129,6 +1315,7 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cloudUser,
       lastSyncedAt,
       isSyncing,
+      cloudSyncStatus,
       cloudConflict,
       resolveCloudConflictMerge,
       resolveCloudConflictUseCloud,
@@ -1160,6 +1347,11 @@ export const PlayerProvider: React.FC<{ children: React.ReactNode }> = ({ childr
       cancelSleepTimer,
       isLiked,
       toggleLike,
+      isDownloaded,
+      downloadTrack,
+      removeDownload,
+      isPlaylistPinned,
+      togglePinPlaylist,
       recordSwipe,
       undoSwipeDismiss,
       clearRecentTracks,
